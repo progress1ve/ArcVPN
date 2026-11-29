@@ -520,13 +520,13 @@ const GlassCard = memo(function GlassCard({ section, index }: GlassCardProps) {
     <AdminNavSection title={t(section.titleKey)} count={index+1} gradient={section.gradient}>
 
       {/* Items */}
-      <div className="flex flex-col gap-px p-1.5">
+      <div className="flex flex-col gap-px p-1.5 2xl:p-3">
         {visibleItems.map((item, i) => (
           <Link
             key={item.to}
             to={item.to}
             className={cn(
-              'group/item flex items-center gap-2.5 rounded-xl border border-transparent px-2 py-1.5 2xl:px-3 2xl:py-2.5 transition-colors duration-150',
+              'group/item flex items-center gap-2.5 rounded-xl border border-transparent px-2 py-1.5 2xl:px-4 2xl:py-3 2xl:text-base transition-colors duration-150',
               hoveredItem === i
                 ? 'border-dark-600/50 bg-dark-700/30 light:border-champagne-400/40 light:bg-champagne-200/50'
                 : 'hover:border-dark-600/50 hover:bg-dark-700/30 light:hover:border-champagne-400/40 light:hover:bg-champagne-200/50',
@@ -671,7 +671,7 @@ export default function AdminPanel() {
           {t('admin.panel.title')}
         </h1>
         <div className="scrollbar-hide min-h-0 flex-1 overflow-auto pb-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 2xl:gap-5">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-2 2xl:gap-5">
             {sections.map((section, i) => <GlassCard key={section.id} section={section} index={i} />)}
           </div>
         </div>
