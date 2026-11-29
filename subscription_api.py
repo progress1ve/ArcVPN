@@ -6054,14 +6054,22 @@ def api_admin_delete_friend_subscription(guest_id):
     return _api_no_store(jsonify({'ok': True}))
 
 
-@app.route('/api/admin/users/<int:telegram_id>/subscription', methods=['PATCH'])
+@app.route('/api/admin/users/<int:telegram_id>/subscription', methods=['GET', 'PATCH'])
 def api_admin_user_subscription(telegram_id: int):
     if not _admin_authorized("subscriptions.manage"):
         return _api_error("admin_forbidden", 403)
-    payload = request.get_json(silent=True) or {}
+    if request.method == "GET":
+        return _api_no_store(jsonify(ok=True, tariffs=[
+            {field: t[field] for field in ("id", "name", "duration_days", "device_limit", "lte_quota_gb")}
+            for t in get_all_tariffs()
+        ]))
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return _api_error("invalid_action", 400)
     action = str(payload.get("action") or "")
     synchronize_panel = False
     reset_lte_username = ""
+    synchronize_lte = False
     with get_db() as conn:
         row = conn.execute("""SELECT vk.id,vk.expires_at,vk.user_id FROM vpn_keys vk JOIN users u ON u.id=vk.user_id
             WHERE u.telegram_id=? ORDER BY (vk.expires_at>datetime('now')) DESC,vk.expires_at DESC,vk.id DESC LIMIT 1""", (telegram_id,)).fetchone()
@@ -6087,6 +6095,29 @@ def api_admin_user_subscription(telegram_id: int):
         elif action == "disable":
             conn.execute("UPDATE vpn_keys SET expires_at=datetime('now'),panel_disabled_at=datetime('now') WHERE id=?", (key_id,))
             synchronize_panel = True
+        elif action == "set_plan_limits":
+            tariff_id = payload.get("tariff_id")
+            devices = payload.get("device_limit")
+            quota = payload.get("lte_quota_gb")
+            if (type(devices) is not int or not 1 <= devices <= 100
+                    or type(quota) is not int or not 0 <= quota <= 1000
+                    or (tariff_id is not None and type(tariff_id) is not int)):
+                return _api_error("invalid_limits", 400)
+            if tariff_id is not None:
+                tariff = conn.execute(
+                    "SELECT traffic_limit_gb FROM tariffs WHERE id=? AND is_active=1", (tariff_id,)
+                ).fetchone()
+                if tariff is None:
+                    return _api_error("invalid_tariff", 400)
+                traffic_gb = int(tariff["traffic_limit_gb"] or 0)
+                conn.execute("UPDATE vpn_keys SET tariff_id=?,traffic_limit=? WHERE id=?",
+                             (tariff_id, traffic_gb * 1024**3, key_id))
+                conn.execute("UPDATE users SET traffic_monthly_limit_gb=? WHERE id=?",
+                             (traffic_gb, row["user_id"]))
+            conn.execute("UPDATE users SET device_limit=?,lte_quota_gb=? WHERE id=?",
+                         (devices, quota, row["user_id"]))
+            metadata.update(tariff_id=tariff_id, device_limit=devices, lte_quota_gb=quota)
+            synchronize_panel = synchronize_lte = True
         elif action == "regenerate_url":
             conn.execute("UPDATE vpn_keys SET sub_id=? WHERE id=?", (secrets.token_urlsafe(32), key_id))
             conn.execute("""UPDATE user_devices SET is_active=0,revoked_at=CURRENT_TIMESTAMP,
@@ -6102,6 +6133,26 @@ def api_admin_user_subscription(telegram_id: int):
         result = conn.execute("""SELECT vk.*,
             CASE WHEN vk.expires_at>datetime('now') THEN 1 ELSE 0 END AS active
             FROM vpn_keys vk WHERE vk.id=?""", (key_id,)).fetchone()
+    async def sync_lte_settings():
+        from bot.services.lte_identity import provision_lte_identity
+        from bot.services.remnawave_stats import remnawave_authority_config
+        from database.db_webapp import get_lte_identity_by_id
+
+        identity = get_lte_identity_by_id(int(row["user_id"])) or {}
+        quota = int(identity.get("lte_quota_gb") or 0)
+        if not quota and not identity.get("lte_panel_username"):
+            return
+        with get_db() as db:
+            user = dict(db.execute("SELECT * FROM users WHERE id=?", (row["user_id"],)).fetchone())
+        client = RemnawaveClient(remnawave_authority_config())
+        try:
+            expiry = datetime.fromisoformat(result["expires_at"].replace("Z", "+00:00"))
+            await provision_lte_identity(client, user=user, expires_at=expiry,
+                quota_gb=quota if result["active"] and not user.get("is_banned") else 0,
+                device_limit=user["device_limit"], persist_base_quota=False)
+        finally:
+            await client.close()
+
     if reset_lte_username:
         try:
             runtime = _load_remnawave_runtime_config()
@@ -6110,12 +6161,33 @@ def api_admin_user_subscription(telegram_id: int):
                 "panel_api_token": runtime["REMNAWAVE_API_TOKEN"],
             })
             try:
-                panel_synced = ASYNC_EXECUTOR.run(client.reset_client_traffic(0, reset_lte_username), timeout=15)
+                async def reset_lte():
+                    from database.db_webapp import get_lte_identity_by_id
+                    from bot.services.lte_identity import lte_quota_patch
+                    identity = get_lte_identity_by_id(int(row["user_id"])) or {}
+                    before = await client.get_user(reset_lte_username)
+                    if not before or not identity.get("lte_client_uuid") or before.get("vlessUuid") != identity["lte_client_uuid"]:
+                        return None
+                    if not await client.reset_client_traffic(0, reset_lte_username):
+                        return None
+                    after = await client.get_user(reset_lte_username)
+                    if not after or after.get("vlessUuid") != identity["lte_client_uuid"]:
+                        return None
+                    patch = lte_quota_patch({**identity, "subscription_expires_at": result["expires_at"]}, after)
+                    if patch:
+                        await client._request("PATCH", "/api/users", json=patch)
+                    verified = await client.get_user(reset_lte_username)
+                    if not verified or any(verified.get(field) != value for field, value in patch.items()):
+                        return None
+                    return (verified.get("userTraffic") or {}).get("usedTrafficBytes")
+
+                used_after_reset = ASYNC_EXECUTOR.run(reset_lte(), timeout=25)
+                panel_synced = used_after_reset is not None
             finally:
                 ASYNC_EXECUTOR.run(client.close(), timeout=5)
             if panel_synced:
                 with get_db() as conn:
-                    conn.execute("UPDATE users SET lte_used_bytes=0,lte_notified_pct=100,lte_usage_synced_at=CURRENT_TIMESTAMP WHERE id=?", (int(row["user_id"]),))
+                    conn.execute("UPDATE users SET lte_used_bytes=?,lte_notified_pct=100,lte_usage_synced_at=CURRENT_TIMESTAMP WHERE id=?", (used_after_reset, int(row["user_id"])))
         except Exception:
             logger.exception("Admin LTE traffic reset failed")
             panel_synced = False
@@ -6127,6 +6199,8 @@ def api_admin_user_subscription(telegram_id: int):
                 disable_key_on_panel(key_id) if action == "disable" else push_key_to_panel(key_id),
                 timeout=15,
             )
+            if panel_synced and (synchronize_lte or action in {"activate_days", "adjust_days", "disable"}):
+                ASYNC_EXECUTOR.run(sync_lte_settings(), timeout=25)
         except Exception:
             logger.exception("Admin subscription panel synchronization failed")
             panel_synced = False
@@ -6143,7 +6217,7 @@ def api_admin_user_subscription(telegram_id: int):
     _append_admin_audit_best_effort("subscription.manage", "success", actor_id=str(_admin_telegram_id() or "password-session"), target_type="vpn_key", target_id=str(key_id), metadata=metadata)
     return _api_no_store(jsonify({
         "ok": True, "key_id": key_id, "expires_at": result["expires_at"],
-        "active": bool(result["active"]), "subscription": dict(result),
+        "active": bool(result["active"]),
         "timeline_event": {"kind": "admin", "at": datetime.now(timezone.utc).isoformat(),
             "title": "Действие администратора", "detail": f"subscription.manage · {action}"},
         "panel_synced": bool(synchronize_panel or reset_lte_username),
@@ -6232,7 +6306,8 @@ def api_admin_user_detail(telegram_id: int):
         from database.db_lte_addons import reconcile_lte_addons
         reconcile_lte_addons(conn, telegram_id=telegram_id)
         user = conn.execute("""SELECT id,telegram_id,username,first_name,created_at,
-            device_limit,COALESCE(lte_quota_gb,0)+COALESCE(lte_cycle_bonus_gb,0) AS lte_quota_gb,
+            device_limit,COALESCE(lte_quota_gb,0) AS lte_base_quota_gb,
+            COALESCE(lte_quota_gb,0)+COALESCE(lte_cycle_bonus_gb,0) AS lte_quota_gb,
             COALESCE(lte_cycle_bonus_gb,0) AS lte_cycle_bonus_gb,
             COALESCE(lte_used_bytes,0) AS lte_used_bytes,
             COALESCE(enforce_device_tokens,0) AS enforce_device_tokens,

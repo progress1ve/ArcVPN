@@ -209,3 +209,31 @@ def test_push_key_derives_active_state_and_device_limit(monkeypatch):
     assert client.updated["enable"] is True
     assert client.updated["limit_ip"] == 4
     assert client.updated["client_uuid"] == "fixed-user-uuid"
+
+def test_editor_plan_limits_preserve_subscription_link_and_expiry(client, subscription_db, monkeypatch):
+    authorize(monkeypatch)
+    subscription_db.executescript("""
+        ALTER TABLE users ADD COLUMN device_limit INTEGER;
+        ALTER TABLE users ADD COLUMN lte_quota_gb INTEGER;
+        ALTER TABLE users ADD COLUMN traffic_monthly_limit_gb INTEGER;
+        ALTER TABLE vpn_keys ADD COLUMN tariff_id INTEGER;
+        ALTER TABLE vpn_keys ADD COLUMN traffic_limit INTEGER;
+        CREATE TABLE tariffs(id INTEGER, is_active INTEGER, traffic_limit_gb INTEGER);
+        INSERT INTO tariffs VALUES(2,1,200);
+    """)
+    from database import db_webapp
+    monkeypatch.setattr(db_webapp, "get_lte_identity_by_id", lambda _: {})
+    monkeypatch.setattr(api.ASYNC_EXECUTOR, "run", run_coro)
+
+    async def push(key_id):
+        assert key_id == 10
+        return True
+
+    monkeypatch.setattr(api, "push_key_to_panel", push)
+    before = subscription_db.execute("SELECT expires_at,sub_id FROM vpn_keys").fetchone()
+    response = client.patch("/api/admin/users/700001/subscription", json={
+        "action": "set_plan_limits", "tariff_id": 2, "device_limit": 5, "lte_quota_gb": 0,
+    })
+    assert response.status_code == 200
+    assert tuple(subscription_db.execute("SELECT expires_at,sub_id,tariff_id FROM vpn_keys").fetchone()) == (*before,2)
+    assert tuple(subscription_db.execute("SELECT device_limit,lte_quota_gb FROM users").fetchone()) == (5,0)

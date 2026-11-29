@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { SectionHeading } from '@/components/admin/SectionHeading';
 import { getJson } from './api';
+import { ArcSubscriptionEditor } from './ArcSubscriptionEditor';
 import {
   adminDate,
   adminDateParts,
@@ -226,6 +227,9 @@ export default function ArcUserProfile() {
             <DateValue value={current?.expires_at} />
           </Fact>
         </dl>
+        {id && current && <ArcSubscriptionEditor key={id} id={id} devices={user.device_limit}
+          quota={Number(user.lte_base_quota_gb ?? user.lte_quota_gb)}
+          onSaved={() => { void query.refetch(); }} />}
       </section>
       <nav aria-label="Разделы карточки" className="flex flex-wrap gap-2">
         {tabs.map((item) => (

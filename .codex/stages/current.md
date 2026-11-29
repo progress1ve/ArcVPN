@@ -35,3 +35,6 @@ Owner clarification: one successful tunnel check silently rearms alerts. Three f
 
 ## Friend access in the main users directory
 Show currently active friend access as a searchable row with name, expiry, LTE traffic and a link to the existing management page. Guest credentials stay in the management endpoint. Acceptance: API returns one row per active guest, Cyrillic search works, expired/revoked guests stay out of the main list. Local suites: 15 passed; admin type check and build passed. Rollback: revert this commit.
+
+## Subscription operations in admin profile
+Use the existing subscriptions.manage endpoint to edit a subscription term, apply a tariff or manual base LTE and device limits, and reset LTE usage with panel identity verification. Preserve subscription credentials and purchased quota bonuses. TypeScript and Vite build passed. API, profile and LTE tests passed. Rollback by reverting the release.
