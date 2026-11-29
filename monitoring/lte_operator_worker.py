@@ -86,6 +86,14 @@ async def notify(events: list[dict]) -> None:
     import config
     bot = Bot(token=config.BOT_TOKEN)
     try:
+        reminders = {}
+        for event in events:
+            if event["type"] == "reminder":
+                reminders.setdefault(event["target_path"], []).append(event)
+        events = [event for event in events if event["type"] != "reminder"]
+        for failures in reminders.values():
+            events.append({**failures[0], "operators": sorted({f["operator"] for f in failures}),
+                           "incident_started_at": min(f["incident_started_at"] for f in failures)})
         for event in events:
             node = f'{host} · {event["target_path"]}'
             operator = OPERATOR_NAMES.get(event["operator"], event["operator"])
@@ -94,6 +102,11 @@ async def notify(events: list[dict]) -> None:
                            f"Три последовательные проверки VPN-ключа не прошли.\n"
                            f"Первая ошибка: {event['incident_started_at']} UTC\n"
                            "Статус режима ограничений смотрите отдельно в админке.")
+            elif event["type"] == "reminder":
+                operators = ", ".join(OPERATOR_NAMES.get(op, op) for op in event["operators"])
+                message = (f"⚠️ LTE-подключение всё ещё недоступно\nНода: {node}\n"
+                           f"Операторы: {operators}\n"
+                           f"Первая ошибка: {event['incident_started_at']} UTC")
             else:
                 message = (f"✅ LTE-подключение восстановилось\nНода: {node}\nОператор: {operator}\n"
                            "Две последовательные проверки VPN-ключа прошли.")

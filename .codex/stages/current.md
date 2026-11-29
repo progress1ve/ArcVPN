@@ -27,3 +27,6 @@ Owner approved production delivery of the tested DNS route. Best Bypass and Auto
 Local acceptance: 14 focused checks passed, admin type check passed. Vite built with esnext and minification disabled after Windows denied esbuild temporary file deletion.
 
 Production runtime c9a0552d fast-forwarded on Poland. Subscription service and operator timer active. Verified rendered LTE and standard profiles against production data. Public admin serves the new DNS label. LatencyLab 2026-11-29 13:59 MSK passed all five Orel mobile networks. The preceding run lacked a Beeline response and passed the other four.
+
+## LTE alerts for sustained incidents
+A confirmed ongoing outage now yields a daily reminder on a new UTC day with a failed check. Reminder events from one batch are combined by CDN path. Existing thresholds for first alert and recovery remain. Eight alert and LatencyLab tests passed. Rollback: revert this commit.

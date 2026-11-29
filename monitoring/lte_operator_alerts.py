@@ -96,6 +96,9 @@ def record_batch(conn: sqlite3.Connection, batch_id: str, node_host: str,
                      "target_path": path, "incident_started_at": started,
                      "restriction_state": attempts[-1].restriction_state}
             alerted = True
+        elif alerted and checked_at[:10] > (previous.get("last_checked_at") or checked_at)[:10]:
+            event = {"type": "reminder", "node_host": node_host, "operator": operator,
+                     "target_path": path, "incident_started_at": started}
     else:
         successes += 1
         failures = 0
@@ -104,6 +107,7 @@ def record_batch(conn: sqlite3.Connection, batch_id: str, node_host: str,
                      "target_path": path, "incident_started_at": started,
                      "restriction_state": attempts[-1].restriction_state}
             alerted = False
+        if not alerted:
             started = None
     conn.execute("""INSERT INTO lte_operator_alert_state
         (node_host,operator,target_path,test_kind,consecutive_failures,consecutive_successes,

@@ -44,3 +44,16 @@ def test_unknown_batch_does_not_change_alert_state():
     assert record_batch(conn, "batch-unknown", "203.0.113.9", [_attempt(None)]) is None
     row = conn.execute("SELECT alert_sent,consecutive_failures FROM lte_operator_alert_state").fetchone()
     assert tuple(row) == (1, 3)
+
+def test_sustained_failure_reminds_once_on_following_day():
+    conn = sqlite3.connect(":memory:")
+    conn.row_factory = sqlite3.Row
+    migration_69(conn)
+    failure = [_attempt(False)]
+    for index in range(3):
+        event = record_batch(conn, str(index), "test", failure, f"2026-11-20 0{index}:00:00")
+    assert event["type"] == "alert"
+    reminder = record_batch(conn, "next", "test", failure, "2026-11-21 07:00:00")
+    assert reminder["type"] == "reminder"
+    assert reminder["incident_started_at"] == "2026-11-20 00:00:00"
+    assert record_batch(conn, "same", "test", failure, "2026-11-21 13:00:00") is None
