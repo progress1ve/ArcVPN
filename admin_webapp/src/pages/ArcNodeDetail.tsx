@@ -92,7 +92,7 @@ type Capacity = {
   warnings: string[];
 };
 type Period = '15m' | '1h' | '6h' | '24h' | '7d';
-const cdnVariantLabel = '24000/10 · IP';
+const cdnVariantLabel = '24000/10 · DNS';
 type NodeTab = 'overview' | 'metrics' | 'services' | 'logs' | 'performance' | 'availability';
 const nodeTabs = [
   { key: 'overview', label: 'Обзор', icon: HeartbeatIcon },
@@ -348,7 +348,7 @@ export default function ArcNodeDetail() {
     setOperatorRunMessage('Запускаем проверку…');
     try {
       await getJson('/api/admin/nodes/operator-probes/run', { method: 'POST', body: '{}' });
-      setOperatorRunMessage('Проверяем CDN 24000/10 через IP в доступных сетях…');
+      setOperatorRunMessage('Проверяем CDN 24000/10 через домен в доступных сетях…');
       setOperatorRunBaseline(operatorProbes[0]?.batch_id || 'none');
     } catch (failure) {
       const code = failure instanceof Error ? failure.message : '';
@@ -842,7 +842,7 @@ export default function ArcNodeDetail() {
               </div>
               {operatorRunMessage && <p role="status" className="mt-2 text-sm text-primary-300">{operatorRunMessage}</p>}
               <p className="mt-1 text-sm text-dark-400">
-                {isCdnOrigin ? 'Проверяется CDN 24000/10 через 188.72.110.52 во всех доступных сетях. ' : 'Здесь показана история проверок CDN для этой ноды. '}
+                {isCdnOrigin ? 'Проверяется CDN 24000/10 через cdn-de.arccnet.space во всех доступных сетях. ' : 'Здесь показана история проверок CDN для этой ноды. '}
                 Контрольные TCP-цели помогают оценить условия сети, но сами по себе не подтверждают режим ограничений.
               </p>
               {isCdnOrigin && <p className="mt-2 text-xs text-dark-400">

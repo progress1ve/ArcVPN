@@ -19,3 +19,9 @@ POST /api/support/manager принимает целое message_id послед�
 Runtime `b8486ea7` опубликован в main и применён fast-forward на Poland. Перезапущен только API подписки. API и бот активны, health 200, новый и предыдущий клиентские ассеты доступны, запрос к приглашению без авторизации возвращает 401. Синтетический запрос к реальному Groq распознал индикатор загрузки геофайлов Happ и вернул ссылку на инструкцию. Ответы по ошибке geosite.dat для обоих клиентов проверены с продакшен-кодом. Кнопка и черновик проверены в браузере на тестовой переписке. Реальным менеджерам тестовые уведомления не отправлялись.
 
 OpenCode Console остаётся доступным адаптером. Активный провайдер Groq. В приложении поиск по проверенным выдержкам работает независимо от провайдера. Следующий шаг для смены модели — действующий ключ Console и сравнение ответов на тех же сценариях. Поиск по произвольным сайтам в приложении не используется.
+
+## CDN edge retirement — 2026-11-29
+
+Owner approved production delivery of the tested DNS route. Best Bypass and AutoSelect LTE reserve reuse cdn-de.arccnet.space and the existing 24000/10 XHTTP route in group ee-origin (Royale 89.248.65.242). Keep Host/SNI, URLs and traffic multiplier 1. Remove the pinned entry from choices and probes. Verify generated LTE and standard subscriptions, admin labels and a persisted LatencyLab batch. Rollback is a scoped Git revert, which would restore the failed pinned entry.
+
+Local acceptance: 14 focused checks passed, admin type check passed. Vite built with esnext and minification disabled after Windows denied esbuild temporary file deletion.

@@ -257,3 +257,5 @@ Economy. Owner asked verify Paid20/+2. Read-only audit found paid=activekeys min
 Recurring billing (2026-11-20): account API derives the next eligibility window from current key expiry. Claimed cycles no longer consume the queue limit. Revocation erases the provider identifier with a unique local placeholder.
 
 Paid reactivation of an LTE identity now queues a panel traffic reset at the activation boundary. Early renewal keeps the cycle. Scheduler retries failed resets.
+
+2026-11-29 LTE CDN delivery and checks use DNS for 24000/10. The fixed 188.72.110.52 candidate returned the wrong TLS certificate and failed 5/5 Orel probes. DNS passed 5/5 before release.
