@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 
 OPERATORS = frozenset({"t2", "t_mobile", "megafon", "beeline", "mts"})
 FAILURE_THRESHOLD = 3
-RECOVERY_THRESHOLD = 2
+RECOVERY_THRESHOLD = 1
 
 
 @dataclass(frozen=True)

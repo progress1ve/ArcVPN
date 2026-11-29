@@ -17,7 +17,7 @@ def test_only_completed_real_tunnel_has_a_verdict():
     assert classify_batch([_attempt(True), _attempt(False), _attempt(True)]) == "ok"
 
 
-def test_three_failed_checks_alert_once_and_two_good_checks_recover():
+def test_three_failed_checks_alert_once_and_one_good_check_rearms():
     conn = sqlite3.connect(":memory:")
     conn.row_factory = sqlite3.Row
     migration_69(conn)
@@ -29,10 +29,11 @@ def test_three_failed_checks_alert_once_and_two_good_checks_recover():
     assert record_batch(conn, "batch-2", "203.0.113.9", failure) is None
     alert = record_batch(conn, "batch-3", "203.0.113.9", failure)
     assert alert and alert["type"] == "alert"
-    assert record_batch(conn, "batch-4", "203.0.113.9", success) is None
-    recovered = record_batch(conn, "batch-5", "203.0.113.9", success)
+    recovered = record_batch(conn, "batch-4", "203.0.113.9", success)
     assert recovered and recovered["type"] == "recovery"
-    assert conn.execute("SELECT COUNT(*) FROM lte_operator_probe_results").fetchone()[0] == 5
+    assert record_batch(conn, "batch-5", "203.0.113.9", failure) is None
+    assert record_batch(conn, "batch-6", "203.0.113.9", failure) is None
+    assert record_batch(conn, "batch-7", "203.0.113.9", failure)["type"] == "alert"
 
 
 def test_unknown_batch_does_not_change_alert_state():

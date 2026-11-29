@@ -30,3 +30,5 @@ Production runtime c9a0552d fast-forwarded on Poland. Subscription service and o
 
 ## LTE alerts for sustained incidents
 A confirmed ongoing outage now yields a daily reminder on a new UTC day with a failed check. Reminder events from one batch are combined by CDN path. Existing thresholds for first alert and recovery remain. Eight alert and LatencyLab tests passed. Rollback: revert this commit.
+
+Owner clarification: one successful tunnel check silently rearms alerts. Three failures trigger a fresh incident. Reminders continue only while failures persist.

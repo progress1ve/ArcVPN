@@ -79,7 +79,7 @@ def outcome(row: dict | None) -> bool | None:
 
 async def notify(events: list[dict]) -> None:
     host = active_origin()
-    events = [event for event in events if event["node_host"] == host]
+    events = [event for event in events if event["node_host"] == host and event["type"] != "recovery"]
     if not events:
         return
     from aiogram import Bot
@@ -107,9 +107,6 @@ async def notify(events: list[dict]) -> None:
                 message = (f"⚠️ LTE-подключение всё ещё недоступно\nНода: {node}\n"
                            f"Операторы: {operators}\n"
                            f"Первая ошибка: {event['incident_started_at']} UTC")
-            else:
-                message = (f"✅ LTE-подключение восстановилось\nНода: {node}\nОператор: {operator}\n"
-                           "Две последовательные проверки VPN-ключа прошли.")
             from bot.services.admin_recipients import admin_notification_ids
             for admin_id in admin_notification_ids():
                 try:
