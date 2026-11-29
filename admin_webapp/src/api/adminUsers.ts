@@ -60,6 +60,7 @@ export interface UserListItemSubscription {
 }
 
 export interface UserListItem {
+  friend_subscription_id?: number | null;
   lte_online?: boolean | null;
   lte_usage?: 'user' | 'probe' | 'none' | 'unknown';
   id: number;

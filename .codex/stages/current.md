@@ -32,3 +32,6 @@ Production runtime c9a0552d fast-forwarded on Poland. Subscription service and o
 A confirmed ongoing outage now yields a daily reminder on a new UTC day with a failed check. Reminder events from one batch are combined by CDN path. Existing thresholds for first alert and recovery remain. Eight alert and LatencyLab tests passed. Rollback: revert this commit.
 
 Owner clarification: one successful tunnel check silently rearms alerts. Three failures trigger a fresh incident. Reminders continue only while failures persist.
+
+## Friend access in the main users directory
+Show currently active friend access as a searchable row with name, expiry, LTE traffic and a link to the existing management page. Guest credentials stay in the management endpoint. Acceptance: API returns one row per active guest, Cyrillic search works, expired/revoked guests stay out of the main list. Local suites: 15 passed; admin type check and build passed. Rollback: revert this commit.

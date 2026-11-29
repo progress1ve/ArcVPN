@@ -69,6 +69,12 @@ function UserRow({ user, onClick, formatAmount }: UserRowProps) {
           {user.lte_online && <span title="На ноде замечены CDN-соединения к обычным сервисам за последние 3 минуты. Фоновые проверки исключены." className="rounded-full border border-accent-500/40 bg-accent-500/15 px-2 py-0.5 text-xs font-medium text-accent-400">Обход глушилок</span>}
           {user.lte_usage === 'probe' && <span className="text-xs text-dark-400">CDN · только проверки</span>}
           {user.lte_usage === 'unknown' && <span title="Нет свежей серверной классификации или клиент использует старую цель проверок. Обновите подписку." className="text-xs text-dark-400">CDN · нет данных</span>}
+          {user.friend_subscription_id && <span className="text-xs text-accent-400">Доступ для друзей</span>}
+          {user.friend_subscription_id && user.subscription_end_date && (
+            <span className="text-xs text-dark-400">
+              {'До '}{new Date(user.subscription_end_date.replace(' ', 'T') + 'Z').toLocaleDateString('ru-RU')}
+            </span>
+          )}
           {user.status !== 'active' && <StatusBadge status={user.status} />}
           {user.has_subscription && user.subscription_status && (
             <span
@@ -304,7 +310,7 @@ export default function AdminUsers() {
             <UserRow
               key={user.id}
               user={user}
-              onClick={() => navigate(`/admin/users/${user.id}`)}
+              onClick={() => navigate(user.friend_subscription_id ? "/admin/friend-subscriptions" : `/admin/users/${user.id}`)}
               formatAmount={(amount) => formatWithCurrency(amount)}
             />
           ))

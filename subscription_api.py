@@ -6503,7 +6503,7 @@ def api_admin_users():
     """Server-side customer search; never load the whole customer base in the browser."""
     if not _admin_authorized("overview.read"):
         return _api_error("admin_forbidden", 403)
-    query = _clean_text(request.args.get("q"), 100).lower()
+    query = _clean_text(request.args.get("q"), 100).casefold()
     status = str(request.args.get("status") or "all")
     sort = str(request.args.get("sort") or "new")
     usage = str(request.args.get("usage") or "all")
@@ -6517,7 +6517,7 @@ def api_admin_users():
     where = []
     params: list[Any] = []
     if query:
-        where.append("(lower(COALESCE(username,'')) LIKE ? OR lower(COALESCE(first_name,'')) LIKE ? OR CAST(telegram_id AS TEXT) LIKE ?)")
+        where.append("(lower(COALESCE(username,'')) LIKE ? OR arc_casefold(first_name) LIKE ? OR CAST(telegram_id AS TEXT) LIKE ?)")
         pattern = f"%{query}%"
         params.extend((pattern, pattern, pattern))
     if status == "active":
@@ -6571,16 +6571,33 @@ def api_admin_users():
     where_sql = f"WHERE {' AND '.join(where)}" if where else ""
     rub_amount_sql = _admin_payment_rub_sql()
     with get_db() as conn:
+        if query:
+            conn.create_function("arc_casefold", 1, lambda value: (value or "").casefold())
         from database.db_lte_addons import reconcile_lte_addons
         reconcile_lte_addons(conn)
         user_columns = {column['name'] for column in conn.execute('PRAGMA table_info(users)')}
-        guest_filter = "WHERE COALESCE(u.identity_source,'telegram')!='guest'" if 'identity_source' in user_columns else ''
+        guest_join = guest_filter = ""
+        name_expr, friend_id, guest_expiry = "u.first_name", "NULL", "NULL"
+        if "identity_source" in user_columns:
+            has_guests = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='friend_subscriptions'"
+            ).fetchone()
+            if has_guests:
+                guest_join = """LEFT JOIN friend_subscriptions f ON f.id=(
+                    SELECT MAX(id) FROM friend_subscriptions
+                    WHERE user_id=u.id AND state='active' AND expires_at>datetime('now')
+                ) AND u.identity_source='guest'"""
+                name_expr, friend_id, guest_expiry = "COALESCE(f.label,u.first_name)", "f.id", "f.expires_at"
+                guest_filter = "WHERE COALESCE(u.identity_source,'telegram')!='guest' OR f.id IS NOT NULL"
+            else:
+                guest_filter = "WHERE COALESCE(u.identity_source,'telegram')!='guest'"
         base_sql = f"""WITH customer_rows AS (
-          SELECT u.id,u.telegram_id,u.username,u.first_name,u.created_at,
+          SELECT u.id,u.telegram_id,u.username,{name_expr} AS first_name,u.created_at,
+            {friend_id} AS friend_subscription_id,
             EXISTS(SELECT 1 FROM vpn_keys vk WHERE vk.user_id=u.id AND vk.expires_at>datetime('now')) AS active,
             COALESCE((SELECT SUM(vk.online_devices) FROM vpn_keys vk WHERE vk.user_id=u.id),0) AS online_devices,
             (SELECT MAX(vk.last_online_at) FROM vpn_keys vk WHERE vk.user_id=u.id) AS last_online_at,
-            (SELECT MAX(vk.expires_at) FROM vpn_keys vk WHERE vk.user_id=u.id) AS expires_at,
+            COALESCE({guest_expiry}, (SELECT MAX(vk.expires_at) FROM vpn_keys vk WHERE vk.user_id=u.id)) AS expires_at,
             COALESCE((SELECT SUM(COALESCE(vk.traffic_used,0)) FROM vpn_keys vk WHERE vk.user_id=u.id),0) AS main_used_bytes,
             COALESCE(u.lte_used_bytes,0) AS lte_used_bytes,
             COALESCE(u.lte_quota_gb,0)+COALESCE(u.lte_cycle_bonus_gb,0) AS lte_quota_gb,
@@ -6592,7 +6609,7 @@ def api_admin_users():
               AND p.status IN ('paid','succeeded') AND COALESCE(p.payment_type,'')!='trial'
               AND COALESCE(p.operation_type,'')!='trial_start'
               AND COALESCE(p.offer_code,'')!='email_paid_trial'),0) AS paid_rub
-          FROM users u {guest_filter}
+          FROM users u {guest_join} {guest_filter}
         ) SELECT * FROM customer_rows {where_sql}"""
         total = int(conn.execute(f"SELECT COUNT(*) FROM ({base_sql})", params).fetchone()[0])
         rows = [dict(row) for row in conn.execute(

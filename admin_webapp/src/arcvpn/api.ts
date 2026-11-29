@@ -516,6 +516,7 @@ export function userListItem(row: Json): Json {
     last_activity: row.last_online_at || null,
     has_subscription: Boolean(row.expires_at),
     subscription_status: isTrial ? 'trial' : active ? 'active' : 'expired',
+    friend_subscription_id: row.friend_subscription_id ?? null,
     subscription_is_trial: isTrial,
     subscription_end_date: row.expires_at || null,
     tariff_id: null,
