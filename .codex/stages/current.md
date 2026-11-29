@@ -25,3 +25,5 @@ OpenCode Console остаётся доступным адаптером. Акт�
 Owner approved production delivery of the tested DNS route. Best Bypass and AutoSelect LTE reserve reuse cdn-de.arccnet.space and the existing 24000/10 XHTTP route in group ee-origin (Royale 89.248.65.242). Keep Host/SNI, URLs and traffic multiplier 1. Remove the pinned entry from choices and probes. Verify generated LTE and standard subscriptions, admin labels and a persisted LatencyLab batch. Rollback is a scoped Git revert, which would restore the failed pinned entry.
 
 Local acceptance: 14 focused checks passed, admin type check passed. Vite built with esnext and minification disabled after Windows denied esbuild temporary file deletion.
+
+Production runtime c9a0552d fast-forwarded on Poland. Subscription service and operator timer active. Verified rendered LTE and standard profiles against production data. Public admin serves the new DNS label. LatencyLab 2026-11-29 13:59 MSK passed all five Orel mobile networks. The preceding run lacked a Beeline response and passed the other four.
