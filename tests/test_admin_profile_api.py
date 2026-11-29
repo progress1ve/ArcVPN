@@ -15,6 +15,7 @@ def test_profile_totals_full_history_currencies_status_and_plan(client, detail_d
         detail_db.execute("INSERT INTO payments(id,user_id,order_id,payment_type,status,paid_at,amount_cents,operation_type) VALUES(?,1,?,'balance','paid','2026-08-09',1,'addon_lte')",(i,f'p-{i}'))
     detail_db.execute("INSERT INTO payments(id,user_id,order_id,payment_type,status,paid_at,amount_cents,operation_type) VALUES(200,1,'failed','cards','canceled','2026-08-12',10000,'new'),(201,1,'deposit','cards','paid','2026-08-12',1000,'topup'),(202,1,'crypto','crypto','paid','2026-08-13',250,'addon_lte')")
     detail_db.execute("INSERT INTO payments(id,user_id,order_id,payment_type,status,paid_at,amount_stars,operation_type) VALUES(203,1,'stars','stars','succeeded','2026-08-13',25,'addon_lte')")
+    detail_db.execute("UPDATE payments SET amount_stars=3930 WHERE order_id='p-109'")
     monkeypatch.setattr(api,'_ADMIN_ACTIVITY_CACHE',{1:{'online_at':'2026-08-10','online_node':'Actual Sweden'}})
     data=client.get('/api/admin/users/700001/profile').get_json()
     assert len(data['payments'])==100

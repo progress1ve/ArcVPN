@@ -8,7 +8,7 @@ def payment_amounts(row):
     provider = bool(row.get('yookassa_payment_id'))
     rub = amount / 100 if provider else amount if kind in ('yookassa', 'yookassa_qr', 'cards', 'balance') else Decimal(0)
     return {'rub': float(rub), 'usd': float(amount / 100) if kind == 'crypto' else 0,
-            'stars': int(row.get('amount_stars') or 0)}
+            'stars': int(row.get('amount_stars') or 0) if kind == 'stars' else 0}
 
 
 def profile_facts(conn, user_id, subscriptions):

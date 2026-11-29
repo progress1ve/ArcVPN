@@ -6329,7 +6329,7 @@ def api_admin_user_detail(telegram_id: int):
             p.offer_code,p.status,p.period_days,COALESCE(p.paid_at,p.fulfilled_at) AS paid_at,p.is_custom_tariff,p.requested_device_limit,p.requested_lte_quota_gb,p.addon_kind,p.addon_units,p.addon_lte_gb,p.addon_device_units,t.device_limit AS tariff_device_limit,t.lte_quota_gb AS tariff_lte_quota_gb,t.name AS tariff_name,
             {_admin_payment_rub_sql()} AS amount_rub,
             CASE WHEN p.payment_type='crypto' THEN p.amount_cents/100.0 ELSE 0 END AS amount_usd,
-            COALESCE(p.amount_stars,0) AS amount_stars
+            CASE WHEN p.payment_type='stars' THEN COALESCE(p.amount_stars,0) ELSE 0 END AS amount_stars
             FROM payments p LEFT JOIN tariffs t ON t.id=p.tariff_id
             WHERE p.user_id=? ORDER BY COALESCE(p.paid_at,p.fulfilled_at) DESC,p.id DESC LIMIT 100 OFFSET ?""", (user_id,payment_cursor)).fetchall()]
         from bot.services.payment_labels import payment_label
