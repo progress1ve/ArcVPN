@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useMemo, memo } from 'react';
+import { useState, useMemo, memo } from 'react';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
@@ -27,7 +27,6 @@ import {
   PercentIcon,
   PinIcon,
   RemnawaveIcon,
-  SearchIcon,
   SendIcon,
   ServerIcon,
   SettingsIcon,
@@ -47,11 +46,9 @@ import {
   UsersIcon,
   WalletIcon,
   WheelIcon,
-  XIcon,
   RadarIcon,
 } from '@/components/icons';
 
-const IS_MAC = /Mac|iPhone|iPod|iPad/i.test(navigator.userAgent);
 
 // Section nav icons (24x24 viewBox)
 const icons = {
@@ -89,10 +86,8 @@ const icons = {
   lock: <LockIcon />,
   scroll: <HistoryIcon />,
   'list-checks': <ClipboardIcon />,
-  search: <SearchIcon />,
   'file-text': <FileTextIcon />,
   chevron: <ChevronRightIcon />,
-  x: <XIcon />,
 } as const;
 
 type IconName = keyof typeof icons;
@@ -507,10 +502,9 @@ const StatsBar = memo(function StatsBar({ systemInfo, dashboardStats, loading }:
 interface GlassCardProps {
   section: AdminSection;
   index: number;
-  searchTerm: string;
 }
 
-const GlassCard = memo(function GlassCard({ section, index, searchTerm }: GlassCardProps) {
+const GlassCard = memo(function GlassCard({ section, index }: GlassCardProps) {
   const { t } = useTranslation();
   const hasPermission = usePermissionStore((state) => state.hasPermission);
   const [hoveredItem, setHoveredItem] = useState<number | null>(null);
@@ -518,33 +512,7 @@ const GlassCard = memo(function GlassCard({ section, index, searchTerm }: GlassC
   // Hover styling alone signals interactivity.
   void index;
 
-  const visibleItems = useMemo(
-    () =>
-      section.items.filter((item) => {
-        if (!hasPermission(item.permission)) return false;
-        if (!searchTerm) return true;
-        return t(item.name).toLowerCase().includes(searchTerm.toLowerCase());
-      }),
-    [section.items, hasPermission, searchTerm, t],
-  );
-
-  const highlightMatch = useCallback(
-    (text: string) => {
-      if (!searchTerm) return text;
-      const idx = text.toLowerCase().indexOf(searchTerm.toLowerCase());
-      if (idx === -1) return text;
-      return (
-        <>
-          {text.slice(0, idx)}
-          <mark className="rounded-sm bg-accent-400/30 px-0.5 text-dark-100 light:text-champagne-900">
-            {text.slice(idx, idx + searchTerm.length)}
-          </mark>
-          {text.slice(idx + searchTerm.length)}
-        </>
-      );
-    },
-    [searchTerm],
-  );
+  const visibleItems = section.items.filter((item) => hasPermission(item.permission));
 
   if (visibleItems.length === 0) return null;
 
@@ -558,7 +526,7 @@ const GlassCard = memo(function GlassCard({ section, index, searchTerm }: GlassC
             key={item.to}
             to={item.to}
             className={cn(
-              'group/item flex items-center gap-2.5 rounded-xl border border-transparent px-2 py-1.5 transition-colors duration-150',
+              'group/item flex items-center gap-2.5 rounded-xl border border-transparent px-2 py-1.5 2xl:px-3 2xl:py-2.5 transition-colors duration-150',
               hoveredItem === i
                 ? 'border-dark-600/50 bg-dark-700/30 light:border-champagne-400/40 light:bg-champagne-200/50'
                 : 'hover:border-dark-600/50 hover:bg-dark-700/30 light:hover:border-champagne-400/40 light:hover:bg-champagne-200/50',
@@ -576,7 +544,7 @@ const GlassCard = memo(function GlassCard({ section, index, searchTerm }: GlassC
 
             {/* Label */}
             <span className="flex-1 truncate text-xs font-medium text-dark-200 transition-colors group-hover/item:text-dark-50 light:text-champagne-700 light:group-hover/item:text-champagne-950">
-              {highlightMatch(t(item.name))}
+              {t(item.name)}
             </span>
 
             {/* Chevron */}
@@ -594,10 +562,6 @@ const GlassCard = memo(function GlassCard({ section, index, searchTerm }: GlassC
 
 export default function AdminPanel() {
   const { t } = useTranslation();
-  const hasPermission = usePermissionStore((state) => state.hasPermission);
-  const permissions = usePermissionStore((state) => state.permissions);
-  const [search, setSearch] = useState('');
-  const inputRef = useRef<HTMLInputElement>(null);
   const { safeAreaInset, contentSafeAreaInset } = useTelegramSDK();
 
   const safeTop = Math.max(safeAreaInset.top, contentSafeAreaInset.top);
@@ -623,36 +587,10 @@ export default function AdminPanel() {
   // "loading" only counts the very first fetch — once we have any data, render it.
   const loading = systemInfoQuery.isLoading || dashboardStatsQuery.isLoading;
 
-  // Keyboard shortcuts: Cmd+K to focus search, Escape to clear
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
-        e.preventDefault();
-        inputRef.current?.focus();
-      }
-      if (e.key === 'Escape') {
-        setSearch('');
-        inputRef.current?.blur();
-      }
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, []);
-
-  // Track which sections have matching items (keeps original section refs for memo stability)
-  const visibleSectionIds = useMemo(() => {
-    const lower = search.toLowerCase();
-    return new Set(
-      sections
-        .filter((s) => s.items.some((item) => hasPermission(item.permission) && (!lower || t(item.name).toLowerCase().includes(lower))))
-        .map((s) => s.id),
-    );
-  }, [search, t, hasPermission, permissions]);
-
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       <div
-        className="relative z-10 mx-auto flex w-full max-w-[1600px] flex-1 flex-col gap-3 overflow-hidden px-4 sm:px-6"
+        className="relative z-10 mx-auto flex w-full max-w-[2000px] flex-1 flex-col gap-3 overflow-hidden px-4 sm:px-6"
         style={{
           paddingTop: safeTop > 0 ? `${safeTop}px` : 'env(safe-area-inset-top, 0px)',
           paddingBottom: safeBottom > 0 ? `${safeBottom}px` : 'env(safe-area-inset-bottom, 0px)',
@@ -729,77 +667,13 @@ export default function AdminPanel() {
           ))}
         </div>
 
-        {/* Hero + Search */}
-        <div className="flex shrink-0 flex-wrap items-center gap-3">
-          <h1 className="text-lg font-bold tracking-tight text-dark-50 light:text-champagne-900 sm:text-xl">
-            {t('admin.panel.title')}
-          </h1>
-          <div className="flex items-center gap-1.5 text-xs text-dark-400 light:text-champagne-500">
-            <span
-              aria-hidden="true"
-              className="h-1.5 w-1.5 rounded-full bg-success-400"
-              style={{ animation: 'adminPulse 2s ease-in-out infinite' }}
-            />
-            {t('admin.panel.statsOnline')}
-          </div>
-          {/* Search */}
-          <div className="relative ml-auto min-w-[160px] max-w-[360px] flex-1">
-            <div className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-dark-500 [&>svg]:h-3.5 [&>svg]:w-3.5">
-              {icons.search}
-            </div>
-            <input
-              ref={inputRef}
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={t('admin.panel.searchPlaceholder')}
-              aria-label={t('admin.panel.searchPlaceholder')}
-              className="w-full rounded-xl border border-dark-700/50 bg-dark-800/40 py-2 pl-8 pr-16 font-sans text-xs text-dark-100 outline-none backdrop-blur-lg transition-all placeholder:text-dark-500 focus:border-accent-500/40 focus:shadow-[0_0_0_3px_rgba(var(--color-accent-500),0.08)] light:border-champagne-300/50 light:bg-champagne-100/60 light:text-champagne-900 light:placeholder:text-champagne-500 light:focus:border-accent-500/40"
-            />
-            {search && (
-              <button
-                onClick={() => setSearch('')}
-                aria-label={t('admin.panel.searchClear')}
-                className="absolute right-12 top-1/2 -translate-y-1/2 text-dark-500 transition-colors hover:text-dark-300 [&>svg]:h-3.5 [&>svg]:w-3.5"
-              >
-                {icons.x}
-              </button>
-            )}
-            <kbd
-              aria-hidden="true"
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md border border-dark-700/50 bg-dark-800/60 px-1.5 py-0.5 font-mono text-2xs text-dark-500"
-            >
-              {IS_MAC ? '\u2318' : 'Ctrl+'}K
-            </kbd>
-          </div>
-        </div>
-
-        {/* Grid */}
+        <h1 className="shrink-0 text-lg font-bold tracking-tight text-dark-50 light:text-champagne-900 sm:text-xl 2xl:text-2xl">
+          {t('admin.panel.title')}
+        </h1>
         <div className="scrollbar-hide min-h-0 flex-1 overflow-auto pb-4">
-          {visibleSectionIds === null || visibleSectionIds.size > 0 ? (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-              {sections
-                .filter((s) => !visibleSectionIds || visibleSectionIds.has(s.id))
-                .map((section, i) => (
-                  <GlassCard key={section.id} section={section} index={i} searchTerm={search} />
-                ))}
-            </div>
-          ) : (
-            <div
-              className="flex flex-col items-center justify-center py-16"
-              role="status"
-              aria-live="polite"
-            >
-              <div className="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl border border-dark-700/50 bg-dark-800/40 text-dark-500 [&>svg]:h-6 [&>svg]:w-6">
-                {icons.search}
-              </div>
-              <h3 className="text-sm font-semibold text-dark-200 light:text-champagne-800">
-                {t('admin.panel.searchEmpty')}
-              </h3>
-              <p className="text-xs text-dark-500 light:text-champagne-600">
-                {t('admin.panel.searchEmptyHint')}
-              </p>
-            </div>
-          )}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 2xl:gap-5">
+            {sections.map((section, i) => <GlassCard key={section.id} section={section} index={i} />)}
+          </div>
         </div>
       </div>
     </div>
