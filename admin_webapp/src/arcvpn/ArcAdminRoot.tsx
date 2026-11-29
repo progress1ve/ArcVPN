@@ -140,7 +140,7 @@ function Login({ onSuccess }: { onSuccess: () => void }) {
           target="_blank"
           rel="noreferrer"
         >
-          Исходный код · AGPL-3.0
+          Лицензия и исходники
         </a>
       </form>
     </main>
@@ -192,14 +192,6 @@ function AdminRoutes() {
           <Route path="/admin/*" element={<Unavailable />} />
           <Route path="*" element={<Navigate to="/admin" replace />} />
         </Routes>
-      <a
-        className="mb-4 block text-right text-xs text-dark-400 transition-colors hover:text-dark-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-400"
-        href="https://github.com/progress1ve/ArcVPN/tree/main/admin_webapp"
-        target="_blank"
-        rel="noreferrer"
-      >
-        Исходный код · AGPL-3.0
-      </a>
       </Layout>
     </>
   );
