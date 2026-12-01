@@ -5,6 +5,7 @@ import re
 from monitoring.cdn_connections import HTTPS_PROBE_URL
 
 HOST = 'cdn-de.arccnet.space'
+LTE_SAFE_EDGE = '188.72.112.1'
 VARIANTS = {
  4096: {'path':'/api-se-test-4096','tag':'SE_CDN_TEST_4096','port':10012,'key':'X-Session-Token','interval':7},
  24000:{'path':'/api-se-test-24000','tag':'SE_CDN_TEST_24000','port':10013,'key':'X-Request-Trace','interval':10},
@@ -24,7 +25,7 @@ def settings(size):
 
 def outbound(source,size,tag):
  o=copy.deepcopy(source);o['tag']=tag
- o['settings']['vnext'][0].update(address=HOST,port=443)
+ o['settings']['vnext'][0].update(address=LTE_SAFE_EDGE if size == 24000 else HOST,port=443)
  s=o['streamSettings'];s['security']='tls';s.pop('realitySettings',None)
  s['tlsSettings']={'serverName':HOST,'fingerprint':'firefox','alpn':['h2','http/1.1']}
  variant=VARIANTS[size]

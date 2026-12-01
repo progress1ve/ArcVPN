@@ -50,7 +50,7 @@ def test_best_bypass_removes_weighted_reality_but_preserves_split_routing():
  assert len(proxies)==3
  assert not any(o['protocol']=='loopback' for o in r['outbounds'])
  assert {o['tag']:o['settings']['vnext'][0]['address'] for o in proxies}=={
-  'cdn-fast':'cdn-de.arccnet.space','cdn-safe':'cdn-de.arccnet.space',
+  'cdn-fast':'cdn-de.arccnet.space','cdn-safe':'188.72.112.1',
   'cdn-medium':'cdn-de.arccnet.space'}
  assert all(o['settings']['vnext'][0]['users'][0]['id']=='test-id' for o in proxies)
  assert all(o['streamSettings']['network']=='xhttp' for o in proxies)

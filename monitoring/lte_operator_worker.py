@@ -11,14 +11,14 @@ from pathlib import Path
 
 from database.connection import DB_PATH
 from monitoring.cdn_origin import active_origin
-from monitoring.cdn_fallbacks import HOST
+from monitoring.cdn_fallbacks import HOST, LTE_SAFE_EDGE
 from monitoring.latencylab_client import Client, LatencyLabError, OPERATORS
 from monitoring.lte_operator_alerts import Attempt, record_batch
 
 LOG = logging.getLogger(__name__)
 KEY_FILE = Path("/etc/arcvpn/latencylab.key")
 LOCK_FILE = Path("/run/lock/arcvpn-lte-monitor.lock")
-MONITORED_TARGET = "/api-lt-test-24000"
+MONITORED_TARGET = f"/api-lt-test-24000@{LTE_SAFE_EDGE}"
 
 def variant_links(profiles):
     """Serialize distinct CDN outbounds from the effective customer renderer."""
