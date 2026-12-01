@@ -22,7 +22,7 @@ def test_two_ordered_fallbacks_preserve_identity():
 
 def test_direct_profiles_have_no_balancers_or_loopbacks():
  from monitoring.weighted_connections import configure
- for number,size,interval in [(3,4096,7),(4,24000,10),(6,65536,'60-75'),(7,32768,10)]:
+ for number,size,interval in [(3,24000,10),(4,24000,10),(6,65536,'60-75'),(7,32768,10)]:
   p=template('🇪🇺 Обход глушилок #'+str(number));configure(p,p['routing']['balancers'][0],[('proxy-main-1',1)],'proxy-back-1')
   r=apply([p])[0];assert 'balancers' not in r['routing'];assert 'burstObservatory' not in r
   assert not any(o.get('protocol')=='loopback' for o in r['outbounds'])

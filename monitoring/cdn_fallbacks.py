@@ -33,8 +33,9 @@ def outbound(source,size,tag):
  o.pop('mux',None)
  return o
 
-def direct(profile,source,size):
+def direct(profile,source,size,edge=None):
  proxy=outbound(source,size,'cdn-direct');routing=profile.setdefault('routing',{})
+ if edge: proxy['settings']['vnext'][0]['address']=edge
  loopbacks={o.get('settings',{}).get('inboundTag') for o in profile['outbounds'] if o.get('protocol')=='loopback'}
  rules=[]
  for r in routing.get('rules',[]):
@@ -94,9 +95,10 @@ def apply(profiles,reserve_names=()):
   if '\u041b\u0443\u0447\u0448\u0438\u0439 \u043e\u0431\u0445\u043e\u0434' in profile.get('remarks',''):
    cdn_only(profile,candidates[0]);continue
   number=re.search(r'\u041e\u0431\u0445\u043e\u0434 \u0433\u043b\u0443\u0448\u0438\u043b\u043e\u043a\s*#(\d+)(?:\s|$)',profile.get('remarks',''))
-  size={3:4096,4:24000,6:65536,7:32768}.get(int(number.group(1))) if number else None
+  index=int(number.group(1)) if number else None
+  size={3:24000,4:24000,6:65536,7:32768}.get(index)
   if size:
-   direct(profile,candidates[0],size);continue
+   direct(profile,candidates[0],size,'188.72.112.2' if index==4 else None);continue
   fast=outbound(candidates[0],4096,'cdn-fast');safe=outbound(candidates[0],24000,'cdn-safe')
   for parent in parents:parent['fallbackTag']='cdn-stage'
   removed={o['tag'] for o in candidates}
