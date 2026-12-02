@@ -451,7 +451,7 @@ export default function ArcNodeDetail() {
           </h1>
           <p className="mt-2 text-sm text-dark-400">
             {server?.location || documented?.location || node?.country_code || 'Расположение не подтверждено'} ·{' '}
-            {server?.provider || (host === '45.141.202.248' ? 'RoyaleHosting' : host === '88.216.62.135' ? 'Cherry Servers' : host === '136.148.220.228' ? 'HostUp' : host === '87.251.19.197' ? 'One Cent Host' : 'Провайдер не указан')} · {node?.address || host}
+            {server?.provider || (host === '217.60.190.2' ? 'Turtle Ground' : host === '45.141.202.248' ? 'RoyaleHosting' : host === '88.216.62.135' ? 'Cherry Servers' : host === '136.148.220.228' ? 'HostUp' : host === '87.251.19.197' ? 'One Cent Host' : 'Провайдер не указан')} · {node?.address || host}
           </p>
         </div>
       </div>

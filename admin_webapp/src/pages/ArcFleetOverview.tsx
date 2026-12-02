@@ -13,7 +13,7 @@ export default function ArcFleetOverview(){
  const [health,setHealth]=useState<string>('Проверяем…');const [error,setError]=useState(false);
  useEffect(()=>{let live=true;const load=async()=>{
   const jobs=await Promise.allSettled([read<{remnawave:{nodes:Node[]}}>('/api/admin/overview'),...hosts.map(h=>read<Capacity>(`/api/admin/nodes/capacity?host=${h}&range=7d`)),read<{results:{operator:string;target_path:string;outcome:string;checked_at:string}[]}>('/api/admin/nodes/operator-probes')]);
-  if(!live)return;const overview=jobs[0];if(overview.status==='fulfilled')setNodes((overview.value as {remnawave:{nodes:Node[]}}).remnawave.nodes.filter(n=>hosts.includes(n.address)||nodeInventoryHost(n.address)==='45.141.202.248'));else setError(true);
+  if(!live)return;const overview=jobs[0];if(overview.status==='fulfilled')setNodes((overview.value as {remnawave:{nodes:Node[]}}).remnawave.nodes.filter(n=>hosts.includes(n.address)||n.address==='217.60.190.2'||nodeInventoryHost(n.address)==='45.141.202.248'));else setError(true);
   setCapacity(jobs.slice(1,3).map(r=>r.status==='fulfilled'?r.value as Capacity:null));
   // Unknown/offline provider probes do not establish a node outage.
   const recent=jobs.slice(3).flatMap(r=>{if(r.status!=='fulfilled')return [];const seen=new Set<string>();return ((r.value as {results?:{operator:string;target_path:string;outcome:string;checked_at:string}[]}).results||[]).filter(p=>{const key=`${p.operator}:${p.target_path}`;if(seen.has(key))return false;seen.add(key);return Date.now()-Date.parse(p.checked_at.replace(' ','T')+'Z')<86400000;});});
