@@ -50,6 +50,23 @@ def apply(profiles):
                 germany['remarks'] = GERMANY
                 result = [p for p in result if p.get('remarks') != GERMANY]
                 result.insert(result.index(alias) + 1, germany)
+                for index, profile in enumerate(result):
+                    if 'Автовыбор | Самый быстрый' not in profile.get('remarks', ''):
+                        continue
+                    auto = copy.deepcopy(profile)
+                    balancers = auto.get('routing', {}).get('balancers', [])
+                    observer = auto.get('burstObservatory', {}).get('subjectSelector')
+                    if not balancers or observer is None:
+                        continue
+                    selectors = balancers[0]['selector']
+                    tag = 'de-turtle'
+                    if tag not in selectors:
+                        candidate = copy.deepcopy(outbound)
+                        candidate['tag'] = tag
+                        auto['outbounds'].append(candidate)
+                        selectors.append(tag)
+                        observer.append(tag)
+                    result[index] = auto
     return result
 
 
