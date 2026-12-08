@@ -7,7 +7,7 @@
   import { status, tariffs, referral, loadStatus, loadTariffs, loadReferral } from '../lib/data.js'
   import { tg, getUser, haptic, selectionHaptic, openExternal, openTelegram, openPayment, setNativeBackHandler } from '../lib/telegram.js'
   import { copyText, toastMsg, toast } from '../lib/ui.js'
-  import { fetchAccount, fetchPublicConfig, fetchPreferences, fetchDevices, renameDevice, releaseDevice, fetchSupportMessages, sendSupportMessage, requestSupportManager, savePreferences, requestEmailCode, verifyEmailCode, unlinkEmail, createSbpPayment, createCardPayment, createAddonPayment, createEmailTrialPayment, startEmailFreeTrial, validatePromocode, fetchSbpPayment, fetchRecurringPayment, disableRecurringPayment, logout } from '../lib/api.js'
+  import { fetchAccount, fetchPublicConfig, fetchPreferences, fetchDevices, renameDevice, releaseDevice, fetchSupportMessages, sendSupportMessage, requestSupportManager, savePreferences, requestEmailCode, verifyEmailCode, unlinkEmail, createSbpPayment, createCardPayment, createAddonPayment, createEmailTrialPayment, startEmailFreeTrial, validatePromocode, fetchSbpPayment, fetchRecurringPayment, disableRecurringPayment, logout, trackTrialPreExpiryEvent } from '../lib/api.js'
   import { daysLeft, daysWord, formatBytes, formatDate } from '../lib/format.js'
   import ArcIcon from '../components/ArcIcon.svelte'
   import DeviceIcon from '../components/DeviceIcon.svelte'
@@ -216,6 +216,7 @@
   let promoBusy = false
   let promoMessage = ''
   let offerAutoApply = false
+  let preExpiryShownTracked = false
   let recurring = { enabled: false, method: null, provider_ready: false }
   let recurringBusy = false
   let recurringConfirm = false
@@ -259,6 +260,17 @@
   $: purchaseDevices = purchaseCustom ? customDevices : Number(selectedPlan?.device_limit || 2)
   $: purchaseLteGb = purchaseCustom ? customLteGb : Number(selectedPlan?.lte_quota_gb || 0)
   $: purchaseQuoteKey = `${selectedPlan?.id || 0}:${purchaseCustom ? `${purchaseDevices}:${purchaseLteGb}` : 'fixed'}`
+  $: preExpiryOffer = account?.trial_pre_expiry_offer?.eligible ? account.trial_pre_expiry_offer : null
+  $: serverStandardMonthlyPlan = plans.find((plan) => (plan.product_code || 'standard') === 'standard' && Number(plan.period_months) === 1) || null
+  $: preExpiryPriceRub = Number(serverStandardMonthlyPlan?.price_rub || preExpiryOffer?.price_rub || 0)
+  $: preExpiryButtonText = preExpiryPriceRub > 0
+    ? `Продлить на месяц за ${preExpiryPriceRub} ₽`
+    : (preExpiryOffer?.button_text || '')
+  $: preExpirySubtext = preExpiryOffer?.subtext || 'Оставшиеся дни триала сохранятся. Подписка добавит 30 дней к текущему сроку'
+  $: if (active === 'home' && !purchaseOpen && preExpiryOffer && !preExpiryShownTracked) {
+    preExpiryShownTracked = true
+    trackTrialPreExpiryEvent('shown', 'webapp')
+  }
   $: if (offerAutoApply && !accountLoading && selectedPlan && Number(selectedPlan.period_months) === 3) {
     offerAutoApply = false
     queueMicrotask(() => applyPromocode())
@@ -906,6 +918,16 @@
     window.scrollTo({ top: 0, behavior: 'instant' })
   }
 
+  function openPreExpiryOffer() {
+    haptic('light')
+    trackTrialPreExpiryEvent('clicked', 'webapp')
+    selectedProduct = 'standard'
+    requestedPlanMonths = 1
+    purchaseCustom = false
+    purchaseOpen = true
+    loadTariffs({ force: true })
+  }
+
   function closePurchase() {
     haptic('light')
     purchaseOpen = false
@@ -1228,6 +1250,16 @@
     const requestedScreen = pageUrl.searchParams.get('screen') || (pageUrl.hash === '#connect' ? 'connect' : '')
     const requestedProduct = pageUrl.searchParams.get('product')
     const requestedMonths = Number(pageUrl.searchParams.get('months') || 0)
+    const offerEntry = pageUrl.searchParams.get('offer_entry')
+    if (offerEntry === 'trial_pre_expiry_tg') {
+      selectedProduct = 'standard'
+      requestedPlanMonths = 1
+      purchaseCustom = false
+      purchaseOpen = true
+      trackTrialPreExpiryEvent('clicked', 'telegram')
+      pageUrl.searchParams.delete('offer_entry')
+      window.history.replaceState({}, '', `${pageUrl.pathname}${pageUrl.search}${pageUrl.hash}`)
+    }
     if (pageUrl.searchParams.get('offer') === 'trial_winback') {
       selectedProduct = 'standard'
       requestedPlanMonths = 3
@@ -1564,6 +1596,16 @@
             <button class="primary" on:click={openPurchase}><ArcIcon name="wallet" size={20} weight="duotone" />{primary?.is_active ? 'Продлить подписку' : 'Оформить подписку'}</button>
             <button class="secondary" on:click={openConnect}><ArcIcon name="download" size={20} weight="bold" />Подключить VPN</button>
           </div>
+
+          {#if preExpiryOffer && preExpiryButtonText}
+            <div class="trial-pre-expiry-offer" data-testid="trial-pre-expiry-offer">
+              <button class="trial-pre-expiry-btn" type="button" on:click={openPreExpiryOffer}>
+                <span>{preExpiryButtonText}</span>
+                <i><ArcIcon name="arrow" size={18} weight="bold" /></i>
+              </button>
+              <p class="trial-pre-expiry-note">{preExpirySubtext}</p>
+            </div>
+          {/if}
 
           {#if account?.identity_source === 'email' && (['available','pending','created','canceled','failed'].includes(account?.paid_trial_offer) || paymentKind === 'trial' && paymentOrderId) && paidTrialDismissed}
             <button class="paid-trial-banner" on:click={reopenPaidTrial}>
@@ -2130,6 +2172,13 @@
   .telegram-login-state { margin: 10px 0 0; color: var(--muted); text-align: center; font-size: 10px; }
   .paid-trial-backdrop{position:fixed;z-index:95;inset:0;display:grid;place-items:center;padding:20px;background:rgba(1,5,10,.72);backdrop-filter:blur(18px)}.paid-trial-card{box-sizing:border-box;width:min(100%,500px);padding:28px;border:1px solid rgba(157,218,255,.15);border-radius:30px;background:linear-gradient(150deg,#111d2a,#080f18 72%);box-shadow:0 35px 110px rgba(0,0,0,.62)}.paid-trial-kicker{color:#80c9f4;font-size:9px;font-weight:900;letter-spacing:.14em}.paid-trial-card h2{margin:10px 0 8px;font-size:30px;line-height:1.08;letter-spacing:-.045em}.paid-trial-card>p{margin:0;color:#aab8c6;font-size:12px;line-height:1.55}.paid-trial-methods{display:grid;gap:9px;margin-top:22px}.paid-trial-methods button{display:grid;grid-template-columns:42px 1fr 24px;align-items:center;gap:11px;min-height:68px;padding:10px 14px;border:1px solid rgba(174,211,241,.1);border-radius:20px;color:#fff;background:rgba(255,255,255,.025);text-align:left}.paid-trial-methods button.active{border-color:#83cdf7;background:rgba(105,191,240,.08)}.paid-trial-methods img{width:32px;height:32px}.paid-trial-methods span{display:flex;flex-direction:column;gap:3px}.paid-trial-methods small,.paid-trial-renew small{color:#91a3b4;font-size:10px}.paid-trial-methods em{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:#96d8ff;color:#07111b;font-style:normal}.paid-trial-renew{display:flex;align-items:center;gap:11px;margin-top:14px;padding:13px;border-radius:17px;background:rgba(139,196,235,.06)}.paid-trial-renew>i{display:grid;place-items:center;flex:0 0 29px;height:29px;border-radius:50%;color:#07111b;background:#96d8ff}.paid-trial-renew span{display:flex;flex-direction:column;gap:3px}.paid-trial-pay{width:100%;min-height:56px;margin-top:18px;border:0;border-radius:18px;color:#07131d;background:linear-gradient(125deg,#b6e7ff,#6bc0ef);font-weight:900}.paid-trial-later{width:100%;min-height:52px;margin-top:10px;border:1px solid #3c6f8f;border-radius:18px;color:#a9dcfa;background:transparent;font-weight:850}.paid-trial-later:hover{border-color:#8bd3fa;background:rgba(112,199,244,.06)}.paid-trial-error{margin-top:12px!important;color:#ffadb4!important}.paid-trial-legal{display:block;margin-top:12px;color:#74899c;font-size:9px;text-align:center}.paid-trial-legal a{color:#9bd9ff}
   .paid-trial-banner{display:flex;align-items:center;justify-content:space-between;width:100%;margin-top:18px;padding:16px 18px;border:1px solid rgba(136,211,253,.28);border-radius:21px;color:#fff;background:linear-gradient(120deg,rgba(89,176,225,.14),rgba(7,17,27,.75));text-align:left}.paid-trial-banner span{display:flex;flex-direction:column;gap:3px}.paid-trial-banner small{color:#82cef8;font-size:8px;font-weight:900;letter-spacing:.12em}.paid-trial-banner b{font-size:15px}.paid-trial-banner em{color:#8fa4b6;font-size:9px;font-style:normal}.paid-trial-banner>i{display:grid;place-items:center;width:36px;height:36px;border-radius:50%;color:#07111b;background:#98d9ff}
+  .trial-pre-expiry-offer{width:100%;margin-top:16px;display:flex;flex-direction:column;gap:8px}
+  .trial-pre-expiry-btn{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;padding:15px 18px;border:1px solid rgba(136,211,253,.38);border-radius:18px;color:#07111b;background:#98d9ff;font-size:15px;font-weight:800;text-align:left;cursor:pointer;transition:background .15s ease,transform .15s ease}
+  .trial-pre-expiry-btn:hover{background:#b1e3ff}
+  .trial-pre-expiry-btn:active{transform:scale(.99)}
+  .trial-pre-expiry-btn:focus-visible{outline:2px solid #fff;outline-offset:2px}
+  .trial-pre-expiry-btn>i{display:grid;place-items:center;width:30px;height:30px;flex-shrink:0;border-radius:50%;color:#98d9ff;background:#07111b}
+  .trial-pre-expiry-note{margin:0;padding:0 4px;color:#a8bccd;font-size:12px;line-height:1.45;text-align:left}
   .logout-row>i svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.logout-row b{color:#b9ddf2}.logout-backdrop{position:fixed;z-index:120;inset:0;display:grid;place-items:center;padding:20px;background:rgba(1,5,10,.72);backdrop-filter:blur(18px)}.logout-dialog{box-sizing:border-box;width:min(100%,430px);padding:28px;border:1px solid rgba(157,218,255,.15);border-radius:28px;background:linear-gradient(150deg,#111d2a,#080f18 72%);text-align:center;box-shadow:0 35px 110px rgba(0,0,0,.62)}.logout-dialog>i{display:grid;place-items:center;width:50px;height:50px;margin:0 auto 16px;border-radius:16px;color:#9bdcff;background:rgba(117,199,245,.09)}.logout-dialog h2{margin:0;font-size:27px}.logout-dialog p{margin:10px auto 22px;max-width:330px;color:#9aacbc;font-size:12px;line-height:1.55}.logout-dialog>div{display:grid;grid-template-columns:1fr 1fr;gap:10px}.logout-dialog button{min-height:52px;border-radius:17px;font-weight:900}.logout-no{border:1px solid #39637e;color:#aadcf8;background:transparent}.logout-yes{border:0;color:#08131c;background:#91d5fa}
   .qr-backdrop{position:fixed;z-index:122;inset:0;display:grid;place-items:center;padding:20px;background:rgba(1,5,10,.76);backdrop-filter:blur(18px)}.qr-dialog{position:relative;box-sizing:border-box;width:min(100%,420px);padding:28px;border:1px solid rgba(157,218,255,.15);border-radius:30px;background:linear-gradient(150deg,#111d2a,#080f18 72%);text-align:left;box-shadow:0 35px 110px rgba(0,0,0,.62)}.qr-dialog h2{margin:0;font-size:27px}.qr-dialog>p{margin:8px 34px 20px 0;color:#9aacbc;font-size:12px;line-height:1.5}.qr-close{position:absolute;top:15px;right:15px;width:38px;height:38px;border-radius:50%;color:#a9bac8;background:rgba(255,255,255,.06);font-size:24px}.qr-image{position:relative;overflow:hidden;padding:12px;border-radius:25px;background:#fff}.qr-image>img:first-child{display:block;width:100%;border-radius:14px}.qr-logo{position:absolute;left:50%;top:50%;width:44px;height:44px;padding:10px;border-radius:14px;background:#081522;transform:translate(-50%,-50%);object-fit:contain}.qr-done{width:100%;min-height:52px;margin-top:18px;border-radius:18px;color:#06111c;background:#91d5fa;font-weight:900}
   .qr-dismiss{position:absolute;inset:0;width:100%;height:100%;background:transparent}.qr-dialog{z-index:1}

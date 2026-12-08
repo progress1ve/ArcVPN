@@ -518,3 +518,7 @@ export async function unlinkEmail() {
 }
 
 export const logout = () => (import.meta.env.DEV ? Promise.resolve({ ok: true }) : post('/api/auth/logout'))
+export const trackTrialPreExpiryEvent = (event, surface = 'webapp') =>
+  (import.meta.env.DEV
+    ? Promise.resolve({ ok: true, recorded: true })
+    : post('/api/offers/trial-pre-expiry/event', { event, surface }, { keepalive: true }).catch(() => ({ ok: false })))

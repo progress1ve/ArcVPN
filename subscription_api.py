@@ -4174,6 +4174,15 @@ def api_create_sbp_payment():
             payment_method_type=method_type,
         ), timeout=45)
         save_yookassa_payment_id(order["order_id"], payment["yookassa_payment_id"])
+        from database.db_trial_pre_expiry import (
+            get_trial_pre_expiry_offer,
+            is_user_recorded_eligible,
+            record_offer_event,
+        )
+        if is_user_recorded_eligible(user_id) or get_trial_pre_expiry_offer(
+            user_id, record_eligible=True, surface="webapp"
+        ):
+            record_offer_event(user_id, "order_created", surface="webapp", order_id=order["order_id"])
     except Exception:
         logger.exception("Не удалось создать СБП-платёж для user=%s", telegram_id)
         if promo_code == "ARCTRIAL20":
@@ -4430,6 +4439,12 @@ def api_account():
     account = get_webapp_account(telegram_id)
     if not account:
         return _api_error("user_not_found", 404)
+    from database.db_trial_pre_expiry import get_trial_pre_expiry_offer
+    pre_expiry_offer = get_trial_pre_expiry_offer(
+        int(account["id"]),
+        record_eligible=True,
+        surface="webapp",
+    )
     response = jsonify({
         "ok": True,
         "telegram_id": telegram_id,
@@ -4441,9 +4456,44 @@ def api_account():
         "paid_trial_offer": email_paid_trial_state(int(account["id"])) if paid_trial_eligible(account) else "not_eligible",
         "free_trial_available": free_trial_available(account),
         "trial_offer": offer_details() if account.get("identity_source") == "email" else None,
+        "trial_pre_expiry_offer": pre_expiry_offer,
         "trial_methods": {"sbp": get_setting("yookassa_sbp_recurring_enabled", "0") == "1", "bank_card": get_setting("yookassa_recurring_enabled", "0") == "1"},
     })
     return _api_no_store(response)
+
+
+@app.route('/api/offers/trial-pre-expiry/event', methods=['POST'])
+def api_trial_pre_expiry_event():
+    telegram_id = _webapp_telegram_id()
+    if telegram_id is None:
+        return _api_error("unauthorized", 401)
+    account = get_webapp_account(telegram_id)
+    if not account:
+        return _api_error("user_not_found", 404)
+    payload = request.get_json(silent=True) or {}
+    event = str(payload.get("event") or "").strip().lower()
+    surface = str(payload.get("surface") or "").strip().lower()
+    if event not in {"shown", "clicked"} or surface not in {"webapp", "telegram"}:
+        return _api_error("invalid_event", 400)
+    if event == "shown" and surface != "webapp":
+        return _api_error("invalid_event", 400)
+
+    from database.db_trial_pre_expiry import (
+        get_trial_pre_expiry_offer,
+        is_user_recorded_eligible,
+        record_offer_event,
+    )
+    user_id = int(account["id"])
+    recorded = False
+    if event == "shown":
+        if get_trial_pre_expiry_offer(user_id, record_eligible=True, surface="webapp"):
+            recorded = record_offer_event(user_id, "offer_shown_webapp", surface="webapp")
+    else:
+        eligible = bool(get_trial_pre_expiry_offer(user_id, record_eligible=True, surface=surface))
+        if eligible or is_user_recorded_eligible(user_id):
+            event_type = "offer_clicked_telegram" if surface == "telegram" else "offer_clicked_webapp"
+            recorded = record_offer_event(user_id, event_type, surface=surface)
+    return _api_no_store(jsonify({"ok": True, "recorded": recorded}))
 
 
 @app.route('/api/preferences', methods=['GET', 'POST'])

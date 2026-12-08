@@ -1,40 +1,50 @@
-# Вызов менеджера и документация клиентов — 2026-11-25
+# Active — Trial Pre-Expiry Offer (Stage 1 Growth), 2026-12-08
 
-Запрос владельца и скриншот задают расположение. В открытом чате одна кнопка «Позвать менеджера» сразу под последним ответом ИИ. Пока запрос выполняется, кнопка отключена. После принятия под ответом остаётся статус «Менеджер приглашён». При сбое показать сообщение рядом с кнопкой и сохранить возможность повтора. Ввод и черновик остаются доступны. На месте приглашения используется и текущий статус переданного диалога. Для закрытого диалога или если уже ответил менеджер, кнопка скрыта.
+## Goal
+Increase conversion from first confirmed trial connection to first commercial subscription payment without changing tariffs, discounts, trial duration, referral rules, or payment status transitions.
 
-POST /api/support/manager принимает целое message_id последнего ответа ИИ в активном обращении текущего пользователя. Транзакция сохраняет передачу, подавляет зависшую генерацию и повторную отправку заявки. Если ИИ уже пометил обращение как требующее менеджера, явный вызов остаётся доступен. По первому принятому запросу используется текущая адресация уведомлений поддержки. Исправить геоданные автоматически кнопка не пытается.
+## Production baseline
+- Verified production commit on `pl-control` (`/root/ArcVPN`): `a334636490fc4c8caea75cfb4c414cca39ef32f1` (`Show Germany Turtle in admin node views`).
+- Services on `pl-control`: `arcvpn-bot.service`, `arcvpn-subscription.service`, `nginx.service` all `active`.
+- Isolated branch/worktree: `codex/trial-pre-expiry-offer` at `C:\Users\babay\.codex\worktrees\trial-pre-expiry-offer` (dirty primary owner checkout untouched).
 
-Поиск по коротким проверенным выдержкам официальных руководств Happ и INCY добавляет подходящие материалы к текущему запросу. Произвольные адреса из чата не запрашиваются. Для geosite.dat объяснить несоответствие правила и файла и дать один подтверждённый шаг для известного клиента. XrayCore без текста ошибки запрашивает точную ошибку. Источник проверить по клиенту и показать ссылку. Смена провайдера OpenCode зависит от доступного ключа Console и теста. Не менять подключение или конфигурацию узлов.
+## Scope & Contract
+- **Eligible user**: active trial (`used_trial=1` or active `trial_entitlements`), confirmed traffic/connection (`traffic_used > 0` or `normal_used_bytes > 0` or `lte_used_bytes > 0` or `connect_notified = 1` or `last_online_at IS NOT NULL`), zero successful commercial subscription payments, not banned, not active friend subscription, active key with `0 < remaining_seconds <= 48 * 3600`.
+- **WebApp / Cabinet (`HomeFlowPreview.svelte`)**: show compact offer block when `0 < remaining <= 48h` with button `Продлить на месяц за {price_rub} ₽` (server catalog price for `standard / 1 мес.`, currently `145 ₽`) and subtext `Оставшиеся дни триала сохранятся. Подписка добавит 30 дней к текущему сроку`. Opens existing purchase flow with `Standard · 1 мес.` preselected. Disappears after confirmed payment.
+- **Telegram (`bot/services/scheduler.py`)**: reuse existing `expiring_1d` notification and schedule. For eligible users, replace the renewal button with WebApp button `Продлить на месяц за {price_rub} ₽` pointing to `/app/?screen=tariffs&product=standard&months=1&offer_entry=trial_pre_expiry_tg` and include the remaining-days preservation note.
+- **Telemetry**: additive migration v78 (`payments.created_at` nullable for historical rows; `trial_pre_expiry_events` table for `eligible_first`, `offer_shown_webapp`, `offer_shown_telegram`, `offer_clicked_webapp`, `offer_clicked_telegram`, `order_created`). First confirmed payment reuses `payments.paid_at`. Opening generic `/app/?screen=tariffs` does NOT count as offer click.
+- **Metrics**: 14-day completed-window conversion rate (`first_paid_users / eligible_users`) and revenue per eligible user (`first_paid_revenue_rub / eligible_users`), observational (no control group), with absolute counts and diagnostic clicks/orders.
 
-Проверка: авторизация, чужой/устаревший ответ, повтор, поздняя генерация, закрытый чат, уже переданное обращение, интерфейс на 360/768/1280/1600, сборка клиента и совместимость старых ассетов, публичный API. Проверки отправки ведутся на тестовых данных без уведомлений реальных менеджеров. Откат — revert, восстановление прежней сборки и перезапуск API. Состояние уже переданных обращений сохраняется.
+## Non-Goals
+- No changes to tariffs, discounts, promocodes, trial duration, referrals, or mass broadcasts.
+- No changes to YooKassa/billing `pending` -> `canceled` status transitions (documented as a separate billing task).
+- No production deploy or live messages in this stage (review-ready branch + local QA only).
 
-## Проверка перед публикацией
+## Mapped Components
+- `database/migrations.py` (v78 additive migration)
+- `database/db_payments.py` (populate `payments.created_at` for new orders)
+- `database/db_trial_pre_expiry.py` (eligibility, event logging, 14-day observational metrics)
+- `subscription_api.py` (`/api/account`, `/api/offers/trial-pre-expiry/event`, order_created hook)
+- `bot/services/scheduler.py` (`expiring_1d` button replacement for eligible users)
+- `webapp/src/lib/api.js`, `webapp/src/views/HomeFlowPreview.svelte`, `webapp_dist/`
+- `tests/test_trial_pre_expiry_offer.py`
 
-101 тест поддержки прошёл на отдельной базе. Проверены подмена идентификатора, закрытый чат, повторный вызов, подавление позднего ответа ИИ и уведомление только при первом принятом запросе. Проверка в браузере на 360, 768, 1280 и 1600 px показала кнопку высотой 44 px сразу под ответом ИИ, без горизонтальной прокрутки. После нажатия отображается статус, черновик остаётся в поле. За исходное состояние взят скриншот владельца. Vite собрал клиент, предыдущие ассеты сохранены. Существующие предупреждения legacy CSS.
+## Acceptance Criteria
+1. Boundary checks: `0s` (expired) -> ineligible, `1s` -> eligible, `48h` -> eligible, `48h + 1s` -> ineligible.
+2. Exclusions: paid users, trial users without traffic, banned/friend users -> ineligible.
+3. Server-driven price: button displays live `standard / 1 мес.` price from server catalog (`145 ₽`) and opens purchase flow with `Standard · 1 мес.` preselected.
+4. Early renewal math: confirmed payment during active trial adds `+30 days` to existing `expires_at` (remaining trial preserved), and offer disappears.
+5. Cancellation return: `?payment=<order_id>` with `canceled` shows cancel state and allows retry; YooKassa `pending` cancellation behavior documented separately without mutating billing status transitions.
+6. Telemetry integrity: `eligible_first`, `offer_shown_webapp`, `offer_shown_telegram`, `offer_clicked_webapp`, `offer_clicked_telegram`, `order_created`, and `payments.paid_at` recorded; generic tariff open not counted as offer click; historical `payments.created_at` stays `NULL`.
+7. Responsive browser QA at `360`, `768`, `1280`, `1600` px: no horizontal overflow, no JS/console errors, readable hierarchy, verified mobile + desktop preview screenshots.
 
-[Happ: маршрутизация](https://www.happ.su/main/dev-docs/routing) · [INCY: маршрутизация](https://docs.incy.cc/routing/) · [INCY: импорт](https://docs.incy.cc/deep-links/) · [OpenCode Console](https://opencode.ai/docs/console/api/inference/)
+## Risks & Rollback
+- **Risks**: Additive SQLite migration v78 (`ALTER TABLE payments ADD COLUMN created_at DATETIME` + new table `trial_pre_expiry_events`) is backward-compatible and does not modify existing rows, UUIDs, URLs, or quotas.
+- **Separate billing note**: Confirmed YooKassa cancellation leaves `payments.status='pending'` in the local DB because `api_yookassa_webhook` (`payment.canceled`) and `reconcile_yookassa_payments` do not transition regular orders from `pending` to `canceled`. Left unchanged per stage boundary; tracked for a separate billing task.
+- **Rollback**: Revert this commit (or checkout `a334636490fc4c8caea75cfb4c414cca39ef32f1`) and restart `arcvpn-bot.service` + `arcvpn-subscription.service`; keep additive schema columns/table and old `webapp_dist/assets/*` chunks (no DB restore needed).
 
-## Публикация
-
-Runtime `b8486ea7` опубликован в main и применён fast-forward на Poland. Перезапущен только API подписки. API и бот активны, health 200, новый и предыдущий клиентские ассеты доступны, запрос к приглашению без авторизации возвращает 401. Синтетический запрос к реальному Groq распознал индикатор загрузки геофайлов Happ и вернул ссылку на инструкцию. Ответы по ошибке geosite.dat для обоих клиентов проверены с продакшен-кодом. Кнопка и черновик проверены в браузере на тестовой переписке. Реальным менеджерам тестовые уведомления не отправлялись.
-
-OpenCode Console остаётся доступным адаптером. Активный провайдер Groq. В приложении поиск по проверенным выдержкам работает независимо от провайдера. Следующий шаг для смены модели — действующий ключ Console и сравнение ответов на тех же сценариях. Поиск по произвольным сайтам в приложении не используется.
-
-## CDN edge retirement — 2026-11-29
-
-Owner approved production delivery of the tested DNS route. Best Bypass and AutoSelect LTE reserve reuse cdn-de.arccnet.space and the existing 24000/10 XHTTP route in group ee-origin (Royale 89.248.65.242). Keep Host/SNI, URLs and traffic multiplier 1. Remove the pinned entry from choices and probes. Verify generated LTE and standard subscriptions, admin labels and a persisted LatencyLab batch. Rollback is a scoped Git revert, which would restore the failed pinned entry.
-
-Local acceptance: 14 focused checks passed, admin type check passed. Vite built with esnext and minification disabled after Windows denied esbuild temporary file deletion.
-
-Production runtime c9a0552d fast-forwarded on Poland. Subscription service and operator timer active. Verified rendered LTE and standard profiles against production data. Public admin serves the new DNS label. LatencyLab 2026-11-29 13:59 MSK passed all five Orel mobile networks. The preceding run lacked a Beeline response and passed the other four.
-
-## LTE alerts for sustained incidents
-A confirmed ongoing outage now yields a daily reminder on a new UTC day with a failed check. Reminder events from one batch are combined by CDN path. Existing thresholds for first alert and recovery remain. Eight alert and LatencyLab tests passed. Rollback: revert this commit.
-
-Owner clarification: one successful tunnel check silently rearms alerts. Three failures trigger a fresh incident. Reminders continue only while failures persist.
-
-## Friend access in the main users directory
-Show currently active friend access as a searchable row with name, expiry, LTE traffic and a link to the existing management page. Guest credentials stay in the management endpoint. Acceptance: API returns one row per active guest, Cyrillic search works, expired/revoked guests stay out of the main list. Local suites: 15 passed; admin type check and build passed. Rollback: revert this commit.
-
-## Subscription operations in admin profile
-Use the existing subscriptions.manage endpoint to edit a subscription term, apply a tariff or manual base LTE and device limits, and reset LTE usage with panel identity verification. Preserve subscription credentials and purchased quota bonuses. TypeScript and Vite build passed. API, profile and LTE tests passed. Rollback by reverting the release.
+## Local Verification (2026-12-08)
+- `pytest tests/test_trial_pre_expiry_offer.py tests/test_trial_winback_offer.py -v`: **5 passed** (boundaries `0s`/`1s`/`48h`/`48h+1s`, paid/no-traffic/friend exclusions, dynamic server price, early renewal `+30d` preserving trial remainder + offer hiding, Telegram `expiring_1d` button replacement preserving schedule, historical `payments.created_at IS NULL`, 14-day completed-window observational metrics).
+- `webapp` build (`vite build`): **passed** (`184 modules`, `4.88s`); old `webapp_dist/assets/*` preserved alongside new chunks.
+- Headless Chromium QA (`360`, `768`, `1280`, `1600` px): **passed**, `overflow=false`, `0` console/page errors; verified cabinet CTA click (`Standard · 1 мес.`, `145 ₽`, `clicked/webapp`), Telegram deep-link (`clicked/telegram`, `offer_entry` stripped), generic `/app/?screen=tariffs` (`clicked_recorded=false`), canceled/pending return states, and confirmed payment (`+30d`, offer hidden).
+- Review-ready only: **not pushed, not deployed, no live broadcasts sent**.

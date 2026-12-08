@@ -28,7 +28,7 @@ def _add_column(conn: sqlite3.Connection, table: str, column_def: str) -> None:
 
 
 # Текущая версия схемы БД
-LATEST_VERSION = 77
+LATEST_VERSION = 78
 
 
 def get_current_version() -> int:
@@ -2684,6 +2684,12 @@ def migration_77(conn):
     conn.execute("CREATE INDEX IF NOT EXISTS idx_support_ai_attempts_window ON support_ai_attempts(thread_id,created_at)")
 
 
+def migration_78(conn):
+    """Add pre-expiry trial offer events and nullable payment creation timestamp."""
+    from database.db_trial_pre_expiry import create_schema
+    create_schema(conn)
+
+
 MIGRATIONS = {
     1: migration_1,
     2: migration_2,
@@ -2762,6 +2768,7 @@ MIGRATIONS = {
     75: migration_75,
     76: migration_76,
     77: migration_77,
+    78: migration_78,
 }
 
 

@@ -164,6 +164,7 @@ def get_expiring_keys(days: int) -> List[Dict[str, Any]]:
         cursor = conn.execute("""
             SELECT 
                 vk.id as vpn_key_id,
+                u.id as user_id,
                 u.telegram_id as user_telegram_id,
                 vk.expires_at,
                 vk.custom_name,
@@ -191,6 +192,7 @@ def get_expired_keys_today() -> List[Dict[str, Any]]:
         cursor = conn.execute("""
             SELECT 
                 vk.id as vpn_key_id,
+                u.id as user_id,
                 u.telegram_id as user_telegram_id,
                 vk.expires_at,
                 vk.custom_name

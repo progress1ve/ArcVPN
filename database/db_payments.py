@@ -395,8 +395,9 @@ def create_pending_order(
             (user_id, tariff_id, order_id, payment_type, vpn_key_id, 
              amount_cents, amount_stars, period_days, status, paid_at,
              promocode_id, discount_rub, operation_type, target_tariff_id,
-             fulfillment_status, fulfilled_at, fulfillment_error, attempt_count)
-            VALUES (?, ?, 'pending', ?, ?, ?, ?, ?, 'pending', NULL, ?, ?, ?, ?, 'pending', NULL, NULL, 0)
+             fulfillment_status, fulfilled_at, fulfillment_error, attempt_count,
+             created_at)
+            VALUES (?, ?, 'pending', ?, ?, ?, ?, ?, 'pending', NULL, ?, ?, ?, ?, 'pending', NULL, NULL, 0, CURRENT_TIMESTAMP)
         """, (
             user_id, tariff_id, payment_type, vpn_key_id,
             final_amount_cents,

@@ -511,9 +511,17 @@ def _pluralize_days(n: int) -> str:
     return f"{n} дней"
 
 
-def _expired_keyboard(vpn_key_id: int) -> InlineKeyboardMarkup:
+def _expired_keyboard(
+    vpn_key_id: int,
+    *,
+    offer_button_text: Optional[str] = None,
+    offer_webapp_url: Optional[str] = None,
+) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
-    builder.row(InlineKeyboardButton(text="⚡ Продлить подписку", callback_data=f"key_renew:{vpn_key_id}"))
+    if offer_button_text and offer_webapp_url:
+        builder.row(InlineKeyboardButton(text=offer_button_text, web_app=WebAppInfo(url=offer_webapp_url)))
+    else:
+        builder.row(InlineKeyboardButton(text="⚡ Продлить подписку", callback_data=f"key_renew:{vpn_key_id}"))
     builder.row(InlineKeyboardButton(text="🔐 Моя подписка", callback_data="my_keys"))
     builder.row(InlineKeyboardButton(text="🏠 На главную", callback_data="start"))
     return builder.as_markup()
@@ -568,16 +576,45 @@ async def check_and_send_expiry_notifications(bot: Bot) -> None:
 
         for key_info in expiring_keys:
             vpn_key_id = key_info['vpn_key_id']
+            user_id = key_info.get('user_id')
             user_telegram_id = key_info['user_telegram_id']
             days_left = key_info['days_left']
             keyname = key_info.get('custom_name', f"Подписка #{vpn_key_id}")
-            expiring_kb = _expired_keyboard(vpn_key_id)
 
             if not notification_allowed(user_telegram_id, "expiry"):
                 continue
             stage = "expiring_1d" if days_left <= 1 else "expiring_3d"
             if is_notification_sent_today(vpn_key_id, stage, 30):
                 continue
+
+            pre_expiry_offer = None
+            offer_url = None
+            if stage == "expiring_1d" and user_id is not None:
+                from database.db_trial_pre_expiry import (
+                    OFFER_ENTRY_TELEGRAM,
+                    get_trial_pre_expiry_offer,
+                    record_offer_event,
+                )
+                pre_expiry_offer = get_trial_pre_expiry_offer(
+                    int(user_id),
+                    record_eligible=True,
+                    surface="telegram",
+                )
+                if pre_expiry_offer:
+                    webapp_base = os.getenv(
+                        "WEBAPP_URL",
+                        getattr(__import__("config"), "SUBSCRIPTION_URL", "https://sub.arccnet.space"),
+                    ).rstrip("/")
+                    offer_url = (
+                        f"{webapp_base}/app/?screen=tariffs&product=standard&months=1"
+                        f"&offer_entry={OFFER_ENTRY_TELEGRAM}"
+                    )
+
+            expiring_kb = _expired_keyboard(
+                vpn_key_id,
+                offer_button_text=pre_expiry_offer["button_text"] if pre_expiry_offer else None,
+                offer_webapp_url=offer_url,
+            )
 
             text, photo = render_template(
                 'notification_text', default_notification,
@@ -587,8 +624,12 @@ async def check_and_send_expiry_notifications(bot: Bot) -> None:
                     '%имяключа%': keyname,
                 },
             )
+            if pre_expiry_offer and pre_expiry_offer["subtext"] not in text:
+                text = f"{text}\n\n{pre_expiry_offer['subtext']}."
             if await send_to_user(bot, user_telegram_id, text, reply_markup=expiring_kb, photo=photo):
                 log_notification_sent(vpn_key_id, stage)
+                if pre_expiry_offer and user_id is not None:
+                    record_offer_event(int(user_id), "offer_shown_telegram", surface="telegram")
                 sent_count += 1
             await asyncio.sleep(0.05)
 
