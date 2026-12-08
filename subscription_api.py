@@ -4139,16 +4139,26 @@ def api_create_sbp_payment():
     pre_expiry_offer = None
     offer_code = str(payload.get("offer_code") or "").strip()
     if offer_code == "trial_pre_expiry_std_1m":
+        requested_offer_key_id = payload.get("offer_vpn_key_id")
+        parsed_offer_key_id = None
+        if requested_offer_key_id is not None:
+            if isinstance(requested_offer_key_id, bool):
+                return _api_error("invalid_payment_request", 400)
+            try:
+                parsed_offer_key_id = int(requested_offer_key_id)
+            except (TypeError, ValueError):
+                return _api_error("invalid_payment_request", 400)
+            if parsed_offer_key_id <= 0:
+                return _api_error("invalid_payment_request", 400)
         from database.db_trial_pre_expiry import get_trial_pre_expiry_offer
         pre_expiry_offer = get_trial_pre_expiry_offer(user_id, record_eligible=True, surface="webapp")
-        requested_offer_key_id = payload.get("offer_vpn_key_id")
         if (
             not pre_expiry_offer
             or is_custom
             or int(tariff_id) != int(pre_expiry_offer["tariff_id"])
             or (
-                requested_offer_key_id is not None
-                and int(requested_offer_key_id) != int(pre_expiry_offer["vpn_key_id"])
+                parsed_offer_key_id is not None
+                and parsed_offer_key_id != int(pre_expiry_offer["vpn_key_id"])
             )
         ):
             return _api_error("offer_not_available", 409)

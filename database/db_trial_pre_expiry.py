@@ -150,10 +150,11 @@ def _resolve_trial_key(conn, user: dict, keys: list[dict]) -> Optional[dict]:
        - status must be active/activated (completed/failed/provisioning -> None).
        - if `vpn_key_id` is set, bind strictly to that exact key; never fall back to another key.
     2. For legacy rows without `trial_entitlements.vpn_key_id` (with `used_trial = 1`):
-       - match keys with `tariff_id == trial_tariff_id` (excluding admin tariff 1).
-       - if exactly 1 such key exists, use it; if >1, ambiguous -> None.
-       - if 0 such keys exist and the user has exactly 1 non-admin key total, use it;
-         if multiple keys exist without an unambiguous trial key -> None.
+       - identify trial keys strictly via confirmed project markers:
+         (a) `vpn_keys.tariff_id == trial_tariff_id` (from settings, default 3), or
+         (b) `payments.vpn_key_id` linked to a trial payment (`payment_type = 'trial'` or `operation_type = 'trial_start'`).
+       - if exactly 1 non-admin key matches these confirmed markers, use it.
+       - if 0 match (e.g., only a regular Standard key exists) or >1 match (ambiguous), return None.
     """
     uid = int(user["id"])
     trial_row = conn.execute(
@@ -174,18 +175,31 @@ def _resolve_trial_key(conn, user: dict, keys: list[dict]) -> Optional[dict]:
     elif not user["used_trial"]:
         return None
 
-    # Legacy fallback when trial_entitlements.vpn_key_id is absent.
+    # Legacy fallback: confirmed trial markers only (never assume an arbitrary single key is a trial).
     non_admin_keys = [k for k in keys if int(k["tariff_id"] or 0) != 1]
     if not non_admin_keys:
         return None
     trial_tariff_id = _get_trial_tariff_id(conn)
-    trial_tariff_keys = [k for k in non_admin_keys if int(k["tariff_id"] or 0) == trial_tariff_id]
-    if len(trial_tariff_keys) == 1:
-        return trial_tariff_keys[0]
-    if len(trial_tariff_keys) > 1:
-        return None
-    if len(non_admin_keys) == 1:
-        return non_admin_keys[0]
+    trial_payment_key_ids = {
+        int(r["vpn_key_id"])
+        for r in conn.execute("""
+            SELECT DISTINCT vpn_key_id
+            FROM payments
+            WHERE user_id = ?
+              AND vpn_key_id IS NOT NULL
+              AND (
+                  COALESCE(payment_type, '') = 'trial'
+                  OR COALESCE(operation_type, '') = 'trial_start'
+              )
+        """, (uid,)).fetchall()
+        if r["vpn_key_id"] is not None
+    }
+    confirmed_trial_keys = [
+        k for k in non_admin_keys
+        if int(k["tariff_id"] or 0) == trial_tariff_id or int(k["id"]) in trial_payment_key_ids
+    ]
+    if len(confirmed_trial_keys) == 1:
+        return confirmed_trial_keys[0]
     return None
 
 
@@ -406,10 +420,11 @@ def scan_and_record_eligible_users(*, now: Optional[datetime] = None) -> int:
     """
     Background scan that records `eligible_first` for every currently qualifying trial user,
     independently of cabinet visits or Telegram delivery.
+
+    Expiry timestamps are parsed and compared as UTC datetimes via `get_trial_pre_expiry_offer`
+    (never string-compared in SQL), so ISO strings with timezone offsets match cabinet checks.
     """
     ref_now = _utc_now(now)
-    now_sql = _format_utc(ref_now)
-    upper_sql = _format_utc(ref_now + timedelta(seconds=MAX_REMAINING_SECONDS))
 
     with get_db() as conn:
         candidates = conn.execute("""
@@ -418,8 +433,7 @@ def scan_and_record_eligible_users(*, now: Optional[datetime] = None) -> int:
             JOIN vpn_keys vk ON vk.user_id = u.id
             WHERE COALESCE(u.is_banned, 0) = 0
               AND vk.panel_disabled_at IS NULL
-              AND vk.expires_at > ?
-              AND vk.expires_at <= ?
+              AND vk.expires_at IS NOT NULL
               AND (
                   u.used_trial = 1
                   OR EXISTS (
@@ -431,7 +445,7 @@ def scan_and_record_eligible_users(*, now: Optional[datetime] = None) -> int:
                   SELECT 1 FROM trial_pre_expiry_events ev
                   WHERE ev.user_id = u.id AND ev.event_type = 'eligible_first'
               )
-        """, (now_sql, upper_sql)).fetchall()
+        """).fetchall()
 
     recorded = 0
     for row in candidates:

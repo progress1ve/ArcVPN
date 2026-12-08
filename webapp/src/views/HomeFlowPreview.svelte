@@ -269,16 +269,18 @@
     ? `Продлить на месяц за ${preExpiryPriceRub} ₽`
     : (preExpiryOffer?.button_text || '')
   $: preExpirySubtext = preExpiryOffer?.subtext || 'Оставшиеся дни триала сохранятся. Подписка добавит 30 дней к текущему сроку'
+  $: preExpiryLoading = preExpiryFlowActive && (accountLoading || $tariffs.loading)
+  $: preExpiryConfirmed = preExpiryFlowActive && !preExpiryLoading && Boolean(preExpiryOffer) && Boolean(serverStandardMonthlyPlan) && Number(serverStandardMonthlyPlan.id) === Number(preExpiryOffer.tariff_id)
+  $: preExpiryBlocked = preExpiryFlowActive && !preExpiryLoading && !preExpiryConfirmed
+  $: if (preExpiryConfirmed) {
+    if (selectedProduct !== 'standard') selectedProduct = 'standard'
+    if (requestedPlanMonths !== 1) requestedPlanMonths = 1
+    if (purchaseCustom) purchaseCustom = false
+    if (selectedPlanId !== serverStandardMonthlyPlan.id) selectedPlanId = serverStandardMonthlyPlan.id
+  }
   $: if (active === 'home' && !purchaseOpen && preExpiryOffer && !preExpiryShownTracked) {
     preExpiryShownTracked = true
     trackTrialPreExpiryEvent('shown', 'webapp')
-  }
-  $: if (preExpiryFlowActive && !$tariffs.loading && plans.length > 0 && !serverStandardMonthlyPlan) {
-    preExpiryFlowActive = false
-    purchaseOpen = false
-    requestedPlanMonths = 0
-    preExpiryUnavailableMessage = 'Месячный тариф «Стандарт» сейчас недоступен.'
-    toast(preExpiryUnavailableMessage)
   }
   $: if (offerAutoApply && !accountLoading && selectedPlan && Number(selectedPlan.period_months) === 3) {
     offerAutoApply = false
@@ -627,13 +629,18 @@
 
   async function buy(plan = preferredPlan, method = 'sbp') {
     if (!plan || paymentBusy) return
+    if (preExpiryFlowActive && !preExpiryConfirmed) {
+      paymentMessage = 'Предложение больше недоступно. Откройте все тарифы для обычного заказа.'
+      return
+    }
     paymentBusy = true
     paymentMessage = ''
     try {
       const createPayment = method === 'card' ? createCardPayment : createSbpPayment
-      const offerContext = preExpiryFlowActive && !purchaseCustom && preExpiryOffer && Number(plan.id) === Number(preExpiryOffer.tariff_id)
+      const offerContext = preExpiryFlowActive && preExpiryConfirmed
         ? { offerCode: preExpiryOffer.offer_code, offerVpnKeyId: preExpiryOffer.vpn_key_id }
         : null
+      if (preExpiryFlowActive && !offerContext) return
       const result = await createPayment(plan.id, purchaseDevices, purchaseLteGb, promoCode.trim(), method === 'card' && autoRenew, purchaseCustom, offerContext)
       paymentKind = 'subscription'
       paymentOrderId = result.order_id
@@ -869,6 +876,7 @@
   }
 
   function purchaseAction() {
+    if (preExpiryFlowActive && !preExpiryConfirmed) return
     if (paymentState === 'success') return closePurchase()
     if (paymentState === 'review') {
       purchaseOpen = false
@@ -935,20 +943,24 @@
   function openPreExpiryOffer() {
     haptic('light')
     preExpiryUnavailableMessage = ''
-    if (!$tariffs.loading && plans.length > 0 && !serverStandardMonthlyPlan) {
-      preExpiryFlowActive = false
-      purchaseOpen = false
-      preExpiryUnavailableMessage = 'Месячный тариф «Стандарт» сейчас недоступен.'
-      toast(preExpiryUnavailableMessage)
-      return
-    }
     trackTrialPreExpiryEvent('clicked', 'webapp')
     preExpiryFlowActive = true
     selectedProduct = 'standard'
     requestedPlanMonths = 1
     purchaseCustom = false
     purchaseOpen = true
-    loadTariffs({ force: true })
+    if (!$tariffs.data) loadTariffs({ force: true })
+  }
+
+  function openGenericCatalog() {
+    haptic('light')
+    preExpiryFlowActive = false
+    preExpiryUnavailableMessage = ''
+    requestedPlanMonths = 0
+    purchaseCustom = false
+    selectedProduct = 'standard'
+    selectedPlanId = preferredPlan?.id || plans[0]?.id || null
+    purchaseOpen = true
   }
 
   function closePurchase() {
@@ -960,6 +972,7 @@
   }
 
   function openCustomTariff() {
+    preExpiryFlowActive = false
     purchaseCustom = true
     customMonths = Number(selectedPlan?.period_months || 3)
     customDevices = Number(selectedPlan?.device_limit || 3)
@@ -1024,6 +1037,9 @@
 
   function choosePlan(id) {
     selectionHaptic()
+    if (preExpiryFlowActive && (!preExpiryOffer || Number(id) !== Number(preExpiryOffer.tariff_id))) {
+      preExpiryFlowActive = false
+    }
     selectedPlanId = id
     promoQuote = null
     promoMessage = promoCode ? 'Примените промокод заново для выбранного периода.' : ''
@@ -1366,7 +1382,7 @@
               <button class:active={addonLteGb===pack[0]} aria-pressed={addonLteGb===pack[0]} disabled={Boolean(addonBusy)} on:click={() => addonLteGb=addonLteGb===pack[0]?0:pack[0]}><b>{pack[0]} ГБ</b><span>{pack[1]} ₽</span></button>
             {/each}
           </div><small>Докупленные ГБ действуют месяц с момента активации докупки.</small></section>
-          <section class="addon-block"><h2>Устройства</h2><div class="device-stepper"><button aria-label="Уменьшить количество устройств" disabled={addonDevices<=0||Boolean(addonBusy)} on:click={() => addonDevices--}>−</button><strong>{addonDevices}</strong><button aria-label="Увеличить количество устройств" disabled={addonDevices>=addonDeviceMax||Boolean(addonBusy)} on:click={() => addonDevices++}>+</button></div><small>25 ₽ за устройство · максимум 15 устройств в подписке.</small></section>
+          <section class="addon-block"><h2>Устройства</h2><div class="device-stepper"><button aria-label="Уменьшить количество устройств" disabled={addonDevices<=0||Boolean(addonBusy)} on:click={() => addonDevices--}>−</button><strong>{addonDevices}</strong><button aria-label="Уменьшить количество устройств" disabled={addonDevices>=addonDeviceMax||Boolean(addonBusy)} on:click={() => addonDevices++}>+</button></div><small>25 ₽ за устройство · максимум 15 устройств в подписке.</small></section>
           <section class="purchase-total"><div class="total-row"><span>Выбрано</span><small>{addonLteGb ? `${addonLteGb} ГБ` : 'без трафика'} · {addonDevices} устр.</small></div><button disabled={!addonTotalRub||Boolean(addonBusy)} on:click={addonPurchaseAction}><span>{paymentState==='awaiting'?'Открыть оплату снова':addonTotalRub?'Выбрать способ оплаты':'Выберите трафик или устройство'}</span>{#if addonTotalRub}<strong>{rub(addonTotalRub)}</strong>{/if}</button></section>
           {#if paymentMessage}<p class="purchase-error" role="status">{paymentMessage}</p>{/if}
           {#if paymentMethodOpen}
@@ -1380,7 +1396,25 @@
             <h1>{purchaseCustom ? 'Свой тариф' : 'Подписка'}</h1>
           </header>
 
-          {#if purchaseCustom}
+          {#if preExpiryLoading}
+            <section class="pre-expiry-gate" role="status" data-testid="trial-pre-expiry-loading">
+              <i class="payment-spinner"></i>
+              <div>
+                <strong>Проверяем предложение…</strong>
+                <p>Загружаем данные аккаунта и актуальную цену тарифа.</p>
+              </div>
+            </section>
+          {:else if preExpiryBlocked}
+            <section class="pre-expiry-gate is-blocked" role="alert" data-testid="trial-pre-expiry-unavailable">
+              <div>
+                <strong>Предложение больше недоступно</strong>
+                <p>{!serverStandardMonthlyPlan ? 'Месячный тариф «Стандарт» сейчас недоступен.' : 'Срок действия предложения закончился или условия подписки изменились.'}</p>
+              </div>
+              <button class="pre-expiry-catalog-btn" type="button" data-testid="trial-pre-expiry-open-catalog" on:click={openGenericCatalog}>
+                Открыть все тарифы
+              </button>
+            </section>
+          {:else if purchaseCustom}
             <section class="custom-builder" aria-label="Настройка своего тарифа">
               <div class="custom-control">
                 <header><span>Срок подписки</span><strong>{customMonths} {customMonths === 1 ? 'месяц' : customMonths < 5 ? 'месяца' : 'месяцев'}</strong></header>
@@ -1455,7 +1489,8 @@
             </nav>
           {/if}
 
-          <section class="purchase-total">
+          {#if !preExpiryLoading && !preExpiryBlocked}
+            <section class="purchase-total">
             {#if paymentState !== 'idle'}
               <div class="payment-state" class:success={paymentState === 'success'} class:canceled={paymentState === 'canceled'} class:review={paymentState === 'review'} role="status" aria-live="polite">
                 <span class="payment-state-icon">
@@ -1477,6 +1512,7 @@
             {#if paymentOrderId && paymentState === 'awaiting'}<button class="payment-check" disabled={paymentChecking} on:click={() => checkPayment(false)}>Проверить сейчас</button>{/if}
             {#if paymentState === 'idle' && paymentMessage}<p class="purchase-error" role="alert">{paymentMessage}</p>{/if}
           </section>
+          {/if}
 
           {#if paymentMethodOpen}
             <div class="payment-method-backdrop" role="button" tabindex="0" aria-label="Закрыть выбор способа оплаты" on:click={closePaymentBackdrop} on:keydown={paymentBackdropKey} transition:fade={{duration: reducedMotion ? 0 : 140}}>
@@ -2208,6 +2244,12 @@
   .trial-pre-expiry-btn:focus-visible{outline:2px solid #fff;outline-offset:2px}
   .trial-pre-expiry-btn>i{display:grid;place-items:center;width:30px;height:30px;flex-shrink:0;border-radius:50%;color:#98d9ff;background:#07111b}
   .trial-pre-expiry-note{margin:0;padding:0 4px;color:#a8bccd;font-size:12px;line-height:1.45;text-align:left}
+  .pre-expiry-gate{display:flex;flex-direction:column;gap:14px;margin-top:20px;padding:22px 20px;border:1px solid rgba(157,218,255,.16);border-radius:22px;background:rgba(15,27,40,.86);color:#e9f4fc}
+  .pre-expiry-gate strong{display:block;font-size:16px;font-weight:800}
+  .pre-expiry-gate p{margin:6px 0 0;color:#9eb3c6;font-size:13px;line-height:1.45}
+  .pre-expiry-catalog-btn{min-height:48px;padding:0 18px;border:0;border-radius:16px;color:#07111b;background:#98d9ff;font-size:14px;font-weight:800;cursor:pointer}
+  .pre-expiry-catalog-btn:hover{background:#b1e3ff}
+  .pre-expiry-catalog-btn:focus-visible{outline:2px solid #fff;outline-offset:2px}
   .logout-row>i svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.logout-row b{color:#b9ddf2}.logout-backdrop{position:fixed;z-index:120;inset:0;display:grid;place-items:center;padding:20px;background:rgba(1,5,10,.72);backdrop-filter:blur(18px)}.logout-dialog{box-sizing:border-box;width:min(100%,430px);padding:28px;border:1px solid rgba(157,218,255,.15);border-radius:28px;background:linear-gradient(150deg,#111d2a,#080f18 72%);text-align:center;box-shadow:0 35px 110px rgba(0,0,0,.62)}.logout-dialog>i{display:grid;place-items:center;width:50px;height:50px;margin:0 auto 16px;border-radius:16px;color:#9bdcff;background:rgba(117,199,245,.09)}.logout-dialog h2{margin:0;font-size:27px}.logout-dialog p{margin:10px auto 22px;max-width:330px;color:#9aacbc;font-size:12px;line-height:1.55}.logout-dialog>div{display:grid;grid-template-columns:1fr 1fr;gap:10px}.logout-dialog button{min-height:52px;border-radius:17px;font-weight:900}.logout-no{border:1px solid #39637e;color:#aadcf8;background:transparent}.logout-yes{border:0;color:#08131c;background:#91d5fa}
   .qr-backdrop{position:fixed;z-index:122;inset:0;display:grid;place-items:center;padding:20px;background:rgba(1,5,10,.76);backdrop-filter:blur(18px)}.qr-dialog{position:relative;box-sizing:border-box;width:min(100%,420px);padding:28px;border:1px solid rgba(157,218,255,.15);border-radius:30px;background:linear-gradient(150deg,#111d2a,#080f18 72%);text-align:left;box-shadow:0 35px 110px rgba(0,0,0,.62)}.qr-dialog h2{margin:0;font-size:27px}.qr-dialog>p{margin:8px 34px 20px 0;color:#9aacbc;font-size:12px;line-height:1.5}.qr-close{position:absolute;top:15px;right:15px;width:38px;height:38px;border-radius:50%;color:#a9bac8;background:rgba(255,255,255,.06);font-size:24px}.qr-image{position:relative;overflow:hidden;padding:12px;border-radius:25px;background:#fff}.qr-image>img:first-child{display:block;width:100%;border-radius:14px}.qr-logo{position:absolute;left:50%;top:50%;width:44px;height:44px;padding:10px;border-radius:14px;background:#081522;transform:translate(-50%,-50%);object-fit:contain}.qr-done{width:100%;min-height:52px;margin-top:18px;border-radius:18px;color:#06111c;background:#91d5fa;font-weight:900}
   .qr-dismiss{position:absolute;inset:0;width:100%;height:100%;background:transparent}.qr-dialog{z-index:1}
