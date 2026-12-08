@@ -217,6 +217,8 @@
   let promoMessage = ''
   let offerAutoApply = false
   let preExpiryShownTracked = false
+  let preExpiryFlowActive = false
+  let preExpiryUnavailableMessage = ''
   let recurring = { enabled: false, method: null, provider_ready: false }
   let recurringBusy = false
   let recurringConfirm = false
@@ -270,6 +272,13 @@
   $: if (active === 'home' && !purchaseOpen && preExpiryOffer && !preExpiryShownTracked) {
     preExpiryShownTracked = true
     trackTrialPreExpiryEvent('shown', 'webapp')
+  }
+  $: if (preExpiryFlowActive && !$tariffs.loading && plans.length > 0 && !serverStandardMonthlyPlan) {
+    preExpiryFlowActive = false
+    purchaseOpen = false
+    requestedPlanMonths = 0
+    preExpiryUnavailableMessage = 'Месячный тариф «Стандарт» сейчас недоступен.'
+    toast(preExpiryUnavailableMessage)
   }
   $: if (offerAutoApply && !accountLoading && selectedPlan && Number(selectedPlan.period_months) === 3) {
     offerAutoApply = false
@@ -622,7 +631,10 @@
     paymentMessage = ''
     try {
       const createPayment = method === 'card' ? createCardPayment : createSbpPayment
-      const result = await createPayment(plan.id, purchaseDevices, purchaseLteGb, promoCode.trim(), method === 'card' && autoRenew, purchaseCustom)
+      const offerContext = preExpiryFlowActive && !purchaseCustom && preExpiryOffer && Number(plan.id) === Number(preExpiryOffer.tariff_id)
+        ? { offerCode: preExpiryOffer.offer_code, offerVpnKeyId: preExpiryOffer.vpn_key_id }
+        : null
+      const result = await createPayment(plan.id, purchaseDevices, purchaseLteGb, promoCode.trim(), method === 'card' && autoRenew, purchaseCustom, offerContext)
       paymentKind = 'subscription'
       paymentOrderId = result.order_id
       paymentConfirmationUrl = result.confirmation_url
@@ -636,6 +648,8 @@
         ? 'СБП временно недоступна. Попробуйте через минуту.'
         : error.reason === 'recurring_method_not_enabled'
           ? 'ЮKassa ещё подключает автопродление для выбранного способа. Выберите оплату картой или отключите автопродление.'
+        : error.reason === 'offer_not_available'
+          ? 'Предложение больше недоступно. Выберите актуальный тариф.'
         : 'Не удалось создать платёж. Попробуйте ещё раз.'
     } finally { paymentBusy = false }
   }
@@ -920,7 +934,16 @@
 
   function openPreExpiryOffer() {
     haptic('light')
+    preExpiryUnavailableMessage = ''
+    if (!$tariffs.loading && plans.length > 0 && !serverStandardMonthlyPlan) {
+      preExpiryFlowActive = false
+      purchaseOpen = false
+      preExpiryUnavailableMessage = 'Месячный тариф «Стандарт» сейчас недоступен.'
+      toast(preExpiryUnavailableMessage)
+      return
+    }
     trackTrialPreExpiryEvent('clicked', 'webapp')
+    preExpiryFlowActive = true
     selectedProduct = 'standard'
     requestedPlanMonths = 1
     purchaseCustom = false
@@ -929,6 +952,7 @@
   }
 
   function closePurchase() {
+    preExpiryFlowActive = false
     haptic('light')
     purchaseOpen = false
     paymentMethodOpen = false
@@ -1252,6 +1276,8 @@
     const requestedMonths = Number(pageUrl.searchParams.get('months') || 0)
     const offerEntry = pageUrl.searchParams.get('offer_entry')
     if (offerEntry === 'trial_pre_expiry_tg') {
+      preExpiryUnavailableMessage = ''
+      preExpiryFlowActive = true
       selectedProduct = 'standard'
       requestedPlanMonths = 1
       purchaseCustom = false
@@ -1597,6 +1623,9 @@
             <button class="secondary" on:click={openConnect}><ArcIcon name="download" size={20} weight="bold" />Подключить VPN</button>
           </div>
 
+          {#if preExpiryUnavailableMessage}
+            <p class="form-message" role="alert" data-testid="trial-pre-expiry-unavailable">{preExpiryUnavailableMessage}</p>
+          {/if}
           {#if preExpiryOffer && preExpiryButtonText}
             <div class="trial-pre-expiry-offer" data-testid="trial-pre-expiry-offer">
               <button class="trial-pre-expiry-btn" type="button" on:click={openPreExpiryOffer}>

@@ -4136,13 +4136,47 @@ def api_create_sbp_payment():
                 return _api_error(promo_error or "invalid_promocode", 400)
             discount_rub = min(price_rub - 1, int(compute_discount_rub(promocode, total_rub) or 0))
         total_rub = max(1, total_rub - discount_rub)
-    keys = get_user_keys_for_display(telegram_id)
-    key_id = keys[0].get("id") if keys else None
+    pre_expiry_offer = None
+    offer_code = str(payload.get("offer_code") or "").strip()
+    if offer_code == "trial_pre_expiry_std_1m":
+        from database.db_trial_pre_expiry import get_trial_pre_expiry_offer
+        pre_expiry_offer = get_trial_pre_expiry_offer(user_id, record_eligible=True, surface="webapp")
+        requested_offer_key_id = payload.get("offer_vpn_key_id")
+        if (
+            not pre_expiry_offer
+            or is_custom
+            or int(tariff_id) != int(pre_expiry_offer["tariff_id"])
+            or (
+                requested_offer_key_id is not None
+                and int(requested_offer_key_id) != int(pre_expiry_offer["vpn_key_id"])
+            )
+        ):
+            return _api_error("offer_not_available", 409)
+        key_id = int(pre_expiry_offer["vpn_key_id"])
+    else:
+        keys = get_user_keys_for_display(telegram_id)
+        key_id = keys[0].get("id") if keys else None
     order = prepare_payment_order(
         user_id=user_id, tariff_id=tariff_id, payment_type="yookassa_card" if method_type == "bank_card" else "yookassa_qr",
         vpn_key_id=key_id, amount_cents=total_rub * 100,
         operation_type="renew" if key_id else "new", promocode_id=promocode.get("id") if promocode else None,
     )
+    _track_pre_expiry_order = False
+    try:
+        from database.db_trial_pre_expiry import (
+            get_trial_pre_expiry_offer,
+            is_user_recorded_eligible,
+            safe_record_offer_event,
+        )
+        _track_pre_expiry_order = bool(
+            pre_expiry_offer
+            or is_user_recorded_eligible(user_id)
+            or get_trial_pre_expiry_offer(user_id, record_eligible=True, surface="webapp")
+        )
+        if _track_pre_expiry_order:
+            safe_record_offer_event(user_id, "order_created", surface="webapp", order_id=order["order_id"])
+    except Exception:
+        logger.warning("Pre-expiry order_created telemetry failed for order=%s", order["order_id"], exc_info=True)
     if promo_code == "ARCTRIAL20":
         from database.db_trial_winback import claim_offer
         if not claim_offer(user_id, order["order_id"], discount_rub):
@@ -4174,21 +4208,24 @@ def api_create_sbp_payment():
             payment_method_type=method_type,
         ), timeout=45)
         save_yookassa_payment_id(order["order_id"], payment["yookassa_payment_id"])
-        from database.db_trial_pre_expiry import (
-            get_trial_pre_expiry_offer,
-            is_user_recorded_eligible,
-            record_offer_event,
-        )
-        if is_user_recorded_eligible(user_id) or get_trial_pre_expiry_offer(
-            user_id, record_eligible=True, surface="webapp"
-        ):
-            record_offer_event(user_id, "order_created", surface="webapp", order_id=order["order_id"])
     except Exception:
         logger.exception("Не удалось создать СБП-платёж для user=%s", telegram_id)
         if promo_code == "ARCTRIAL20":
             from database.db_trial_winback import release_offer
             release_offer(user_id, order["order_id"])
         return _api_error("payment_provider_unavailable", 503)
+    # Isolated from provider checkout: telemetry failure must never fail a created YooKassa payment.
+    if _track_pre_expiry_order:
+        try:
+            from database.db_trial_pre_expiry import safe_record_offer_event
+            safe_record_offer_event(
+                user_id,
+                "provider_payment_created",
+                surface="webapp",
+                order_id=order["order_id"],
+            )
+        except Exception:
+            logger.warning("Pre-expiry provider_payment_created telemetry failed for order=%s", order["order_id"], exc_info=True)
     return _api_no_store(jsonify({
         "ok": True, "order_id": order["order_id"],
         "confirmation_url": payment["qr_url"], "status": payment["status"],
@@ -4439,12 +4476,16 @@ def api_account():
     account = get_webapp_account(telegram_id)
     if not account:
         return _api_error("user_not_found", 404)
-    from database.db_trial_pre_expiry import get_trial_pre_expiry_offer
-    pre_expiry_offer = get_trial_pre_expiry_offer(
-        int(account["id"]),
-        record_eligible=True,
-        surface="webapp",
-    )
+    pre_expiry_offer = None
+    try:
+        from database.db_trial_pre_expiry import get_trial_pre_expiry_offer
+        pre_expiry_offer = get_trial_pre_expiry_offer(
+            int(account["id"]),
+            record_eligible=True,
+            surface="webapp",
+        )
+    except Exception:
+        logger.warning("Pre-expiry offer evaluation failed for account=%s", account.get("id"), exc_info=True)
     response = jsonify({
         "ok": True,
         "telegram_id": telegram_id,
@@ -4481,18 +4522,21 @@ def api_trial_pre_expiry_event():
     from database.db_trial_pre_expiry import (
         get_trial_pre_expiry_offer,
         is_user_recorded_eligible,
-        record_offer_event,
+        safe_record_offer_event,
     )
     user_id = int(account["id"])
     recorded = False
-    if event == "shown":
-        if get_trial_pre_expiry_offer(user_id, record_eligible=True, surface="webapp"):
-            recorded = record_offer_event(user_id, "offer_shown_webapp", surface="webapp")
-    else:
-        eligible = bool(get_trial_pre_expiry_offer(user_id, record_eligible=True, surface=surface))
-        if eligible or is_user_recorded_eligible(user_id):
-            event_type = "offer_clicked_telegram" if surface == "telegram" else "offer_clicked_webapp"
-            recorded = record_offer_event(user_id, event_type, surface=surface)
+    try:
+        if event == "shown":
+            if get_trial_pre_expiry_offer(user_id, record_eligible=True, surface="webapp"):
+                recorded = safe_record_offer_event(user_id, "offer_shown_webapp", surface="webapp")
+        else:
+            eligible = bool(get_trial_pre_expiry_offer(user_id, record_eligible=True, surface=surface))
+            if eligible or is_user_recorded_eligible(user_id):
+                event_type = "offer_clicked_telegram" if surface == "telegram" else "offer_clicked_webapp"
+                recorded = safe_record_offer_event(user_id, event_type, surface=surface)
+    except Exception:
+        logger.warning("Pre-expiry event endpoint failed for user=%s event=%s", user_id, event, exc_info=True)
     return _api_no_store(jsonify({"ok": True, "recorded": recorded}))
 
 

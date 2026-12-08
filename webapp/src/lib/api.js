@@ -409,10 +409,16 @@ export const registerImportDevice = (subId, device) =>
   (import.meta.env.DEV
     ? Promise.resolve({ ok: true, device_name: device?.model || device?.platform || 'Устройство' })
     : post(`/api/device/import/${encodeURIComponent(subId)}`, device, { keepalive: true }))
-export const createSbpPayment = (tariffId, devices = 2, lteGb = 0, promocode = '', autoRenew = true, custom = false) =>
-  post('/api/payments/sbp', { tariff_id: tariffId, devices, lte_gb: lteGb, promocode, auto_renew: autoRenew, custom })
-export const createCardPayment = (tariffId, devices = 2, lteGb = 0, promocode = '', autoRenew = true, custom = false) =>
-  post('/api/payments/card', { tariff_id: tariffId, devices, lte_gb: lteGb, promocode, auto_renew: autoRenew, custom })
+export const createSbpPayment = (tariffId, devices = 2, lteGb = 0, promocode = '', autoRenew = true, custom = false, offerContext = null) =>
+  post('/api/payments/sbp', {
+    tariff_id: tariffId, devices, lte_gb: lteGb, promocode, auto_renew: autoRenew, custom,
+    ...(offerContext?.offerCode ? { offer_code: offerContext.offerCode, offer_vpn_key_id: offerContext.offerVpnKeyId } : {}),
+  })
+export const createCardPayment = (tariffId, devices = 2, lteGb = 0, promocode = '', autoRenew = true, custom = false, offerContext = null) =>
+  post('/api/payments/card', {
+    tariff_id: tariffId, devices, lte_gb: lteGb, promocode, auto_renew: autoRenew, custom,
+    ...(offerContext?.offerCode ? { offer_code: offerContext.offerCode, offer_vpn_key_id: offerContext.offerVpnKeyId } : {}),
+  })
 export const createAddonPayment = (lteGb = 0, devices = 0, method = 'sbp') =>
   post(`/api/payments/${method === 'card' ? 'card' : 'sbp'}`, { addon: { lte_gb: lteGb, devices } })
 export const startEmailFreeTrial = () => (import.meta.env.DEV ? Promise.resolve().then(() => {devTrialFree=true;return {ok:true,trial_days:1}}) : post('/api/trials/email-free'))

@@ -562,6 +562,11 @@ async def check_and_send_expiry_notifications(bot: Bot) -> None:
     """
     logger.info("⏳ Запуск проверки истекающих подписок...")
     try:
+        from database.db_trial_pre_expiry import scan_and_record_eligible_users
+        scan_and_record_eligible_users()
+    except Exception:
+        logger.warning("Фоновая фиксация eligible_first завершилась с ошибкой", exc_info=True)
+    try:
         from bot.services.notifications import render_template
         days = int(get_setting('notification_days', '3'))
 
@@ -590,25 +595,29 @@ async def check_and_send_expiry_notifications(bot: Bot) -> None:
             pre_expiry_offer = None
             offer_url = None
             if stage == "expiring_1d" and user_id is not None:
-                from database.db_trial_pre_expiry import (
-                    OFFER_ENTRY_TELEGRAM,
-                    get_trial_pre_expiry_offer,
-                    record_offer_event,
-                )
-                pre_expiry_offer = get_trial_pre_expiry_offer(
-                    int(user_id),
-                    record_eligible=True,
-                    surface="telegram",
-                )
-                if pre_expiry_offer:
-                    webapp_base = os.getenv(
-                        "WEBAPP_URL",
-                        getattr(__import__("config"), "SUBSCRIPTION_URL", "https://sub.arccnet.space"),
-                    ).rstrip("/")
-                    offer_url = (
-                        f"{webapp_base}/app/?screen=tariffs&product=standard&months=1"
-                        f"&offer_entry={OFFER_ENTRY_TELEGRAM}"
+                try:
+                    from database.db_trial_pre_expiry import (
+                        OFFER_ENTRY_TELEGRAM,
+                        get_trial_pre_expiry_offer,
+                        safe_record_offer_event,
                     )
+                    candidate = get_trial_pre_expiry_offer(
+                        int(user_id),
+                        record_eligible=True,
+                        surface="telegram",
+                    )
+                    if candidate and int(candidate["vpn_key_id"]) == int(vpn_key_id):
+                        pre_expiry_offer = candidate
+                        webapp_base = os.getenv(
+                            "WEBAPP_URL",
+                            getattr(__import__("config"), "SUBSCRIPTION_URL", "https://sub.arccnet.space"),
+                        ).rstrip("/")
+                        offer_url = (
+                            f"{webapp_base}/app/?screen=tariffs&product=standard&months=1"
+                            f"&offer_entry={OFFER_ENTRY_TELEGRAM}"
+                        )
+                except Exception:
+                    logger.warning("Pre-expiry offer check failed for key=%s", vpn_key_id, exc_info=True)
 
             expiring_kb = _expired_keyboard(
                 vpn_key_id,
@@ -629,7 +638,7 @@ async def check_and_send_expiry_notifications(bot: Bot) -> None:
             if await send_to_user(bot, user_telegram_id, text, reply_markup=expiring_kb, photo=photo):
                 log_notification_sent(vpn_key_id, stage)
                 if pre_expiry_offer and user_id is not None:
-                    record_offer_event(int(user_id), "offer_shown_telegram", surface="telegram")
+                    safe_record_offer_event(int(user_id), "offer_shown_telegram", surface="telegram")
                 sent_count += 1
             await asyncio.sleep(0.05)
 

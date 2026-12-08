@@ -43,8 +43,17 @@ Increase conversion from first confirmed trial connection to first commercial su
 - **Separate billing note**: Confirmed YooKassa cancellation leaves `payments.status='pending'` in the local DB because `api_yookassa_webhook` (`payment.canceled`) and `reconcile_yookassa_payments` do not transition regular orders from `pending` to `canceled`. Left unchanged per stage boundary; tracked for a separate billing task.
 - **Rollback**: Revert this commit (or checkout `a334636490fc4c8caea75cfb4c414cca39ef32f1`) and restart `arcvpn-bot.service` + `arcvpn-subscription.service`; keep additive schema columns/table and old `webapp_dist/assets/*` chunks (no DB restore needed).
 
-## Local Verification (2026-12-08)
-- `pytest tests/test_trial_pre_expiry_offer.py tests/test_trial_winback_offer.py -v`: **5 passed** (boundaries `0s`/`1s`/`48h`/`48h+1s`, paid/no-traffic/friend exclusions, dynamic server price, early renewal `+30d` preserving trial remainder + offer hiding, Telegram `expiring_1d` button replacement preserving schedule, historical `payments.created_at IS NULL`, 14-day completed-window observational metrics).
-- `webapp` build (`vite build`): **passed** (`184 modules`, `4.88s`); old `webapp_dist/assets/*` preserved alongside new chunks.
-- Headless Chromium QA (`360`, `768`, `1280`, `1600` px): **passed**, `overflow=false`, `0` console/page errors; verified cabinet CTA click (`Standard · 1 мес.`, `145 ₽`, `clicked/webapp`), Telegram deep-link (`clicked/telegram`, `offer_entry` stripped), generic `/app/?screen=tariffs` (`clicked_recorded=false`), canceled/pending return states, and confirmed payment (`+30d`, offer hidden).
+## Local Verification (2026-12-08, review hardening)
+- `pytest tests/test_trial_pre_expiry_offer.py tests/test_trial_winback_offer.py -v`: **6 passed** —
+  1. Boundaries `0s`/`1s`/`48h`/`48h+1s`, paid/no-traffic/friend exclusions, dynamic server price, historical `payments.created_at IS NULL`.
+  2. Strict trial-key binding: expired trial key with another active key -> hidden; multi-key user with traffic only on non-trial key -> hidden; legacy ambiguous multi-key -> hidden; legacy single unambiguous trial key -> bound; disabled monthly Standard -> hidden.
+  3. Telegram `expiring_1d`: replaces button ONLY when notification key matches bound trial key (other key retains `key_renew:<id>`).
+  4. Background eligibility scan (`scan_and_record_eligible_users`): eligible user with 0 cabinet shows and 0 Telegram deliveries enters the completed 14-day denominator.
+  5. End-to-end server integration (`subscription_api` Flask client): multi-key user checkout binds to trial key (not `keys[0]`); regression proves telemetry exception after YooKassa URL still returns `200 OK` with same `order_id` and `confirmation_url`; `order_created` (local) separated from `provider_payment_created`; confirmed payment adds `+30d` to bound trial key only, repeat confirm is idempotent, offer hides after payment, stale `offer_code` returns `409 offer_not_available`.
+- `webapp` build (`vite build`): **passed** (`184 modules`, `4.57s`); old `webapp_dist/assets/*` preserved alongside new chunks.
+- Headless Chromium QA (`360`, `768`, `1280`, `1600` px): **passed**, `overflow=false`, `0` console/page errors; verified cabinet CTA click (`Standard · 1 мес.`, `145 ₽`), Telegram deep-link (`clicked/telegram`, `offer_entry` stripped), generic `/app/?screen=tariffs` (`clicked_recorded=false`), canceled/pending return states, confirmed payment (`+30d`, offer hidden), and unavailable monthly Standard (`unavailable_alert_visible=true`, `opened_399_silently=false`).
+- Operator metric reproduction:
+  ```bash
+  python3 -c "import json; from database.db_trial_pre_expiry import get_trial_pre_expiry_metrics; print(json.dumps(get_trial_pre_expiry_metrics(window_days=14), ensure_ascii=False, indent=2))"
+  ```
 - Review-ready only: **not pushed, not deployed, no live broadcasts sent**.

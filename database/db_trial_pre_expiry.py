@@ -1,11 +1,14 @@
-"""Pre-expiry trial conversion offer: eligibility, event tracking, and 14-day observational metrics."""
+"""Pre-expiry trial conversion offer: trial-key binding, isolated telemetry, background eligibility scan, and 14-day observational metrics."""
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from .connection import get_db
+
+logger = logging.getLogger(__name__)
 
 OFFER_CODE = "trial_pre_expiry_std_1m"
 OFFER_ENTRY_TELEGRAM = "trial_pre_expiry_tg"
@@ -19,6 +22,7 @@ VALID_EVENT_TYPES = frozenset({
     "offer_clicked_webapp",
     "offer_clicked_telegram",
     "order_created",
+    "provider_payment_created",
 })
 
 
@@ -55,7 +59,7 @@ def _parse_utc(value: Any) -> Optional[datetime]:
 
 
 def create_schema(conn) -> None:
-    """Additive schema for pre-expiry trial offer events and payment creation timestamps."""
+    """Additive schema for pre-expiry trial offer events and nullable payment creation timestamps."""
     payment_cols = {row[1] for row in conn.execute("PRAGMA table_info(payments)").fetchall()}
     if "created_at" not in payment_cols:
         # Leave historical rows NULL so unknown creation timestamps are never fabricated.
@@ -71,7 +75,8 @@ def create_schema(conn) -> None:
                 'offer_shown_telegram',
                 'offer_clicked_webapp',
                 'offer_clicked_telegram',
-                'order_created'
+                'order_created',
+                'provider_payment_created'
             )),
             surface TEXT,
             order_id TEXT,
@@ -83,6 +88,16 @@ def create_schema(conn) -> None:
             ON trial_pre_expiry_events(user_id)
             WHERE event_type = 'eligible_first';
     """)
+
+
+def _get_trial_tariff_id(conn) -> int:
+    try:
+        row = conn.execute("SELECT value FROM settings WHERE key = 'trial_tariff_id'").fetchone()
+        if row and row[0] is not None and str(row[0]).strip().isdigit():
+            return int(str(row[0]).strip())
+    except Exception:
+        pass
+    return 3
 
 
 def _get_standard_monthly_tariff(conn) -> Optional[dict]:
@@ -126,6 +141,68 @@ def _has_active_friend_subscription(conn, user_id: int) -> bool:
         return False
 
 
+def _resolve_trial_key(conn, user: dict, keys: list[dict]) -> Optional[dict]:
+    """
+    Resolve the single authoritative trial vpn_key for a user.
+
+    Rules:
+    1. If `trial_entitlements` exists for the user:
+       - status must be active/activated (completed/failed/provisioning -> None).
+       - if `vpn_key_id` is set, bind strictly to that exact key; never fall back to another key.
+    2. For legacy rows without `trial_entitlements.vpn_key_id` (with `used_trial = 1`):
+       - match keys with `tariff_id == trial_tariff_id` (excluding admin tariff 1).
+       - if exactly 1 such key exists, use it; if >1, ambiguous -> None.
+       - if 0 such keys exist and the user has exactly 1 non-admin key total, use it;
+         if multiple keys exist without an unambiguous trial key -> None.
+    """
+    uid = int(user["id"])
+    trial_row = conn.execute(
+        "SELECT status, vpn_key_id FROM trial_entitlements WHERE user_id = ?",
+        (uid,),
+    ).fetchone()
+
+    if trial_row is not None:
+        status = str(trial_row["status"] or "")
+        if status not in {"active", "activated"}:
+            return None
+        entitled_key_id = trial_row["vpn_key_id"]
+        if entitled_key_id is not None:
+            for key in keys:
+                if int(key["id"]) == int(entitled_key_id):
+                    return None if int(key["tariff_id"] or 0) == 1 else key
+            return None
+    elif not user["used_trial"]:
+        return None
+
+    # Legacy fallback when trial_entitlements.vpn_key_id is absent.
+    non_admin_keys = [k for k in keys if int(k["tariff_id"] or 0) != 1]
+    if not non_admin_keys:
+        return None
+    trial_tariff_id = _get_trial_tariff_id(conn)
+    trial_tariff_keys = [k for k in non_admin_keys if int(k["tariff_id"] or 0) == trial_tariff_id]
+    if len(trial_tariff_keys) == 1:
+        return trial_tariff_keys[0]
+    if len(trial_tariff_keys) > 1:
+        return None
+    if len(non_admin_keys) == 1:
+        return non_admin_keys[0]
+    return None
+
+
+def _trial_key_has_confirmed_traffic(user: dict, trial_key: dict, total_keys_count: int) -> bool:
+    """Confirm connection/traffic specifically for the bound trial key."""
+    if (
+        int(trial_key["traffic_used"] or 0) > 0
+        or bool(trial_key["connect_notified"])
+        or bool(trial_key["last_online_at"])
+    ):
+        return True
+    # User-level byte counters are unambiguous only when the user has a single key.
+    if total_keys_count == 1:
+        return int(user["normal_used_bytes"] or 0) > 0 or int(user["lte_used_bytes"] or 0) > 0
+    return False
+
+
 def _record_event_conn(
     conn,
     user_id: int,
@@ -157,12 +234,12 @@ def _record_event_conn(
         if exists:
             return False
 
-    if event_type == "order_created" and order_id:
+    if event_type in {"order_created", "provider_payment_created"} and order_id:
         exists = conn.execute("""
             SELECT 1 FROM trial_pre_expiry_events
-            WHERE user_id = ? AND event_type = 'order_created' AND order_id = ?
+            WHERE user_id = ? AND event_type = ? AND order_id = ?
             LIMIT 1
-        """, (uid, str(order_id))).fetchone()
+        """, (uid, event_type, str(order_id))).fetchone()
         if exists:
             return False
 
@@ -195,14 +272,47 @@ def record_offer_event(
         )
 
 
+def safe_record_offer_event(
+    user_id: int,
+    event_type: str,
+    *,
+    surface: Optional[str] = None,
+    order_id: Optional[str] = None,
+    occurred_at: Optional[datetime] = None,
+) -> bool:
+    """Telemetry-isolated wrapper: failures are logged and never break user flows."""
+    try:
+        return record_offer_event(
+            user_id,
+            event_type,
+            surface=surface,
+            order_id=order_id,
+            occurred_at=occurred_at,
+        )
+    except Exception:
+        logger.warning(
+            "Pre-expiry offer telemetry failed (user=%s, event=%s, surface=%s, order=%s)",
+            user_id,
+            event_type,
+            surface,
+            order_id,
+            exc_info=True,
+        )
+        return False
+
+
 def is_user_recorded_eligible(user_id: int) -> bool:
-    with get_db() as conn:
-        row = conn.execute("""
-            SELECT 1 FROM trial_pre_expiry_events
-            WHERE user_id = ? AND event_type = 'eligible_first'
-            LIMIT 1
-        """, (int(user_id),)).fetchone()
-        return bool(row)
+    try:
+        with get_db() as conn:
+            row = conn.execute("""
+                SELECT 1 FROM trial_pre_expiry_events
+                WHERE user_id = ? AND event_type = 'eligible_first'
+                LIMIT 1
+            """, (int(user_id),)).fetchone()
+            return bool(row)
+    except Exception:
+        logger.warning("Failed to check eligible_first for user=%s", user_id, exc_info=True)
+        return False
 
 
 def get_trial_pre_expiry_offer(
@@ -215,76 +325,52 @@ def get_trial_pre_expiry_offer(
     """
     Evaluate whether a user qualifies for the pre-expiry Standard 1m trial offer.
 
-    Conditions:
-    - Active trial user (used_trial=1 or trial_entitlements status in active/activated)
-    - Confirmed traffic / connection
+    Strictly bound to the user's authoritative active trial vpn_key:
+    - Unambiguous trial key via `trial_entitlements.vpn_key_id` or legacy single trial key rule
+    - Confirmed traffic/connection on that specific trial key
     - Zero successful commercial subscription payments
-    - Active key with 0 < remaining_seconds <= 48 hours
+    - Trial key active with `0 < remaining_seconds <= 48 hours` and not panel-disabled
     - Active server tariff for Standard · 1 мес.
     """
     ref_now = _utc_now(now)
     uid = int(user_id)
 
     with get_db() as conn:
-        user = conn.execute("""
+        user_row = conn.execute("""
             SELECT id, is_banned, used_trial, normal_used_bytes, lte_used_bytes
             FROM users
             WHERE id = ?
         """, (uid,)).fetchone()
-        if not user or user["is_banned"]:
+        if not user_row or user_row["is_banned"]:
             return None
+        user = dict(user_row)
         if _has_active_friend_subscription(conn, uid):
             return None
         if _has_commercial_subscription_payment(conn, uid):
             return None
 
-        trial_row = conn.execute("""
-            SELECT status, vpn_key_id FROM trial_entitlements WHERE user_id = ?
-        """, (uid,)).fetchone()
-        has_trial = bool(user["used_trial"]) or (
-            trial_row is not None and str(trial_row["status"] or "") in {"active", "activated"}
-        )
-        if not has_trial:
-            return None
-
-        keys = conn.execute("""
+        key_rows = conn.execute("""
             SELECT id, tariff_id, expires_at, traffic_used, connect_notified, last_online_at, panel_disabled_at
             FROM vpn_keys
             WHERE user_id = ?
             ORDER BY expires_at DESC, id DESC
         """, (uid,)).fetchall()
-        if not keys:
+        if not key_rows:
+            return None
+        keys = [dict(r) for r in key_rows]
+
+        trial_key = _resolve_trial_key(conn, user, keys)
+        if not trial_key:
+            return None
+        if trial_key["panel_disabled_at"]:
+            return None
+        if not _trial_key_has_confirmed_traffic(user, trial_key, len(keys)):
             return None
 
-        has_confirmed_traffic = (
-            int(user["normal_used_bytes"] or 0) > 0
-            or int(user["lte_used_bytes"] or 0) > 0
-            or any(
-                int(k["traffic_used"] or 0) > 0
-                or bool(k["connect_notified"])
-                or bool(k["last_online_at"])
-                for k in keys
-            )
-        )
-        if not has_confirmed_traffic:
+        exp_dt = _parse_utc(trial_key["expires_at"])
+        if not exp_dt:
             return None
-
-        active_key = None
-        remaining_seconds = 0.0
-        for key in keys:
-            if key["panel_disabled_at"] or int(key["tariff_id"] or 0) == 1:
-                continue
-            exp_dt = _parse_utc(key["expires_at"])
-            if not exp_dt:
-                continue
-            rem = (exp_dt - ref_now).total_seconds()
-            if rem > 0:
-                active_key = key
-                remaining_seconds = rem
-                break
-
-        if not active_key:
-            return None
+        remaining_seconds = (exp_dt - ref_now).total_seconds()
         if remaining_seconds <= 0 or remaining_seconds > MAX_REMAINING_SECONDS:
             return None
 
@@ -293,7 +379,10 @@ def get_trial_pre_expiry_offer(
             return None
 
         if record_eligible:
-            _record_event_conn(conn, uid, "eligible_first", surface=surface, occurred_at=ref_now)
+            try:
+                _record_event_conn(conn, uid, "eligible_first", surface=surface, occurred_at=ref_now)
+            except Exception:
+                logger.warning("Failed to record eligible_first for user=%s", uid, exc_info=True)
 
         price_rub = int(tariff["price_rub"])
         duration_days = int(tariff.get("duration_days") or 30)
@@ -308,9 +397,61 @@ def get_trial_pre_expiry_offer(
             "button_text": f"Продлить на месяц за {price_rub} ₽",
             "subtext": OFFER_SUBTEXT,
             "remaining_seconds": int(remaining_seconds),
-            "expires_at": active_key["expires_at"],
-            "vpn_key_id": int(active_key["id"]),
+            "expires_at": trial_key["expires_at"],
+            "vpn_key_id": int(trial_key["id"]),
         }
+
+
+def scan_and_record_eligible_users(*, now: Optional[datetime] = None) -> int:
+    """
+    Background scan that records `eligible_first` for every currently qualifying trial user,
+    independently of cabinet visits or Telegram delivery.
+    """
+    ref_now = _utc_now(now)
+    now_sql = _format_utc(ref_now)
+    upper_sql = _format_utc(ref_now + timedelta(seconds=MAX_REMAINING_SECONDS))
+
+    with get_db() as conn:
+        candidates = conn.execute("""
+            SELECT DISTINCT u.id
+            FROM users u
+            JOIN vpn_keys vk ON vk.user_id = u.id
+            WHERE COALESCE(u.is_banned, 0) = 0
+              AND vk.panel_disabled_at IS NULL
+              AND vk.expires_at > ?
+              AND vk.expires_at <= ?
+              AND (
+                  u.used_trial = 1
+                  OR EXISTS (
+                      SELECT 1 FROM trial_entitlements te
+                      WHERE te.user_id = u.id AND te.status IN ('active', 'activated')
+                  )
+              )
+              AND NOT EXISTS (
+                  SELECT 1 FROM trial_pre_expiry_events ev
+                  WHERE ev.user_id = u.id AND ev.event_type = 'eligible_first'
+              )
+        """, (now_sql, upper_sql)).fetchall()
+
+    recorded = 0
+    for row in candidates:
+        uid = int(row["id"])
+        try:
+            offer = get_trial_pre_expiry_offer(
+                uid,
+                now=ref_now,
+                record_eligible=False,
+            )
+            if offer and record_offer_event(
+                uid,
+                "eligible_first",
+                surface="background_scan",
+                occurred_at=ref_now,
+            ):
+                recorded += 1
+        except Exception:
+            logger.warning("Background eligibility scan failed for user=%s", uid, exc_info=True)
+    return recorded
 
 
 def get_trial_pre_expiry_metrics(
@@ -321,7 +462,8 @@ def get_trial_pre_expiry_metrics(
     """
     Compute 14-day observational metrics for completed cohorts only.
 
-    - Denominator includes ONLY users whose `eligible_first` occurred at least `window_days` ago.
+    - Denominator includes ONLY users whose `eligible_first` occurred at least `window_days` ago,
+      regardless of whether they opened the cabinet or received a Telegram notification.
     - Primary metrics: first confirmed purchase share and first-purchase revenue per eligible user.
     - Observational only (no control group -> no causal claim).
     """
@@ -356,13 +498,13 @@ def get_trial_pre_expiry_metrics(
             "offer_clicked_webapp": 0,
             "offer_clicked_telegram": 0,
             "order_created": 0,
+            "provider_payment_created": 0,
         }
 
         for uid, elig_dt in matured.items():
             window_end_sql = _format_utc(elig_dt + timedelta(days=int(window_days)))
             elig_sql = _format_utc(elig_dt)
 
-            # Diagnostic events within the same 14-day window
             ev_rows = conn.execute("""
                 SELECT DISTINCT event_type
                 FROM trial_pre_expiry_events
@@ -373,7 +515,6 @@ def get_trial_pre_expiry_metrics(
                 if et in diag_counts:
                     diag_counts[et] += 1
 
-            # First confirmed commercial subscription payment within the 14-day window
             pay = conn.execute("""
                 SELECT amount_cents, paid_at
                 FROM payments
