@@ -42,20 +42,21 @@ def _parse_utc(value: Any) -> Optional[datetime]:
     if not value:
         return None
     raw = str(value).strip()
-    if raw.endswith("Z"):
+    if raw.endswith(("Z", "z")):
         raw = raw[:-1] + "+00:00"
-    for fmt in ("%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S.%f", "%Y-%m-%dT%H:%M:%S"):
-        try:
-            return datetime.strptime(raw[:26], fmt).replace(tzinfo=timezone.utc)
-        except ValueError:
-            continue
     try:
         dt = datetime.fromisoformat(raw)
         if dt.tzinfo is None:
             return dt.replace(tzinfo=timezone.utc)
         return dt.astimezone(timezone.utc)
     except ValueError:
-        return None
+        pass
+    for fmt in ("%Y-%m-%d %H:%M:%S.%f", "%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S.%f", "%Y-%m-%dT%H:%M:%S"):
+        try:
+            return datetime.strptime(raw, fmt).replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+    return None
 
 
 def create_schema(conn) -> None:

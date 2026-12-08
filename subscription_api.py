@@ -4142,11 +4142,11 @@ def api_create_sbp_payment():
         requested_offer_key_id = payload.get("offer_vpn_key_id")
         parsed_offer_key_id = None
         if requested_offer_key_id is not None:
-            if isinstance(requested_offer_key_id, bool):
-                return _api_error("invalid_payment_request", 400)
-            try:
-                parsed_offer_key_id = int(requested_offer_key_id)
-            except (TypeError, ValueError):
+            if isinstance(requested_offer_key_id, int) and not isinstance(requested_offer_key_id, bool):
+                parsed_offer_key_id = requested_offer_key_id
+            elif isinstance(requested_offer_key_id, str) and re.fullmatch(r"\d+", requested_offer_key_id.strip()):
+                parsed_offer_key_id = int(requested_offer_key_id.strip())
+            else:
                 return _api_error("invalid_payment_request", 400)
             if parsed_offer_key_id <= 0:
                 return _api_error("invalid_payment_request", 400)

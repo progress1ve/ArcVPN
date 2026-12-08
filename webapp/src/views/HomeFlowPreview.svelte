@@ -269,9 +269,10 @@
     ? `Продлить на месяц за ${preExpiryPriceRub} ₽`
     : (preExpiryOffer?.button_text || '')
   $: preExpirySubtext = preExpiryOffer?.subtext || 'Оставшиеся дни триала сохранятся. Подписка добавит 30 дней к текущему сроку'
-  $: preExpiryLoading = preExpiryFlowActive && (accountLoading || $tariffs.loading)
+  $: preExpiryOrderActive = Boolean(paymentOrderId) || paymentState !== 'idle'
+  $: preExpiryLoading = preExpiryFlowActive && !preExpiryOrderActive && (accountLoading || $tariffs.loading)
   $: preExpiryConfirmed = preExpiryFlowActive && !preExpiryLoading && Boolean(preExpiryOffer) && Boolean(serverStandardMonthlyPlan) && Number(serverStandardMonthlyPlan.id) === Number(preExpiryOffer.tariff_id)
-  $: preExpiryBlocked = preExpiryFlowActive && !preExpiryLoading && !preExpiryConfirmed
+  $: preExpiryBlocked = preExpiryFlowActive && !preExpiryOrderActive && !preExpiryLoading && !preExpiryConfirmed
   $: if (preExpiryConfirmed) {
     if (selectedProduct !== 'standard') selectedProduct = 'standard'
     if (requestedPlanMonths !== 1) requestedPlanMonths = 1
@@ -876,14 +877,17 @@
   }
 
   function purchaseAction() {
-    if (preExpiryFlowActive && !preExpiryConfirmed) return
     if (paymentState === 'success') return closePurchase()
     if (paymentState === 'review') {
       purchaseOpen = false
       return openSupport()
     }
     if (paymentState === 'awaiting') return reopenPayment()
-    if (paymentState === 'canceled') resetPayment()
+    if (paymentState === 'canceled') {
+      resetPayment()
+      if (preExpiryFlowActive && !preExpiryConfirmed) return
+    }
+    if (preExpiryFlowActive && !preExpiryConfirmed) return
     paymentMethodOpen = true
     selectedPaymentMethod = 'sbp'
     haptic('light')
@@ -965,6 +969,7 @@
 
   function closePurchase() {
     preExpiryFlowActive = false
+    if (paymentState === 'success') resetPayment()
     haptic('light')
     purchaseOpen = false
     paymentMethodOpen = false
@@ -1382,7 +1387,7 @@
               <button class:active={addonLteGb===pack[0]} aria-pressed={addonLteGb===pack[0]} disabled={Boolean(addonBusy)} on:click={() => addonLteGb=addonLteGb===pack[0]?0:pack[0]}><b>{pack[0]} ГБ</b><span>{pack[1]} ₽</span></button>
             {/each}
           </div><small>Докупленные ГБ действуют месяц с момента активации докупки.</small></section>
-          <section class="addon-block"><h2>Устройства</h2><div class="device-stepper"><button aria-label="Уменьшить количество устройств" disabled={addonDevices<=0||Boolean(addonBusy)} on:click={() => addonDevices--}>−</button><strong>{addonDevices}</strong><button aria-label="Уменьшить количество устройств" disabled={addonDevices>=addonDeviceMax||Boolean(addonBusy)} on:click={() => addonDevices++}>+</button></div><small>25 ₽ за устройство · максимум 15 устройств в подписке.</small></section>
+          <section class="addon-block"><h2>Устройства</h2><div class="device-stepper"><button aria-label="Уменьшить количество устройств" disabled={addonDevices<=0||Boolean(addonBusy)} on:click={() => addonDevices--}>−</button><strong>{addonDevices}</strong><button aria-label="Увеличить количество устройств" disabled={addonDevices>=addonDeviceMax||Boolean(addonBusy)} on:click={() => addonDevices++}>+</button></div><small>25 ₽ за устройство · максимум 15 устройств в подписке.</small></section>
           <section class="purchase-total"><div class="total-row"><span>Выбрано</span><small>{addonLteGb ? `${addonLteGb} ГБ` : 'без трафика'} · {addonDevices} устр.</small></div><button disabled={!addonTotalRub||Boolean(addonBusy)} on:click={addonPurchaseAction}><span>{paymentState==='awaiting'?'Открыть оплату снова':addonTotalRub?'Выбрать способ оплаты':'Выберите трафик или устройство'}</span>{#if addonTotalRub}<strong>{rub(addonTotalRub)}</strong>{/if}</button></section>
           {#if paymentMessage}<p class="purchase-error" role="status">{paymentMessage}</p>{/if}
           {#if paymentMethodOpen}

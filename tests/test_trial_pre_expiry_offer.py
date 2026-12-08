@@ -6,10 +6,8 @@ import asyncio
 import sqlite3
 import sys
 import types
-import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
@@ -308,12 +306,20 @@ def test_background_scan_iso_timezone_parity_and_14d_denominator(monkeypatch):
     # 52: ISO with +03:00 offset ("YYYY-MM-DDTHH:MM:SS+03:00"), +1s -> eligible
     # 53: ISO with +03:00 offset, 0s left -> ineligible
     # 54: ISO with +03:00 offset, 48h + 1s left -> ineligible
+    # 55: ISO fractional seconds with +03:00, exactly 48h left -> eligible
+    # 56: ISO fractional seconds with +03:00, 48h + 0.5s left -> ineligible
+    # 57: ISO fractional seconds with +03:00, 47h59m59.5s left -> eligible
+    # 58: ISO fractional seconds with +03:00, -0.5s (expired) -> ineligible
     formats = [
         (50, (t0 + timedelta(hours=30)).strftime("%Y-%m-%d %H:%M:%S"), True),
         (51, (t0 + timedelta(hours=48)).strftime("%Y-%m-%dT%H:%M:%SZ"), True),
         (52, (t0 + timedelta(seconds=1)).astimezone(msk).isoformat(), True),
         (53, t0.astimezone(msk).isoformat(), False),
         (54, (t0 + timedelta(hours=48, seconds=1)).astimezone(msk).isoformat(), False),
+        (55, (t0 + timedelta(hours=48)).astimezone(msk).strftime("%Y-%m-%dT%H:%M:%S.000000+03:00"), True),
+        (56, (t0 + timedelta(hours=48, microseconds=500000)).astimezone(msk).isoformat(), False),
+        (57, (t0 + timedelta(hours=47, minutes=59, seconds=59, microseconds=500000)).astimezone(msk).isoformat(), True),
+        (58, (t0 - timedelta(microseconds=500000)).astimezone(msk).isoformat(), False),
     ]
     for uid, exp_str, _ in formats:
         conn.execute("INSERT INTO users (id, telegram_id, used_trial) VALUES (?, ?, 1)", (uid, 500000 + uid))
@@ -323,24 +329,28 @@ def test_background_scan_iso_timezone_parity_and_14d_denominator(monkeypatch):
             (uid, uid, exp_str),
         )
 
+    # Verify _parse_utc normalizes fractional +03:00 strings before UTC conversion.
+    parsed_msk = pre_expiry._parse_utc("2026-12-03T13:00:00.123456+03:00")
+    assert parsed_msk == datetime(2026, 12, 3, 10, 0, 0, 123456, tzinfo=timezone.utc)
+
     # Scan must match cabinet evaluation for every format.
     scanned = pre_expiry.scan_and_record_eligible_users(now=t0)
-    assert scanned == 3
+    assert scanned == 5
     for uid, _, expected in formats:
         assert bool(pre_expiry.get_trial_pre_expiry_offer(uid, now=t0)) is expected
         assert pre_expiry.is_user_recorded_eligible(uid) is expected
 
-    # User 54 was at 48h + 1s at t0, so repeating at t0 must record 0 new events (idempotent)
+    # Idempotent repeat scan at t0
     assert pre_expiry.scan_and_record_eligible_users(now=t0) == 0
 
     # Before 14 days complete -> excluded from completed denominator
     m_early = pre_expiry.get_trial_pre_expiry_metrics(window_days=14, now=t0 + timedelta(days=10))
     assert m_early["eligible_users"] == 0
-    assert m_early["immature_eligible_users"] == 3
+    assert m_early["immature_eligible_users"] == 5
 
-    # After 14 days complete -> all 3 unshown/unsent users enter denominator
+    # After 14 days complete -> all 5 unshown/unsent users enter denominator
     m_done = pre_expiry.get_trial_pre_expiry_metrics(window_days=14, now=t0 + timedelta(days=15))
-    assert m_done["eligible_users"] == 3
+    assert m_done["eligible_users"] == 5
     assert m_done["first_paid_users"] == 0
     assert m_done["first_paid_rate"] == 0.0
     assert m_done["revenue_per_eligible_rub"] == 0.0
@@ -365,7 +375,7 @@ def test_api_rejects_malformed_offer_vpn_key_id_without_500(monkeypatch):
     monkeypatch.setattr(api, "get_tariff_by_id", lambda tid: dict(conn.execute("SELECT * FROM tariffs WHERE id = ?", (tid,)).fetchone()))
 
     client = api.app.test_client()
-    for bad_val in ("abc", "", True, -5, 0, {"id": 1}, [1]):
+    for bad_val in ("abc", "", True, -5, 0, {"id": 1}, [1], 1.9, 701.0, 701.5, "701.0", "701.5", " 701.5 "):
         resp = client.post("/api/payments/sbp", json={
             "tariff_id": 12,
             "offer_code": "trial_pre_expiry_std_1m",
@@ -384,166 +394,156 @@ def test_api_rejects_malformed_offer_vpn_key_id_without_500(monkeypatch):
     assert mismatch.get_json()["error"] == "offer_not_available"
 
 
-def test_real_process_payment_order_integration_multi_key_idempotent_and_telemetry_isolation(monkeypatch):
+def test_real_process_payment_order_integration_multi_key_idempotent_and_telemetry_isolation(monkeypatch, tmp_path):
     """
-    Real integration test against a migrated temporary SQLite database:
+    Real integration test against an isolated pytest tmp_path SQLite database:
     - Uses real run_migrations() (v1..v78), subscription_api endpoints, and billing.process_payment_order.
     - Stubs ONLY external YooKassa, VPN panel/Remnawave, and Telegram notifications.
     - Verifies: telemetry failure does not break YooKassa checkout; order binds to trial key 601 (not 602);
       duplicate process_payment_order adds +30 days ONCE to key 601, leaves key 602 untouched, and hides offer.
     """
-    scratch_tmp = Path(r"C:\Users\babay\.gemini\antigravity\brain\71ea4d5f-400c-4180-96e7-f922d7e0a241\scratch\test_db")
-    scratch_tmp.mkdir(parents=True, exist_ok=True)
-    db_file = scratch_tmp / f"integration_{uuid.uuid4().hex[:8]}.sqlite3"
-
-    orig_db_path = db_conn.DB_PATH
+    db_file = tmp_path / "integration.sqlite3"
     monkeypatch.setattr(db_conn, "DB_PATH", db_file)
 
-    try:
-        run_migrations()
+    run_migrations()
 
-        now = datetime.now(timezone.utc)
-        trial_exp = now + timedelta(hours=20)
-        other_exp = now + timedelta(days=10)
-        trial_exp_str = trial_exp.strftime("%Y-%m-%d %H:%M:%S")
-        other_exp_str = other_exp.strftime("%Y-%m-%d %H:%M:%S")
+    now = datetime.now(timezone.utc)
+    trial_exp = now + timedelta(hours=20)
+    other_exp = now + timedelta(days=10)
+    trial_exp_str = trial_exp.strftime("%Y-%m-%d %H:%M:%S")
+    other_exp_str = other_exp.strftime("%Y-%m-%d %H:%M:%S")
 
-        with db_conn.get_db() as conn:
-            conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('yookassa_sbp_recurring_enabled', '1')")
-            conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('yookassa_recurring_enabled', '1')")
-            std_1m_row = conn.execute(
-                "SELECT id, price_rub FROM tariffs WHERE is_active = 1 AND product_code = 'standard' AND period_months = 1 LIMIT 1"
-            ).fetchone()
-            assert std_1m_row is not None
-            std_1m_id = int(std_1m_row["id"])
-            conn.execute("UPDATE tariffs SET price_rub = 145 WHERE id = ?", (std_1m_id,))
-            trial_tid_row = conn.execute("SELECT value FROM settings WHERE key = 'trial_tariff_id'").fetchone()
-            trial_tid = int(trial_tid_row["value"]) if trial_tid_row and str(trial_tid_row["value"]).isdigit() else 3
-            conn.execute("""
-                INSERT INTO users (id, telegram_id, username, used_trial, device_limit, lte_quota_gb)
-                VALUES (60, 600060, 'multi_real', 1, 2, 10)
-            """)
-            conn.execute("""
-                INSERT INTO vpn_keys (id, user_id, tariff_id, expires_at, traffic_used, sub_id)
-                VALUES
-                    (601, 60, ?, ?, 4096, 'sub-trial-601'),
-                    (602, 60, ?, ?, 4096, 'sub-other-602')
-            """, (trial_tid, trial_exp_str, std_1m_id, other_exp_str))
-            conn.execute("""
-                INSERT INTO trial_entitlements (user_id, tariff_id, status, vpn_key_id)
-                VALUES (60, ?, 'active', 601)
-            """, (trial_tid,))
+    with db_conn.get_db() as conn:
+        conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('yookassa_sbp_recurring_enabled', '1')")
+        conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('yookassa_recurring_enabled', '1')")
+        std_1m_row = conn.execute(
+            "SELECT id, price_rub FROM tariffs WHERE is_active = 1 AND product_code = 'standard' AND period_months = 1 LIMIT 1"
+        ).fetchone()
+        assert std_1m_row is not None
+        std_1m_id = int(std_1m_row["id"])
+        conn.execute("UPDATE tariffs SET price_rub = 145 WHERE id = ?", (std_1m_id,))
+        trial_tid_row = conn.execute("SELECT value FROM settings WHERE key = 'trial_tariff_id'").fetchone()
+        trial_tid = int(trial_tid_row["value"]) if trial_tid_row and str(trial_tid_row["value"]).isdigit() else 3
+        conn.execute("""
+            INSERT INTO users (id, telegram_id, username, used_trial, device_limit, lte_quota_gb)
+            VALUES (60, 600060, 'multi_real', 1, 2, 10)
+        """)
+        conn.execute("""
+            INSERT INTO vpn_keys (id, user_id, tariff_id, expires_at, traffic_used, sub_id)
+            VALUES
+                (601, 60, ?, ?, 4096, 'sub-trial-601'),
+                (602, 60, ?, ?, 4096, 'sub-other-602')
+        """, (trial_tid, trial_exp_str, std_1m_id, other_exp_str))
+        conn.execute("""
+            INSERT INTO trial_entitlements (user_id, tariff_id, status, vpn_key_id)
+            VALUES (60, ?, 'active', 601)
+        """, (trial_tid,))
 
-        import subscription_api as api
+    import subscription_api as api
 
-        # External boundary mocks ONLY:
-        # 1) Auth context for Flask test client
-        monkeypatch.setattr(api, "_webapp_telegram_id", lambda: 600060)
-        # 2) YooKassa API (checkout creation + status/amount verification)
-        async def fake_create_yk(**kw):
-            return {"yookassa_payment_id": "yk-real-601", "qr_url": "https://yookassa.test/pay/601", "status": "pending"}
+    # External boundary mocks ONLY:
+    # 1) Auth context for Flask test client
+    monkeypatch.setattr(api, "_webapp_telegram_id", lambda: 600060)
+    # 2) YooKassa API (checkout creation + status/amount verification)
+    async def fake_create_yk(**kw):
+        return {"yookassa_payment_id": "yk-real-601", "qr_url": "https://yookassa.test/pay/601", "status": "pending"}
 
-        async def fake_yk_details(payment_id):
-            return {"id": payment_id, "status": "succeeded", "amount": {"value": "145.00", "currency": "RUB"}}
+    async def fake_yk_details(payment_id):
+        return {"id": payment_id, "status": "succeeded", "amount": {"value": "145.00", "currency": "RUB"}}
 
-        monkeypatch.setattr(api, "create_yookassa_qr_payment", fake_create_yk)
-        monkeypatch.setattr(billing, "get_yookassa_payment_details", fake_yk_details)
-        monkeypatch.setattr(api, "_get_bot_username", lambda: "arcvpnnbot")
+    monkeypatch.setattr(api, "create_yookassa_qr_payment", fake_create_yk)
+    monkeypatch.setattr(billing, "get_yookassa_payment_details", fake_yk_details)
+    monkeypatch.setattr(api, "_get_bot_username", lambda: "arcvpnnbot")
 
-        class _SyncExec:
-            def run(self, coro, timeout=45):
-                return asyncio.run(coro)
+    class _SyncExec:
+        def run(self, coro, timeout=45):
+            return asyncio.run(coro)
 
-        monkeypatch.setattr(api, "ASYNC_EXECUTOR", _SyncExec())
+    monkeypatch.setattr(api, "ASYNC_EXECUTOR", _SyncExec())
 
-        # 3) VPN panel / Remnawave external RPC
-        monkeypatch.setattr(vpn_api, "push_key_to_panel", AsyncMock(return_value=True))
-        monkeypatch.setattr(remnawave_stats, "remnawave_authority_config", lambda: {"panel_api_url": "https://remna.test", "panel_api_token": "tok"})
+    # 3) VPN panel / Remnawave external RPC
+    monkeypatch.setattr(vpn_api, "push_key_to_panel", AsyncMock(return_value=True))
+    monkeypatch.setattr(remnawave_stats, "remnawave_authority_config", lambda: {"panel_api_url": "https://remna.test", "panel_api_token": "tok"})
 
-        class _DummyRemnaClient:
-            def __init__(self, *args, **kwargs):
-                pass
-            async def close(self):
-                return None
+    class _DummyRemnaClient:
+        def __init__(self, *args, **kwargs):
+            pass
+        async def close(self):
+            return None
 
-        monkeypatch.setattr(remnawave_panel, "RemnawaveClient", _DummyRemnaClient)
-        monkeypatch.setattr(lte_identity, "provision_lte_identity", AsyncMock(return_value=None))
+    monkeypatch.setattr(remnawave_panel, "RemnawaveClient", _DummyRemnaClient)
+    monkeypatch.setattr(lte_identity, "provision_lte_identity", AsyncMock(return_value=None))
 
-        # 4) Telegram bonus notification external send
-        monkeypatch.setattr(billing, "_notify_referral_bonus", AsyncMock(return_value=None))
+    # 4) Telegram bonus notification external send
+    monkeypatch.setattr(billing, "_notify_referral_bonus", AsyncMock(return_value=None))
 
-        # Telemetry failure regression: provider_payment_created fails after YooKassa returns link
-        orig_record = pre_expiry.record_offer_event
+    # Telemetry failure regression: provider_payment_created fails after YooKassa returns link
+    orig_record = pre_expiry.record_offer_event
 
-        def flaky_record(uid, event_type, **kw):
-            if event_type == "provider_payment_created":
-                raise RuntimeError("simulated telemetry outage")
-            return orig_record(uid, event_type, **kw)
+    def flaky_record(uid, event_type, **kw):
+        if event_type == "provider_payment_created":
+            raise RuntimeError("simulated telemetry outage")
+        return orig_record(uid, event_type, **kw)
 
-        monkeypatch.setattr(pre_expiry, "record_offer_event", flaky_record)
+    monkeypatch.setattr(pre_expiry, "record_offer_event", flaky_record)
 
-        client = api.app.test_client()
-        resp = client.post("/api/payments/sbp", json={
-            "tariff_id": std_1m_id,
-            "devices": 3,
-            "lte_gb": 45,
-            "offer_code": "trial_pre_expiry_std_1m",
-            "offer_vpn_key_id": 601,
-        })
-        assert resp.status_code == 200
-        body = resp.get_json()
-        assert body["ok"] is True
-        assert body["confirmation_url"] == "https://yookassa.test/pay/601"
-        order_id = body["order_id"]
+    client = api.app.test_client()
+    resp = client.post("/api/payments/sbp", json={
+        "tariff_id": std_1m_id,
+        "devices": 3,
+        "lte_gb": 45,
+        "offer_code": "trial_pre_expiry_std_1m",
+        "offer_vpn_key_id": 601,
+    })
+    assert resp.status_code == 200
+    body = resp.get_json()
+    assert body["ok"] is True
+    assert body["confirmation_url"] == "https://yookassa.test/pay/601"
+    order_id = body["order_id"]
 
-        with db_conn.get_db() as conn:
-            p_row = dict(conn.execute(
-                "SELECT vpn_key_id, tariff_id, amount_cents, created_at, status FROM payments WHERE order_id = ?",
-                (order_id,),
-            ).fetchone())
-            assert p_row["vpn_key_id"] == 601
-            assert p_row["tariff_id"] == std_1m_id
-            assert p_row["amount_cents"] == 14500
-            assert p_row["created_at"] is not None
-            assert p_row["status"] == "pending"
+    with db_conn.get_db() as conn:
+        p_row = dict(conn.execute(
+            "SELECT vpn_key_id, tariff_id, amount_cents, created_at, status FROM payments WHERE order_id = ?",
+            (order_id,),
+        ).fetchone())
+        assert p_row["vpn_key_id"] == 601
+        assert p_row["tariff_id"] == std_1m_id
+        assert p_row["amount_cents"] == 14500
+        assert p_row["created_at"] is not None
+        assert p_row["status"] == "pending"
 
-            evs = [r[0] for r in conn.execute(
-                "SELECT event_type FROM trial_pre_expiry_events WHERE user_id = 60 ORDER BY id"
-            ).fetchall()]
-            assert "order_created" in evs
-            assert "provider_payment_created" not in evs
+        evs = [r[0] for r in conn.execute(
+            "SELECT event_type FROM trial_pre_expiry_events WHERE user_id = 60 ORDER BY id"
+        ).fetchall()]
+        assert "order_created" in evs
+        assert "provider_payment_created" not in evs
 
-        # Call real billing.process_payment_order TWICE to verify idempotent +30d fulfillment
-        ok1, _, order1 = asyncio.run(billing.process_payment_order(order_id))
-        ok2, msg2, order2 = asyncio.run(billing.process_payment_order(order_id))
-        assert ok1 is True and order1["fulfillment_status"] == "applied"
-        assert ok2 is True and order2["fulfillment_status"] == "applied"
-        assert "уже был обработан" in msg2
+    # Call real billing.process_payment_order TWICE to verify idempotent +30d fulfillment
+    ok1, _, order1 = asyncio.run(billing.process_payment_order(order_id))
+    ok2, msg2, order2 = asyncio.run(billing.process_payment_order(order_id))
+    assert ok1 is True and order1["fulfillment_status"] == "applied"
+    assert ok2 is True and order2["fulfillment_status"] == "applied"
+    assert "уже был обработан" in msg2
 
-        with db_conn.get_db() as conn:
-            exp_601_str = conn.execute("SELECT expires_at FROM vpn_keys WHERE id = 601").fetchone()[0]
-            exp_602_str = conn.execute("SELECT expires_at FROM vpn_keys WHERE id = 602").fetchone()[0]
-            te_status = conn.execute("SELECT status FROM trial_entitlements WHERE user_id = 60").fetchone()[0]
+    with db_conn.get_db() as conn:
+        exp_601_str = conn.execute("SELECT expires_at FROM vpn_keys WHERE id = 601").fetchone()[0]
+        exp_602_str = conn.execute("SELECT expires_at FROM vpn_keys WHERE id = 602").fetchone()[0]
+        te_status = conn.execute("SELECT status FROM trial_entitlements WHERE user_id = 60").fetchone()[0]
 
-        new_601 = datetime.strptime(exp_601_str[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
-        assert abs((new_601 - (trial_exp + timedelta(days=30))).total_seconds()) < 2
-        assert exp_602_str == other_exp_str
-        assert te_status == "completed"
+    new_601 = datetime.strptime(exp_601_str[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+    assert abs((new_601 - (trial_exp + timedelta(days=30))).total_seconds()) < 2
+    assert exp_602_str == other_exp_str
+    assert te_status == "completed"
 
-        # Offer disappears from /api/account after confirmed payment
-        acc_resp = client.get("/api/account")
-        assert acc_resp.status_code == 200
-        assert acc_resp.get_json()["trial_pre_expiry_offer"] is None
+    # Offer disappears from /api/account after confirmed payment
+    acc_resp = client.get("/api/account")
+    assert acc_resp.status_code == 200
+    assert acc_resp.get_json()["trial_pre_expiry_offer"] is None
 
-        # Explicit offer_code checkout now returns 409
-        rej = client.post("/api/payments/sbp", json={
-            "tariff_id": std_1m_id,
-            "offer_code": "trial_pre_expiry_std_1m",
-            "offer_vpn_key_id": 601,
-        })
-        assert rej.status_code == 409
-        assert rej.get_json()["error"] == "offer_not_available"
-    finally:
-        monkeypatch.setattr(db_conn, "DB_PATH", orig_db_path)
-        for p in scratch_tmp.glob("integration_*.sqlite3*"):
-            p.unlink(missing_ok=True)
+    rej = client.post("/api/payments/sbp", json={
+        "tariff_id": std_1m_id,
+        "offer_code": "trial_pre_expiry_std_1m",
+        "offer_vpn_key_id": 601,
+    })
+    assert rej.status_code == 409
+    assert rej.get_json()["error"] == "offer_not_available"
