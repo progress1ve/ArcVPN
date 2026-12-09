@@ -2721,6 +2721,7 @@ def migration_82(conn):
     """Add default-off early 10/15/20 discount sequence flag and per-stage notification dedup table."""
     from database.db_first_purchase_discount import create_early_sequence_schema
     create_early_sequence_schema(conn)
+    _add_column(conn, "trial_entitlements", "duration_days INTEGER")
 
 
 MIGRATIONS = {

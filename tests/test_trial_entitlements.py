@@ -16,7 +16,7 @@ def _connection():
                 CHECK(status IN ('provisioning','active','completed','failed')),
             vpn_key_id INTEGER, attempt_count INTEGER DEFAULT 1, last_error TEXT,
             created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
-            activated_at TEXT
+            activated_at TEXT, duration_days INTEGER
         );
         INSERT INTO users(id) VALUES (1);
         INSERT INTO tariffs VALUES (10, 'Стандарт', 1, 1);
@@ -39,10 +39,10 @@ def test_trial_claim_is_idempotent_and_marks_used_only_after_activation(monkeypa
     assert first["acquired"] is True
     assert second["acquired"] is False
     assert conn.execute("SELECT used_trial FROM users WHERE id=1").fetchone()[0] == 0
-    assert db_trials.activate_trial_entitlement(1, 42) is True
-    assert db_trials.activate_trial_entitlement(1, 99) is False
-    row = conn.execute("SELECT status, vpn_key_id FROM trial_entitlements").fetchone()
-    assert tuple(row) == ("active", 42)
+    assert db_trials.activate_trial_entitlement(1, 42, 25) is True
+    assert db_trials.activate_trial_entitlement(1, 99, 7) is False
+    row = conn.execute("SELECT status, vpn_key_id, duration_days FROM trial_entitlements").fetchone()
+    assert tuple(row) == ("active", 42, 25)
     assert conn.execute("SELECT used_trial FROM users WHERE id=1").fetchone()[0] == 1
 
 

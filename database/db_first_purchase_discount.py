@@ -71,7 +71,6 @@ EARLY_TRIAL_REQUIRED_DAYS = 25
 EARLY_TRIAL_MIN_SPAN_DAYS = 24
 
 PUBLIC_COMMERCIAL_PRODUCT_CODES = frozenset({"economy", "standard", "family"})
-PUBLIC_COMMERCIAL_PERIOD_MONTHS = frozenset({1, 3, 6, 12})
 
 SETTING_ENABLED = "trial_price_pilot_enabled"
 SETTING_ENROLL_NEW = "trial_price_pilot_enroll_new"
@@ -219,7 +218,7 @@ def is_pilot_enrollment_enabled(conn=None) -> bool:
 
 def is_sequence_enrollment_enabled(conn=None) -> bool:
     if conn is not None:
-        if not is_sequence_enabled(conn):
+        if not is_sequence_enabled(conn) or is_early_sequence_enabled(conn):
             return False
         if is_pilot_enabled(conn) and _get_setting_conn(conn, SETTING_ENROLL_NEW, "0") != "1":
             return False
@@ -468,13 +467,10 @@ def is_public_commercial_tariff(tariff: Optional[dict[str, Any]]) -> bool:
         return False
     period_raw = tariff.get("period_months")
     try:
-        if period_raw is not None:
-            period = int(period_raw)
-        else:
-            period = max(1, round(int(tariff.get("duration_days") or 0) / 30))
+        period = int(period_raw) if period_raw is not None else int(tariff.get("duration_days") or 0)
+        if period <= 0 or int(tariff.get("duration_days") or 0) <= 0:
+            return False
     except (TypeError, ValueError):
-        return False
-    if period not in PUBLIC_COMMERCIAL_PERIOD_MONTHS:
         return False
     try:
         return int(tariff.get("price_rub") or 0) > 0
@@ -533,7 +529,7 @@ def _resolve_early_sequence_trial_context(
     trial_ent = None
     if _table_exists(conn, "trial_entitlements"):
         ent_row = conn.execute(
-            "SELECT status, vpn_key_id, activated_at FROM trial_entitlements WHERE user_id = ?",
+            "SELECT status, vpn_key_id, activated_at, duration_days FROM trial_entitlements WHERE user_id = ?",
             (uid,),
         ).fetchone()
         if ent_row is not None:
@@ -555,6 +551,7 @@ def _resolve_early_sequence_trial_context(
               OR {op_expr} = 'trial_start'
           )
           AND {offer_expr} != 'email_paid_trial'
+          AND status IN ('paid', 'succeeded')
         ORDER BY id DESC
         LIMIT 1
         """,
@@ -607,7 +604,11 @@ def _resolve_early_sequence_trial_context(
 
     # Confirm 25-day Telegram trial duration reliably.
     confirmed_25d = False
-    if tda is not None:
+    if trial_ent is not None and trial_ent.get("duration_days") is not None:
+        if int(trial_ent["duration_days"]) != EARLY_TRIAL_REQUIRED_DAYS:
+            return None
+        confirmed_25d = True
+    elif tda is not None:
         if int(tda.get("assigned_days") or 0) != EARLY_TRIAL_REQUIRED_DAYS:
             return None
         confirmed_25d = True
@@ -780,7 +781,8 @@ def get_first_purchase_discount_offer(
                         return None
                     source_dt = early_ctx["source_dt"]
                     window = _resolve_early_window(source_dt, ref_now)
-                    if window is None:
+                    key_expiry = _parse_utc(early_ctx["trial_key"].get("expires_at"))
+                    if window is None or not key_expiry or key_expiry <= ref_now:
                         return None
                     assigned_sql = _format_utc(source_dt)
                     expires_sql = _format_utc(source_dt + timedelta(hours=EARLY_SEQUENCE_END_HOURS))
@@ -949,9 +951,7 @@ def get_first_purchase_discount_offer(
                 # Claimed order is not a valid pending discounted order (e.g. already paid or broken) -> fail closed.
                 return None
 
-            if bound_key is None or bound_key.get("panel_disabled_at"):
-                return None
-            if not _has_any_public_commercial_tariff(conn):
+            if not trial_still_active or not _has_any_public_commercial_tariff(conn):
                 return None
 
             window = _resolve_early_window(assigned_dt, ref_now)
@@ -1515,7 +1515,7 @@ def scan_and_assign_discount_pilot_users(*, now: Optional[datetime] = None) -> i
             JOIN vpn_keys vk ON vk.user_id = u.id
             WHERE COALESCE(u.is_banned, 0) = 0
               AND vk.panel_disabled_at IS NULL
-              AND vk.expires_at IS NOT NULL
+              AND vk.expires_at > ?
               AND (
                   u.used_trial = 1
                   OR EXISTS (
@@ -1533,7 +1533,7 @@ def scan_and_assign_discount_pilot_users(*, now: Optional[datetime] = None) -> i
                   SELECT 1 FROM first_purchase_discount_assignments a
                   WHERE a.user_id = u.id
               )
-        """).fetchall()
+        """, (_format_utc(ref_now),)).fetchall()
 
     assigned = 0
     for row in candidates:
@@ -2171,7 +2171,6 @@ __all__ = [
     "OFFER_WINDOW_HOURS",
     "PROVIDER_INIT_RETRYING",
     "PROVIDER_INIT_UNCONFIRMED",
-    "PUBLIC_COMMERCIAL_PERIOD_MONTHS",
     "PUBLIC_COMMERCIAL_PRODUCT_CODES",
     "REMINDER_LEAD_HOURS",
     "SEQUENCE_EXPERIMENT_KEY",

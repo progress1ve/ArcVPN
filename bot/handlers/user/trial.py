@@ -174,7 +174,7 @@ async def provision_trial_for_user(user: dict, *, trial_days_override: int | Non
     # Trial — бесплатная выдача доступа, а не покупка или платёж на 0 ₽.
     order_id = None
 
-    if not activate_trial_entitlement(internal_user_id, first_key_id):
+    if not activate_trial_entitlement(internal_user_id, first_key_id, trial_days):
         logger.error('Триал создан, но entitlement не активирован для user_id=%s', internal_user_id)
         return None
     try:

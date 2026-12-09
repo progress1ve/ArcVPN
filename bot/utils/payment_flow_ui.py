@@ -125,6 +125,38 @@ def _format_payment_context_text(
     return text
 
 
+async def show_trial_discount_catalog(message, telegram_id: int, key_id: int) -> bool:
+    from os import getenv
+
+    from config import SUBSCRIPTION_URL
+    from database.db_first_purchase_discount import get_first_purchase_discount_offer
+    from database.requests import get_user_internal_id
+
+    user_id = get_user_internal_id(telegram_id)
+    if not user_id:
+        return False
+    offer = get_first_purchase_discount_offer(user_id, allow_assign=True, surface="telegram")
+    if not offer or not offer.get("early_schedule") or offer.get("vpn_key_id") != key_id:
+        return False
+
+    base_url = getenv("WEBAPP_URL", SUBSCRIPTION_URL).rstrip("/")
+    keyboard = InlineKeyboardBuilder()
+    keyboard.row(InlineKeyboardButton(
+        text="Выбрать тариф со скидкой",
+        web_app=WebAppInfo(url=f"{base_url}/app/?screen=tariffs&offer_entry=trial_first_purchase"),
+        style="primary",
+    ))
+    keyboard.row(InlineKeyboardButton(text="На главную", callback_data="start"))
+    await safe_edit_or_send(
+        message,
+        f"🎁 <b>Скидка {offer['discount_percent']}% на первую подписку</b>\n\n"
+        f"Выберите любой тариф и срок до <b>{offer['expires_at_msk']}</b>. "
+        "Оплаченный срок добавится к оставшимся дням триала.",
+        reply_markup=keyboard.as_markup(),
+    )
+    return True
+
+
 async def show_tariff_selection_screen(message, telegram_id: int, key_id: Optional[int] = None, order_id: Optional[str] = None) -> bool:
     from bot.keyboards.admin import home_only_kb
     from bot.keyboards.user import tariff_select_kb, back_and_home_kb
@@ -158,6 +190,8 @@ async def show_tariff_selection_screen(message, telegram_id: int, key_id: Option
     key = get_key_details_for_user(key_id, telegram_id)
     if not key:
         return False
+    if await show_trial_discount_catalog(message, telegram_id, key_id):
+        return True
 
     tariffs = get_tariffs_for_renewal(key.get('tariff_id', 0))
     if not tariffs:

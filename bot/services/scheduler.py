@@ -310,8 +310,9 @@ async def _send_lifecycle_batch(bot: Bot) -> None:
             delivery_failed(row, exc, "reminder")
 
     try:
-        from database.db_first_purchase_discount import scan_and_assign_discount_pilot_users
-        scan_and_assign_discount_pilot_users()
+        from database.db_first_purchase_discount import is_early_sequence_enabled, scan_and_assign_discount_pilot_users
+        if not is_early_sequence_enabled():
+            scan_and_assign_discount_pilot_users()
     except Exception:
         logger.warning("First-purchase discount enrollment scan failed", exc_info=True)
     try:
@@ -373,7 +374,7 @@ async def send_first_purchase_early_discount_offers(bot: Bot, *, now: Optional[d
         expires_msk = str(current["expires_at_msk"])
         if stage == 1:
             text = (
-                f"🎁 <b>Скидка {pct}% на первую подписку ArcVPN</b>\n\n"
+                f"🎁 <b>Успейте купить ArcVPN со скидкой {pct}%</b>\n\n"
                 f"Выберите любой тариф или соберите свой — скидка {pct}% применится ко всему первому заказу. "
                 "Оставшиеся дни пробного периода сохранятся.\n"
                 f"Предложение действует до <b>{expires_msk}</b>."

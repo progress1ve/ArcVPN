@@ -144,6 +144,34 @@ def test_onboarding_opens_device_selection_after_trial_is_ready(monkeypatch):
     assert "Серверов:" not in text
 
 
+
+def test_trial_discount_button_opens_unrestricted_catalog(monkeypatch):
+    from bot.utils import payment_flow_ui
+    from database import db_first_purchase_discount
+
+    monkeypatch.setenv("WEBAPP_URL", "https://example.test")
+    monkeypatch.setattr("database.requests.get_user_internal_id", lambda telegram_id: 7)
+    offer = {
+        "early_schedule": True,
+        "vpn_key_id": 42,
+        "discount_percent": 15,
+        "expires_at_msk": "18.12.2026 в 21:00 МСК",
+    }
+    monkeypatch.setattr(db_first_purchase_discount, "get_first_purchase_discount_offer", lambda *args, **kwargs: offer)
+    delivered = []
+
+    async def send(message, text, reply_markup):
+        delivered.append((text, reply_markup))
+
+    monkeypatch.setattr(payment_flow_ui, "safe_edit_or_send", send)
+    assert asyncio.run(payment_flow_ui.show_trial_discount_catalog(object(), 1001, 41)) is False
+    assert asyncio.run(payment_flow_ui.show_trial_discount_catalog(object(), 1001, 42)) is True
+    assert len(delivered) == 1
+    text, markup = delivered[0]
+    assert "15%" in text and "21:00 МСК" in text
+    assert markup.inline_keyboard[0][0].web_app.url == "https://example.test/app/?screen=tariffs&offer_entry=trial_first_purchase"
+
+
 def test_tariff_catalog_always_contains_structured_products():
     tariffs = [
         {"product_code": "economy", "price_rub": 931, "period_months": 12},

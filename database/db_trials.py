@@ -95,7 +95,7 @@ def acquire_trial_entitlement(user_id: int, tariff_id: int) -> Dict[str, Any]:
         return result
 
 
-def activate_trial_entitlement(user_id: int, vpn_key_id: int) -> bool:
+def activate_trial_entitlement(user_id: int, vpn_key_id: int, duration_days: int | None = None) -> bool:
     with get_db() as conn:
         cursor = conn.execute(
             """
@@ -107,6 +107,11 @@ def activate_trial_entitlement(user_id: int, vpn_key_id: int) -> bool:
             (vpn_key_id, user_id),
         )
         if cursor.rowcount:
+            if duration_days is not None:
+                conn.execute(
+                    "UPDATE trial_entitlements SET duration_days = ? WHERE user_id = ?",
+                    (duration_days, user_id),
+                )
             conn.execute("UPDATE users SET used_trial = 1 WHERE id = ?", (user_id,))
         return cursor.rowcount == 1
 

@@ -270,6 +270,12 @@ def test_25d_telegram_identification_source_time_extended_expiry_and_exclusions(
     assert discount_pilot.get_first_purchase_discount_offer(107, now=t0 + timedelta(hours=80), allow_assign=True) is None
     assert discount_pilot.get_first_purchase_discount_offer(108, now=t0 + timedelta(hours=80), allow_assign=True)["discount_percent"] == 10
 
+    # Recorded duration wins over a later manual adjustment of the key.
+    _insert_25d_trial_user(110, trial_tid=trial_tid, activated_at=t0, trial_days=7, extra_days=35)
+    with db_conn.get_db() as conn:
+        conn.execute("UPDATE trial_entitlements SET duration_days=7 WHERE user_id=110")
+    assert discount_pilot.get_first_purchase_discount_offer(110, now=t0 + timedelta(hours=80)) is None
+
     # 8) Already-paid commercial user -> excluded
     _insert_25d_trial_user(109, trial_tid=trial_tid, activated_at=t0, trial_days=25)
     std_1m = tariffs[("standard", 1)]
@@ -513,7 +519,7 @@ def test_checkout_guards_mismatches_exclusions_and_concurrency(monkeypatch, tmp_
         )
         cur_hidden = conn.execute(
             "INSERT INTO tariffs (name, duration_days, price_cents, price_stars, price_rub, display_order, is_active, product_code, period_months, device_limit, lte_quota_gb) "
-            "VALUES ('Hidden Paid', 30, 150, 100, 145, 998, 0, 'standard', 1, 3, 45)"
+            "VALUES ('Hidden Paid', 30, 150, 100, 145, 998, 0, 'standard', 24, 3, 45)"
         )
         hidden_paid_tid = int(cur_hidden.lastrowid)
 
