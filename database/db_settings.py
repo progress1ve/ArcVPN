@@ -183,10 +183,10 @@ def get_trial_days() -> int:
     Возвращает количество дней пробного периода.
     
     Returns:
-        Количество дней (по умолчанию 7)
+        Количество дней (по умолчанию 25)
     """
-    val = get_setting('trial_days', '7')
-    return int(val) if val and val.isdigit() else 7
+    val = get_setting('trial_days', '25')
+    return int(val) if val and val.isdigit() else 25
 
 def set_trial_days(days: int) -> bool:
     """

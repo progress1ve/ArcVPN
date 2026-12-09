@@ -28,7 +28,7 @@ def _add_column(conn: sqlite3.Connection, table: str, column_def: str) -> None:
 
 
 # Текущая версия схемы БД
-LATEST_VERSION = 80
+LATEST_VERSION = 81
 
 
 def get_current_version() -> int:
@@ -2702,6 +2702,21 @@ def migration_80(conn):
     create_schema(conn)
 
 
+def migration_81(conn):
+    """Set the new Telegram trial duration without extending issued keys."""
+    conn.execute(
+        "INSERT INTO settings (key, value) VALUES ('trial_days', '25') "
+        "ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+    )
+    conn.execute(
+        "UPDATE settings SET value = '0' "
+        "WHERE key IN ('trial_duration_pilot_enabled', 'trial_duration_pilot_enroll_new')"
+    )
+    conn.execute(
+        "INSERT OR IGNORE INTO settings (key, value) VALUES ('trial_price_sequence_enabled', '0')"
+    )
+
+
 MIGRATIONS = {
     1: migration_1,
     2: migration_2,
@@ -2783,6 +2798,7 @@ MIGRATIONS = {
     78: migration_78,
     79: migration_79,
     80: migration_80,
+    81: migration_81,
 }
 
 

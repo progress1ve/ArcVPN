@@ -4,6 +4,7 @@
   import { fetchPublicConfig } from '../lib/api.js'
   import ArcIcon from '../components/ArcIcon.svelte'
   import DeviceIcon from '../components/DeviceIcon.svelte'
+  import { daysWord } from '../lib/format.js'
 
   const base = import.meta.env.BASE_URL
   const productNames = { economy: 'Эконом', standard: 'Стандарт', family: 'Семейный' }
@@ -41,6 +42,7 @@
   let activeSection = 'subscription'
   let tariffs = []
   let config = {}
+  $: telegramTrialDays = Number(config.telegram_trial_days || 0)
   let dataError = false
   let selectedPeriod = 3
   let openFaq = -1
@@ -211,9 +213,9 @@
     </section>
 
     <section class="story trial-story" id="subscription" data-nav-section>
-      <div class="story-heading" use:reveal><h2>Попробуйте<br />на своей сети</h2><p>На сайте — 1 день бесплатно, без карты. В Telegram — 7 дней и 5 ГБ обхода.</p></div>
+      <div class="story-heading" use:reveal><h2>Попробуйте<br />на своей сети</h2><p>На сайте — 1 день бесплатно, без карты.{#if telegramTrialDays > 0} В Telegram — {telegramTrialDays} {daysWord(telegramTrialDays)} и 5 ГБ обхода.{/if}</p></div>
       <div class="trial-choices">
-        <article use:reveal><div><span>Через Telegram</span><h3>Бесплатно</h3><p>Бот активирует пробную подписку для нового пользователя.</p></div>{#if config.bot_url}<a class="story-action" href={config.bot_url} target="_blank" rel="noopener" on:click={() => track('landing_trial_click', { channel:'bot' })}>Попробовать в боте <ArcIcon name="arrow" size={18} /></a>{/if}</article>
+        <article use:reveal><div><span>Через Telegram</span><h3>{telegramTrialDays > 0 ? `${telegramTrialDays} ${daysWord(telegramTrialDays)} бесплатно` : 'Открыть бот'}</h3><p>Бот поможет выбрать приложение и подключить подписку.</p></div>{#if config.bot_url}<a class="story-action" href={config.bot_url} target="_blank" rel="noopener" on:click={() => track('landing_trial_click', { channel:'bot' })}>Попробовать в боте <ArcIcon name="arrow" size={18} /></a>{/if}</article>
         <article use:reveal={1}><div><span>На сайте</span><h3>1 день бесплатно</h3><p class="trial-extension"><span>Хотите попробовать дольше?</span><strong>Ещё 7 дней за&nbsp;10&nbsp;₽</strong></p><p class="trial-renewal">По желанию. Затем — месячный Стандарт с автопродлением.</p></div><a class="story-action secondary-action" href="/app" on:click={() => track('landing_trial_click', { channel:'site' })}>Попробовать на сайте <ArcIcon name="arrow" size={18} /></a></article>
       </div>
     </section>

@@ -14,6 +14,7 @@ from aiogram.fsm.storage.memory import MemoryStorage
 
 from config import BOT_TOKEN
 from database.migrations import run_migrations
+from database.db_settings import get_trial_days, is_trial_enabled
 
 from bot.services.vpn_api import close_all_clients
 from bot.services.broadcast_worker import run_broadcast_worker
@@ -81,8 +82,9 @@ async def on_startup(bot: Bot):
             "🛡 ArcVPN — быстрый и надёжный VPN без лишних сложностей.\n\n"
             "⚡ Стабильные серверы для видео, мессенджеров и сайтов.\n"
             "🔥 Российские сервисы продолжают работать с VPN.\n"
-            "📱 Подключение за минуту через удобное приложение.\n"
-            "🎁 Новым пользователям — 5 дней бесплатно."
+            "📱 Кабинет подскажет, как подключить ваше устройство."
+            + (f"\n🎁 Бесплатный триал для новых пользователей — {get_trial_days()} дн."
+               if is_trial_enabled() else "")
         ))
         logger.info("✅ Описание профиля бота обновлено")
     except Exception as exc:

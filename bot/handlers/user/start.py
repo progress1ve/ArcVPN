@@ -144,9 +144,10 @@ def create_onboarding_kb() -> InlineKeyboardMarkup:
         style="primary",
     ))
     builder.row(InlineKeyboardButton(
-        text="Продолжить в боте",
+        text="Меню бота",
         callback_data="start",
     ))
+    builder.row(InlineKeyboardButton(text="Нужна помощь", callback_data="bot_help"))
     return builder.as_markup()
 
 
@@ -155,14 +156,13 @@ def trial_welcome_text(user: dict, trial_result: Optional[dict]) -> str:
     if trial_result:
         days = int(trial_result.get("trial_days") or 0)
         traffic = int(trial_result.get("trial_traffic_gb") or 0)
-        traffic_line = f"\nТрафик: <b>{traffic} ГБ</b>" if traffic > 0 else ""
+        traffic_line = f"\nДля специальных профилей — <b>{traffic} ГБ</b>." if traffic > 0 else ""
         return (
             f"👋 <b>{first_name}, добро пожаловать в ArcVPN!</b>\n\n"
-            "Мы уже подготовили вашу пробную подписку — активировать её отдельно не нужно.\n\n"
-            f"🎁 <b>{_plural_days(days)} бесплатно</b>{traffic_line}\n"
-            "⚡ Быстрые серверы для видео, мессенджеров и сайтов\n"
-            "🔥 Российские сервисы продолжают работать с VPN\n\n"
-            "Нажмите «Подключиться»: внутри подберём приложение и импортируем подписку."
+            f"Пробная подписка готова. У вас <b>{_plural_days(days)} бесплатно</b>.\n"
+            f"Основной трафик безлимитный.{traffic_line}\n\n"
+            "Нажмите «Подключиться» и выберите своё устройство. "
+            "Кабинет подскажет, какое приложение установить и как добавить подписку."
         )
     return (
         f"<b>{first_name}, добро пожаловать в ArcVPN</b>\n\n"

@@ -666,3 +666,32 @@ def test_referral_dynamic_copy_pluralization_and_primary_cta():
     assert "+21 день вам и другу" in text_dyn
     assert "2 дня" in text_dyn
     assert kb_dyn.inline_keyboard[0][0].text == "🎁 Пригласить друга (+3 и +21 дн.)"
+
+def test_25_day_default_issues_only_new_telegram_trials(monkeypatch, tmp_path):
+    from database.migrations import migration_81
+
+    _setup_migrated_db(monkeypatch, tmp_path, "telegram_trial_25.sqlite3")
+    import subscription_api as api
+
+    panel_calls, lte_calls = _stub_panel(monkeypatch)
+    first_id, next_id = 940001, 940002
+    asyncio.run(start_handler.cmd_start(
+        _FakeMessage(first_id, first_name="Old"), _FakeFSMState(), SimpleNamespace(args=""),
+    ))
+    with db_conn.get_db() as conn:
+        old_user_id = get_user_by_telegram_id(first_id)["id"]
+        expires_before = conn.execute(
+            "SELECT expires_at FROM vpn_keys WHERE user_id = ?", (old_user_id,),
+        ).fetchone()["expires_at"]
+        migration_81(conn)
+    assert get_trial_days() == 25
+    assert api.app.test_client().get("/api/public/config").get_json()["telegram_trial_days"] == 25
+    asyncio.run(start_handler.cmd_start(
+        _FakeMessage(next_id, first_name="New"), _FakeFSMState(), SimpleNamespace(args=""),
+    ))
+    assert [entry["expire_days"] for entry in panel_calls] == [7, 25]
+    assert [requested["quota_gb"] for requested in lte_calls] == [5, 5]
+    with db_conn.get_db() as conn:
+        assert conn.execute(
+            "SELECT expires_at FROM vpn_keys WHERE user_id = ?", (old_user_id,),
+        ).fetchone()["expires_at"] == expires_before

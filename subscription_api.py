@@ -202,8 +202,8 @@ SUBSCRIPTION_INFO_LINES = [
     "# 🔥РФ сервисы РАБОТАЮТ с VPN",
     "#",
     "# 🎁 Приглашайте друзей",
-    "# +5 дней — за вход друга в бот",
-    "# +15 дней каждому — когда друг продлит подписку",
+    "# +5 дней — после первого подключения друга",
+    "# +15 дней каждому — после первой оплаты друга",
     "#",
 ]
 
@@ -706,8 +706,8 @@ PROFILE_TITLE_BASE64 = base64.b64encode(PROFILE_TITLE.encode("utf-8")).decode("a
 SUBSCRIPTION_ANNOUNCE = (
     "❗Лимит ГБ тратиться только на Обход глушилок.❗\n"
     "Не работает VPN? Жми кнопку —  🔁 Обновить подписку.\n\n"
-    "🎁 Приглашайте друзей: +5 дней — за вход друга в бот\n"
-    "+15 дней каждому — когда друг продлит подписку"
+    "🎁 Приглашайте друзей: +5 дней — после первого подключения друга\n"
+    "+15 дней каждому — после первой оплаты друга"
 )
 SUBSCRIPTION_ANNOUNCE_BASE64 = base64.b64encode(
     SUBSCRIPTION_ANNOUNCE.encode("utf-8")
@@ -3528,11 +3528,14 @@ def _public_https_url(value: Any) -> str:
 
 @app.route('/api/public/config')
 def api_public_config():
-    """Expose safe public destinations used by login and the landing page."""
+    """Expose safe public destinations and Telegram trial terms."""
+    from database.db_settings import get_trial_days, is_trial_enabled
+
     username = _get_bot_username()
     links = _public_links()
     return _cache_public_json({
         "ok": True,
+        "telegram_trial_days": get_trial_days() if is_trial_enabled() else 0,
         "bot_url": f"https://t.me/{username}?start=site_login" if username else "",
         "cabinet_url": _public_https_url(f"{WEBAPP_URL}/app"),
         "support_url": _public_https_url(links.get("support_url", "")),
