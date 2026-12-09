@@ -151,3 +151,10 @@ Stored in `settings` (seeded by additive `migration_79`, all `'0'` by default):
 - Decision gate before designing 15–20%:
   - If `10%` increases `first_paid_rate` AND `revenue_per_assigned_rub` ≥ `control` → run a clean new experiment (`experiment_key='first_purchase_std1m_15_20'`), fresh cohort of unassigned eligible users split 3 ways (`control` 0% vs `discount_15` 15% vs `discount_20` 20% on first monthly Standard, exact kopecks: `123,25 ₽` and `116,00 ₽` at `145 ₽`, same 72h window, single-use, no escalation).
   - If `10%` lowers `revenue_per_assigned_rub` without meaningful volume lift → do NOT increase discounts; shift focus to Contract A (trial duration) and onboarding/connection activation.
+
+## Codex review and local verification — 2026-12-09
+
+- The final repair keeps the assigned monthly Standard offer usable through its own 72-hour deadline, including after the Stage 1 trial ends. An explicit offer is checked before purchase. Checkout validates a malformed Stage 1 key before accessing optional pilot data.
+- An ambiguous provider timeout retains the claimed local order. A compatible retry reuses that order and provider idempotency key. A proven failure before the provider call can release the claim. Provider-confirmed cancellation may release it through verified status polling or webhook. Automatic handling when both signals are missed remains a release dependency. Do not enable enrollment before that dependency is resolved.
+- 18 focused pytest checks passed on file-backed SQLite: first-purchase pilot, Stage 1 offer, trial winback and YooKassa reconciliation. Vite built 184 modules in a separate local output directory. Headless browser checks on 360/768/1280/1600 px covered disabled, control and discount states, correct monthly checkout context and post-payment success using local fixtures. The live catalogue, payment provider, production DB and notifications were not changed by this stage.
+- Rollback for the unpublished candidate is to retain the current production commit. Trial length and referral rollout contracts above are planning outputs and were not applied.

@@ -409,17 +409,24 @@ export const registerImportDevice = (subId, device) =>
   (import.meta.env.DEV
     ? Promise.resolve({ ok: true, device_name: device?.model || device?.platform || 'Устройство' })
     : post(`/api/device/import/${encodeURIComponent(subId)}`, device, { keepalive: true }))
+function paymentOfferPayload(offerContext) {
+  if (!offerContext) return {}
+  return {
+    ...(offerContext.offerCode ? { offer_code: offerContext.offerCode, offer_vpn_key_id: offerContext.offerVpnKeyId } : {}),
+    ...(offerContext.discountOfferCode ? { discount_offer_code: offerContext.discountOfferCode } : {}),
+    ...(offerContext.discountOfferTariffId != null ? { discount_offer_tariff_id: offerContext.discountOfferTariffId } : {}),
+    ...(offerContext.discountOfferVpnKeyId != null ? { discount_offer_vpn_key_id: offerContext.discountOfferVpnKeyId } : {}),
+  }
+}
 export const createSbpPayment = (tariffId, devices = 2, lteGb = 0, promocode = '', autoRenew = true, custom = false, offerContext = null) =>
   post('/api/payments/sbp', {
     tariff_id: tariffId, devices, lte_gb: lteGb, promocode, auto_renew: autoRenew, custom,
-    ...(offerContext?.offerCode ? { offer_code: offerContext.offerCode, offer_vpn_key_id: offerContext.offerVpnKeyId } : {}),
-    ...(offerContext?.discountOfferCode ? { discount_offer_code: offerContext.discountOfferCode } : {}),
+    ...paymentOfferPayload(offerContext),
   })
 export const createCardPayment = (tariffId, devices = 2, lteGb = 0, promocode = '', autoRenew = true, custom = false, offerContext = null) =>
   post('/api/payments/card', {
     tariff_id: tariffId, devices, lte_gb: lteGb, promocode, auto_renew: autoRenew, custom,
-    ...(offerContext?.offerCode ? { offer_code: offerContext.offerCode, offer_vpn_key_id: offerContext.offerVpnKeyId } : {}),
-    ...(offerContext?.discountOfferCode ? { discount_offer_code: offerContext.discountOfferCode } : {}),
+    ...paymentOfferPayload(offerContext),
   })
 export const createAddonPayment = (lteGb = 0, devices = 0, method = 'sbp') =>
   post(`/api/payments/${method === 'card' ? 'card' : 'sbp'}`, { addon: { lte_gb: lteGb, devices } })

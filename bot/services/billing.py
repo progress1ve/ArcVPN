@@ -45,6 +45,11 @@ USDT_TO_USD = 1.0
 
 YOOKASSA_API_URL = "https://api.yookassa.ru/v3/payments"
 
+
+class PaymentPreCallError(ValueError):
+    """Proven failure before any HTTP request is sent to the payment provider."""
+
+
 # Таймауты и ретраи для запросов к ЮКассе. DNS отдаёт несколько A-записей,
 # и один из адресов периодически не отвечает — короткий connect-таймаут
 # позволяет быстро повторить попытку через другой IP.
@@ -931,7 +936,7 @@ async def create_yookassa_qr_payment(
     """
     shop_id, secret_key = get_yookassa_credentials()
     if not shop_id or not secret_key:
-        raise ValueError("ЮКасса: не настроены shop_id или secret_key")
+        raise PaymentPreCallError("ЮКасса: не настроены shop_id или secret_key")
 
     # Заголовок Basic Auth: base64(shop_id:secret_key)
     credentials = base64.b64encode(f"{shop_id}:{secret_key}".encode()).decode()
@@ -942,7 +947,7 @@ async def create_yookassa_qr_payment(
     idempotence_key = f"sbp-{order_id}"
 
     if payment_method_type not in {"sbp", "bank_card"}:
-        raise ValueError("Unsupported YooKassa payment method")
+        raise PaymentPreCallError("Unsupported YooKassa payment method")
 
     from decimal import Decimal, ROUND_HALF_UP
     if amount_cents is not None:
@@ -1000,10 +1005,18 @@ async def create_yookassa_qr_payment(
     # не отвечает (ConnectionTimeout). Короткий connect-таймаут + ретраи с тем
     # же Idempotence-Key дают быстрый повтор через другой IP без риска дубля платежа.
     data = await _yookassa_post(YOOKASSA_API_URL, payload, headers)
-    confirmation = data.get('confirmation', {})
+    payment_status = str(data.get('status') or 'pending')
+    confirmation = data.get('confirmation') or {}
     qr_url = confirmation.get('confirmation_url', '')
 
     if not qr_url:
+        if payment_status in {'canceled', 'succeeded'}:
+            return {
+                'yookassa_payment_id': data['id'],
+                'qr_image_data': b'',
+                'qr_url': '',
+                'status': payment_status,
+            }
         logger.error(f"ЮКасса API не вернул confirmation_url: {data}")
         raise RuntimeError("ЮКасса API не вернул данные для QR-кода")
 

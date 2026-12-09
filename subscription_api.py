@@ -120,7 +120,7 @@ from database.db_support import get_support_thread, add_admin_support_message
 from database.db_recurring import disable_recurring_methods, get_active_recurring_method, get_recurring_summary, save_recurring_method
 from bot.services.email_trials import free_trial_available, paid_trial_eligible, offer_details, recurring_terms
 from database.db_trials import get_standard_monthly_tariff, get_trial_entitlement
-from bot.services.billing import create_yookassa_qr_payment, check_yookassa_payment_status, get_yookassa_payment_details, process_payment_order
+from bot.services.billing import PaymentPreCallError, create_yookassa_qr_payment, check_yookassa_payment_status, get_yookassa_payment_details, process_payment_order
 from bot.services.vpn_api import disable_key_on_panel, get_client_from_server_data, push_key_to_panel
 from bot.services.reserve import get_reserve_client_info
 from bot.services import support_ai
@@ -3850,10 +3850,21 @@ def _api_no_store(response: Response) -> Response:
     return response
 
 
-def _api_error(message: str, status: int) -> Response:
-    response = jsonify({"ok": False, "error": message})
+def _api_error(message: str, status: int, **extra: Any) -> Response:
+    response = jsonify({"ok": False, "error": message, **extra})
     response.status_code = status
     return _api_no_store(response)
+
+
+def _parse_optional_positive_int(raw: Any) -> tuple[bool, Optional[int]]:
+    if raw is None:
+        return True, None
+    if isinstance(raw, int) and not isinstance(raw, bool):
+        return (raw > 0), (raw if raw > 0 else None)
+    if isinstance(raw, str) and re.fullmatch(r"\d+", raw.strip()):
+        parsed = int(raw.strip())
+        return (parsed > 0), (parsed if parsed > 0 else None)
+    return False, None
 
 
 def _import_url_for(sub_id: Optional[str]) -> Optional[str]:
@@ -4146,8 +4157,53 @@ def api_create_sbp_payment():
     if offer_code == "first_purchase_discount_10" and not discount_offer_code:
         discount_offer_code = offer_code
 
-    if promo_code and discount_offer_code == "first_purchase_discount_10":
+    parsed_offer_key_id = None
+    if offer_code == "trial_pre_expiry_std_1m":
+        ok_offer_key, parsed_offer_key_id = _parse_optional_positive_int(payload.get("offer_vpn_key_id"))
+        if not ok_offer_key:
+            return _api_error("invalid_payment_request", 400)
+
+    ok_discount_key, parsed_discount_key_id = _parse_optional_positive_int(payload.get("discount_offer_vpn_key_id"))
+    if not ok_discount_key:
+        return _api_error("invalid_payment_request", 400)
+    ok_discount_tariff, parsed_discount_tariff_id = _parse_optional_positive_int(payload.get("discount_offer_tariff_id"))
+    if not ok_discount_tariff:
+        return _api_error("invalid_payment_request", 400)
+    if (
+        offer_code == "first_purchase_discount_10"
+        and parsed_discount_key_id is None
+        and payload.get("offer_vpn_key_id") is not None
+    ):
+        ok_alt_key, parsed_discount_key_id = _parse_optional_positive_int(payload.get("offer_vpn_key_id"))
+        if not ok_alt_key:
+            return _api_error("invalid_payment_request", 400)
+
+    explicit_discount = discount_offer_code == "first_purchase_discount_10"
+    explicit_pilot_context = (
+        explicit_discount
+        or parsed_discount_key_id is not None
+        or parsed_discount_tariff_id is not None
+    )
+
+    if promo_code and explicit_discount:
         return _api_error("offer_not_available", 409)
+    if parsed_discount_tariff_id is not None and parsed_discount_tariff_id != tariff_id:
+        return _api_error("offer_not_available", 409)
+
+    pre_expiry_offer = None
+    if offer_code == "trial_pre_expiry_std_1m":
+        from database.db_trial_pre_expiry import get_trial_pre_expiry_offer
+        pre_expiry_offer = get_trial_pre_expiry_offer(user_id, record_eligible=True, surface="webapp")
+        if (
+            not pre_expiry_offer
+            or is_custom
+            or int(tariff_id) != int(pre_expiry_offer["tariff_id"])
+            or (
+                parsed_offer_key_id is not None
+                and parsed_offer_key_id != int(pre_expiry_offer["vpn_key_id"])
+            )
+        ):
+            return _api_error("offer_not_available", 409)
 
     if promo_code:
         from database.db_trial_winback import OFFER_CODE, offer_discount
@@ -4169,36 +4225,80 @@ def api_create_sbp_payment():
     apply_first_purchase_discount = False
     if not promo_code:
         from database.db_first_purchase_discount import (
-            OFFER_CODE as FIRST_PURCHASE_DISCOUNT_OFFER_CODE,
             get_first_purchase_discount_offer,
             is_standard_monthly_tariff,
         )
-        explicit_discount = discount_offer_code == FIRST_PURCHASE_DISCOUNT_OFFER_CODE
         if explicit_discount:
             if is_custom or not is_standard_monthly_tariff(tariff):
                 return _api_error("offer_not_available", 409)
-            discount_pilot_offer = get_first_purchase_discount_offer(
-                user_id, allow_assign=True, surface="webapp"
-            )
+            try:
+                discount_pilot_offer = get_first_purchase_discount_offer(
+                    user_id, allow_assign=True, surface="webapp"
+                )
+            except Exception:
+                logger.exception(
+                    "First-purchase discount lookup failed during explicit discount checkout for user=%s",
+                    user_id,
+                )
+                return _api_error("offer_temporarily_unavailable", 503)
             if (
                 not discount_pilot_offer
                 or not discount_pilot_offer.get("has_discount")
                 or int(tariff_id) != int(discount_pilot_offer["tariff_id"])
-                or discount_pilot_offer.get("claimed_order_id") is not None
+                or (
+                    parsed_discount_key_id is not None
+                    and (
+                        discount_pilot_offer.get("vpn_key_id") is None
+                        or parsed_discount_key_id != int(discount_pilot_offer["vpn_key_id"])
+                    )
+                )
             ):
                 return _api_error("offer_not_available", 409)
             apply_first_purchase_discount = True
+        elif explicit_pilot_context:
+            if is_custom or not is_standard_monthly_tariff(tariff):
+                return _api_error("offer_not_available", 409)
+            try:
+                discount_pilot_offer = get_first_purchase_discount_offer(
+                    user_id, allow_assign=False, surface="webapp"
+                )
+            except Exception:
+                logger.exception(
+                    "First-purchase pilot lookup failed during explicit pilot checkout for user=%s",
+                    user_id,
+                )
+                return _api_error("offer_temporarily_unavailable", 503)
+            if (
+                not discount_pilot_offer
+                or int(tariff_id) != int(discount_pilot_offer["tariff_id"])
+                or (
+                    parsed_discount_key_id is not None
+                    and (
+                        discount_pilot_offer.get("vpn_key_id") is None
+                        or parsed_discount_key_id != int(discount_pilot_offer["vpn_key_id"])
+                    )
+                )
+            ):
+                return _api_error("offer_not_available", 409)
+            if discount_pilot_offer.get("has_discount"):
+                apply_first_purchase_discount = True
         elif not is_custom and is_standard_monthly_tariff(tariff):
-            candidate_discount = get_first_purchase_discount_offer(
-                user_id, allow_assign=False, surface="webapp"
-            )
+            try:
+                candidate_discount = get_first_purchase_discount_offer(
+                    user_id, allow_assign=False, surface="webapp"
+                )
+            except Exception:
+                logger.warning(
+                    "Optional first-purchase discount lookup failed during ordinary checkout for user=%s",
+                    user_id,
+                    exc_info=True,
+                )
+                candidate_discount = None
             if (
                 candidate_discount
                 and candidate_discount.get("has_discount")
                 and int(tariff_id) == int(candidate_discount["tariff_id"])
             ):
-                if candidate_discount.get("claimed_order_id") is not None:
-                    return _api_error("offer_not_available", 409)
                 discount_pilot_offer = candidate_discount
                 apply_first_purchase_discount = True
 
@@ -4206,42 +4306,47 @@ def api_create_sbp_payment():
             discount_cents = int(discount_pilot_offer["discount_cents"])
             total_cents = int(discount_pilot_offer["final_amount_cents"])
 
-    pre_expiry_offer = None
-    if offer_code == "trial_pre_expiry_std_1m":
-        requested_offer_key_id = payload.get("offer_vpn_key_id")
-        parsed_offer_key_id = None
-        if requested_offer_key_id is not None:
-            if isinstance(requested_offer_key_id, int) and not isinstance(requested_offer_key_id, bool):
-                parsed_offer_key_id = requested_offer_key_id
-            elif isinstance(requested_offer_key_id, str) and re.fullmatch(r"\d+", requested_offer_key_id.strip()):
-                parsed_offer_key_id = int(requested_offer_key_id.strip())
-            else:
-                return _api_error("invalid_payment_request", 400)
-            if parsed_offer_key_id <= 0:
-                return _api_error("invalid_payment_request", 400)
-        from database.db_trial_pre_expiry import get_trial_pre_expiry_offer
-        pre_expiry_offer = get_trial_pre_expiry_offer(user_id, record_eligible=True, surface="webapp")
-        if (
-            not pre_expiry_offer
-            or is_custom
-            or int(tariff_id) != int(pre_expiry_offer["tariff_id"])
-            or (
-                parsed_offer_key_id is not None
-                and parsed_offer_key_id != int(pre_expiry_offer["vpn_key_id"])
-            )
-        ):
-            return _api_error("offer_not_available", 409)
+    if pre_expiry_offer:
         key_id = int(pre_expiry_offer["vpn_key_id"])
-    elif apply_first_purchase_discount and discount_pilot_offer and discount_pilot_offer.get("vpn_key_id"):
+    elif discount_pilot_offer and discount_pilot_offer.get("vpn_key_id"):
         key_id = int(discount_pilot_offer["vpn_key_id"])
     else:
         keys = get_user_keys_for_display(telegram_id)
         key_id = keys[0].get("id") if keys else None
-    order = prepare_payment_order(
-        user_id=user_id, tariff_id=tariff_id, payment_type="yookassa_card" if method_type == "bank_card" else "yookassa_qr",
-        vpn_key_id=key_id, amount_cents=total_cents,
-        operation_type="renew" if key_id else "new", promocode_id=promocode.get("id") if promocode else None,
-    )
+
+    expected_payment_type = "yookassa_card" if method_type == "bank_card" else "yookassa_qr"
+    reusing_discount_order = False
+    order = None
+    if apply_first_purchase_discount and discount_pilot_offer and discount_pilot_offer.get("claimed_order_id") is not None:
+        from database.db_first_purchase_discount import acquire_unconfirmed_discount_order_for_retry
+        claimed_oid = str(discount_pilot_offer["claimed_order_id"])
+        try:
+            retry_state, existing_order = acquire_unconfirmed_discount_order_for_retry(
+                user_id,
+                claimed_oid,
+                tariff_id=tariff_id,
+                payment_type=expected_payment_type,
+                amount_cents=total_cents,
+                vpn_key_id=key_id,
+                auto_renew_requested=wants_recurring,
+            )
+        except Exception:
+            logger.exception("Failed to inspect claimed discount order for user=%s", user_id)
+            return _api_error("offer_temporarily_unavailable", 503)
+        if retry_state == "retry" and existing_order is not None:
+            order = existing_order
+            reusing_discount_order = True
+        elif retry_state == "pending_reconciliation":
+            return _api_error("payment_reconciliation_pending", 409, order_id=claimed_oid)
+        else:
+            return _api_error("offer_not_available", 409)
+
+    if not reusing_discount_order:
+        order = prepare_payment_order(
+            user_id=user_id, tariff_id=tariff_id, payment_type=expected_payment_type,
+            vpn_key_id=key_id, amount_cents=total_cents,
+            operation_type="renew" if key_id else "new", promocode_id=promocode.get("id") if promocode else None,
+        )
     _track_pre_expiry_order = False
     try:
         from database.db_trial_pre_expiry import (
@@ -4254,45 +4359,51 @@ def api_create_sbp_payment():
             or is_user_recorded_eligible(user_id)
             or get_trial_pre_expiry_offer(user_id, record_eligible=True, surface="webapp")
         )
-        if _track_pre_expiry_order:
+        if _track_pre_expiry_order and not reusing_discount_order:
             safe_record_offer_event(user_id, "order_created", surface="webapp", order_id=order["order_id"])
     except Exception:
         logger.warning("Pre-expiry order_created telemetry failed for order=%s", order["order_id"], exc_info=True)
-    if promo_code == "ARCTRIAL20":
-        from database.db_trial_winback import claim_offer
-        if not claim_offer(user_id, order["order_id"], discount_rub):
-            with get_db() as conn:
-                conn.execute("UPDATE payments SET status='canceled' WHERE order_id=? AND status='pending'",
-                             (order["order_id"],))
-            return _api_error("offer_not_available", 409)
-    if apply_first_purchase_discount:
-        from database.db_first_purchase_discount import claim_discount_offer
-        if not claim_discount_offer(
-            user_id,
-            order["order_id"],
-            discount_cents=discount_cents,
-            renewal_amount_cents=base_cents,
-            renewal_period_days=int(tariff.get("duration_days") or 30),
-        ):
-            with get_db() as conn:
-                conn.execute("UPDATE payments SET status='canceled' WHERE order_id=? AND status='pending'",
-                             (order["order_id"],))
-            return _api_error("offer_not_available", 409)
-    if is_custom:
-        with get_db() as conn:
-            conn.execute("UPDATE payments SET is_custom_tariff=1 WHERE order_id=? AND status='pending'", (order["order_id"],))
-    if wants_recurring:
-        with get_db() as conn:
-            conn.execute("UPDATE payments SET auto_renew_requested=1 WHERE order_id=?", (order["order_id"],))
-    if not set_payment_requested_entitlements(order["order_id"], devices, lte_gb):
-        logger.error("Не удалось сохранить add-ons заказа %s", order["order_id"])
+    if not reusing_discount_order:
         if promo_code == "ARCTRIAL20":
-            from database.db_trial_winback import release_offer
-            release_offer(user_id, order["order_id"])
+            from database.db_trial_winback import claim_offer
+            if not claim_offer(user_id, order["order_id"], discount_rub):
+                with get_db() as conn:
+                    conn.execute("UPDATE payments SET status='canceled' WHERE order_id=? AND status='pending'",
+                                 (order["order_id"],))
+                return _api_error("offer_not_available", 409)
         if apply_first_purchase_discount:
-            from database.db_first_purchase_discount import release_discount_claim
-            release_discount_claim(user_id, order["order_id"])
-        return _api_error("payment_initialization_failed", 500)
+            from database.db_first_purchase_discount import claim_discount_offer
+            try:
+                claimed = claim_discount_offer(
+                    user_id,
+                    order["order_id"],
+                    discount_cents=discount_cents,
+                    renewal_amount_cents=base_cents,
+                    renewal_period_days=int(tariff.get("duration_days") or 30),
+                )
+            except Exception:
+                logger.exception("Failed to claim first-purchase discount for user=%s order=%s", user_id, order["order_id"])
+                return _api_error("offer_temporarily_unavailable", 503)
+            if not claimed:
+                with get_db() as conn:
+                    conn.execute("UPDATE payments SET status='canceled' WHERE order_id=? AND status='pending'",
+                                 (order["order_id"],))
+                return _api_error("offer_not_available", 409)
+        if is_custom:
+            with get_db() as conn:
+                conn.execute("UPDATE payments SET is_custom_tariff=1 WHERE order_id=? AND status='pending'", (order["order_id"],))
+        if wants_recurring:
+            with get_db() as conn:
+                conn.execute("UPDATE payments SET auto_renew_requested=1 WHERE order_id=?", (order["order_id"],))
+        if not set_payment_requested_entitlements(order["order_id"], devices, lte_gb):
+            logger.error("Не удалось сохранить add-ons заказа %s", order["order_id"])
+            if promo_code == "ARCTRIAL20":
+                from database.db_trial_winback import release_offer
+                release_offer(user_id, order["order_id"])
+            if apply_first_purchase_discount:
+                from database.db_first_purchase_discount import release_discount_claim
+                release_discount_claim(user_id, order["order_id"])
+            return _api_error("payment_initialization_failed", 500)
     try:
         yookassa_amount_rub = (
             total_cents // 100
@@ -4309,16 +4420,51 @@ def api_create_sbp_payment():
             save_payment_method=wants_recurring,
             payment_method_type=method_type,
         ), timeout=45)
-        save_yookassa_payment_id(order["order_id"], payment["yookassa_payment_id"])
-    except Exception:
+    except Exception as exc:
         logger.exception("Не удалось создать СБП-платёж для user=%s", telegram_id)
         if promo_code == "ARCTRIAL20":
             from database.db_trial_winback import release_offer
             release_offer(user_id, order["order_id"])
         if apply_first_purchase_discount:
+            if isinstance(exc, PaymentPreCallError) and not reusing_discount_order:
+                from database.db_first_purchase_discount import release_discount_claim
+                release_discount_claim(user_id, order["order_id"])
+                return _api_error("payment_provider_unavailable", 503)
+            from database.db_first_purchase_discount import mark_discount_order_unconfirmed
+            mark_discount_order_unconfirmed(user_id, order["order_id"])
+            return _api_error("payment_reconciliation_pending", 503, order_id=order["order_id"])
+        return _api_error("payment_provider_unavailable", 503)
+
+    provider_payment_id = str((payment or {}).get("yookassa_payment_id") or "").strip()
+    provider_status = str((payment or {}).get("status") or "pending").strip()
+    saved_provider_id = False
+    if provider_payment_id:
+        try:
+            save_result = save_yookassa_payment_id(order["order_id"], provider_payment_id)
+            saved_provider_id = save_result is not False
+        except Exception:
+            logger.exception(
+                "Не удалось сохранить yookassa_payment_id для order=%s user=%s",
+                order["order_id"],
+                telegram_id,
+            )
+            saved_provider_id = False
+    if not saved_provider_id:
+        if apply_first_purchase_discount:
+            from database.db_first_purchase_discount import mark_discount_order_unconfirmed
+            mark_discount_order_unconfirmed(user_id, order["order_id"])
+            return _api_error("payment_reconciliation_pending", 503, order_id=order["order_id"])
+        return _api_error("payment_provider_unavailable", 503)
+
+    if apply_first_purchase_discount:
+        from database.db_first_purchase_discount import clear_discount_order_unconfirmed
+        clear_discount_order_unconfirmed(user_id, order["order_id"])
+        if provider_status == "canceled":
             from database.db_first_purchase_discount import release_discount_claim
             release_discount_claim(user_id, order["order_id"])
-        return _api_error("payment_provider_unavailable", 503)
+            return _api_error("payment_canceled", 409, order_id=order["order_id"])
+        if provider_status == "succeeded":
+            return _api_error("payment_reconciliation_pending", 409, order_id=order["order_id"])
     # Isolated from provider checkout: telemetry failure must never fail a created YooKassa payment.
     if _track_pre_expiry_order:
         try:

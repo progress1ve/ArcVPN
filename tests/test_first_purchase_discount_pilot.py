@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import sqlite3
 import sys
 import threading
 import types
@@ -719,3 +720,342 @@ def test_metrics_14d_overall_and_by_group_exact_kopecks(monkeypatch, tmp_path):
     assert disc["first_paid_revenue_cents"] == 27550
     assert disc["first_paid_revenue_rub"] == 275.5
     assert disc["revenue_per_assigned_rub"] == 137.75
+
+
+def test_expired_trial_within_72h_discount_and_control_bind_tariff_and_key_without_stage1(monkeypatch, tmp_path):
+    _, std_1m_id, std_3m_id, trial_tid = _setup_migrated_db(monkeypatch, tmp_path, "pilot_expired_trial.sqlite3")
+    _set_pilot_flags(enabled="1", enroll_new="1", reminder="0")
+    import subscription_api as api
+
+    now = datetime.now(timezone.utc)
+    uid_disc = _pick_user_id(discount_pilot.VARIANT_DISCOUNT_10, start=400)
+    uid_ctrl = _pick_user_id(discount_pilot.VARIANT_CONTROL, start=400)
+    tg_disc, kid_disc = _insert_connected_trial_user(uid_disc, trial_tid=trial_tid, expires_at=now + timedelta(hours=20))
+    tg_ctrl, kid_ctrl = _insert_connected_trial_user(uid_ctrl, trial_tid=trial_tid, expires_at=now + timedelta(hours=20))
+
+    other_kid_disc = kid_disc + 1000
+    other_kid_ctrl = kid_ctrl + 1000
+    other_exp = (now + timedelta(days=10)).strftime("%Y-%m-%d %H:%M:%S")
+    with db_conn.get_db() as conn:
+        conn.execute(
+            "INSERT INTO vpn_keys (id, user_id, tariff_id, expires_at, traffic_used, sub_id) VALUES (?, ?, ?, ?, 1024, ?)",
+            (other_kid_disc, uid_disc, std_1m_id, other_exp, f"sub-other-{other_kid_disc}"),
+        )
+        conn.execute(
+            "INSERT INTO vpn_keys (id, user_id, tariff_id, expires_at, traffic_used, sub_id) VALUES (?, ?, ?, ?, 1024, ?)",
+            (other_kid_ctrl, uid_ctrl, std_1m_id, other_exp, f"sub-other-{other_kid_ctrl}"),
+        )
+
+    # Enroll both users while trial is still active
+    assert discount_pilot.get_first_purchase_discount_offer(uid_disc, now=now, allow_assign=True)["has_discount"] is True
+    assert discount_pilot.get_first_purchase_discount_offer(uid_ctrl, now=now, allow_assign=True)["has_discount"] is False
+
+    # Expire both trial keys while keeping their 72h pilot window active
+    past_exp = (now - timedelta(hours=2)).strftime("%Y-%m-%d %H:%M:%S")
+    with db_conn.get_db() as conn:
+        conn.execute("UPDATE vpn_keys SET expires_at = ? WHERE id IN (?, ?)", (past_exp, kid_disc, kid_ctrl))
+
+    async def fake_create_yk(**kw):
+        return {"yookassa_payment_id": f"yk-72h-{kw['order_id']}", "qr_url": "https://yk.test/72h", "status": "pending"}
+
+    async def fake_yk_details(payment_id):
+        return {"id": payment_id, "status": "pending", "amount": {"value": "145.00", "currency": "RUB"}}
+
+    _stub_external_boundaries(monkeypatch, api, yk_create=fake_create_yk, yk_details=fake_yk_details)
+    client = api.app.test_client()
+
+    # 1) Discount group after trial expiry: Stage 1 is None, pilot offer is active
+    monkeypatch.setattr(api, "_webapp_telegram_id", lambda: tg_disc)
+    acc_disc = client.get("/api/account").get_json()
+    assert acc_disc["trial_pre_expiry_offer"] is None
+    assert acc_disc["first_purchase_discount_offer"]["active"] is True
+    assert acc_disc["first_purchase_discount_offer"]["has_discount"] is True
+    assert acc_disc["first_purchase_discount_offer"]["vpn_key_id"] == kid_disc
+    assert acc_disc["first_purchase_discount_offer"]["tariff_id"] == std_1m_id
+
+    # Malformed pilot binding -> 400
+    bad_key = client.post("/api/payments/sbp", json={
+        "tariff_id": std_1m_id,
+        "discount_offer_code": discount_pilot.OFFER_CODE,
+        "discount_offer_tariff_id": std_1m_id,
+        "discount_offer_vpn_key_id": "not-an-int",
+    })
+    assert bad_key.status_code == 400
+    assert bad_key.get_json()["error"] == "invalid_payment_request"
+
+    # Mismatched key or tariff -> 409 (no silent fallback)
+    wrong_key = client.post("/api/payments/sbp", json={
+        "tariff_id": std_1m_id,
+        "discount_offer_code": discount_pilot.OFFER_CODE,
+        "discount_offer_tariff_id": std_1m_id,
+        "discount_offer_vpn_key_id": other_kid_disc,
+    })
+    assert wrong_key.status_code == 409
+    assert wrong_key.get_json()["error"] == "offer_not_available"
+
+    if std_3m_id is not None:
+        wrong_tariff = client.post("/api/payments/sbp", json={
+            "tariff_id": std_1m_id,
+            "discount_offer_code": discount_pilot.OFFER_CODE,
+            "discount_offer_tariff_id": std_3m_id,
+            "discount_offer_vpn_key_id": kid_disc,
+        })
+        assert wrong_tariff.status_code == 409
+        assert wrong_tariff.get_json()["error"] == "offer_not_available"
+
+    # Valid checkout WITHOUT Stage 1 offer_code binds to kid_disc at 130,50 RUB
+    ok_disc = client.post("/api/payments/sbp", json={
+        "tariff_id": std_1m_id,
+        "discount_offer_code": discount_pilot.OFFER_CODE,
+        "discount_offer_tariff_id": std_1m_id,
+        "discount_offer_vpn_key_id": kid_disc,
+    })
+    assert ok_disc.status_code == 200
+    disc_body = ok_disc.get_json()
+    assert disc_body["amount_cents"] == 13050
+    assert disc_body["offer_code"] == discount_pilot.OFFER_CODE
+    with db_conn.get_db() as conn:
+        p_disc = conn.execute("SELECT vpn_key_id, tariff_id, amount_cents FROM payments WHERE order_id = ?", (disc_body["order_id"],)).fetchone()
+        assert int(p_disc["vpn_key_id"]) == kid_disc
+        assert int(p_disc["tariff_id"]) == std_1m_id
+        assert int(p_disc["amount_cents"]) == 13050
+
+    # 2) Control group after trial expiry: Stage 1 is None, pilot control offer is active
+    monkeypatch.setattr(api, "_webapp_telegram_id", lambda: tg_ctrl)
+    acc_ctrl = client.get("/api/account").get_json()
+    assert acc_ctrl["trial_pre_expiry_offer"] is None
+    assert acc_ctrl["first_purchase_discount_offer"]["active"] is True
+    assert acc_ctrl["first_purchase_discount_offer"]["variant"] == discount_pilot.VARIANT_CONTROL
+    assert acc_ctrl["first_purchase_discount_offer"]["has_discount"] is False
+    assert acc_ctrl["first_purchase_discount_offer"]["vpn_key_id"] == kid_ctrl
+
+    wrong_ctrl_key = client.post("/api/payments/sbp", json={
+        "tariff_id": std_1m_id,
+        "discount_offer_tariff_id": std_1m_id,
+        "discount_offer_vpn_key_id": other_kid_ctrl,
+    })
+    assert wrong_ctrl_key.status_code == 409
+    assert wrong_ctrl_key.get_json()["error"] == "offer_not_available"
+
+    ok_ctrl = client.post("/api/payments/sbp", json={
+        "tariff_id": std_1m_id,
+        "discount_offer_tariff_id": std_1m_id,
+        "discount_offer_vpn_key_id": kid_ctrl,
+    })
+    assert ok_ctrl.status_code == 200
+    ctrl_body = ok_ctrl.get_json()
+    assert ctrl_body["amount_cents"] == 14500
+    assert ctrl_body["discount_cents"] == 0
+    assert ctrl_body["offer_code"] is None
+    with db_conn.get_db() as conn:
+        p_ctrl = conn.execute("SELECT vpn_key_id, tariff_id, amount_cents FROM payments WHERE order_id = ?", (ctrl_body["order_id"],)).fetchone()
+        assert int(p_ctrl["vpn_key_id"]) == kid_ctrl
+        assert int(p_ctrl["tariff_id"]) == std_1m_id
+        assert int(p_ctrl["amount_cents"]) == 14500
+
+
+def test_provider_timeout_and_save_id_failure_keep_claim_and_retry_idempotently(monkeypatch, tmp_path):
+    _, std_1m_id, _, trial_tid = _setup_migrated_db(monkeypatch, tmp_path, "pilot_retry.sqlite3")
+    _set_pilot_flags(enabled="1", enroll_new="1", reminder="0")
+    import subscription_api as api
+
+    now = datetime.now(timezone.utc)
+    uid = _pick_user_id(discount_pilot.VARIANT_DISCOUNT_10, start=500)
+    tg_id, kid = _insert_connected_trial_user(uid, trial_tid=trial_tid, expires_at=now + timedelta(hours=20))
+    assert discount_pilot.get_first_purchase_discount_offer(uid, now=now, allow_assign=True)["has_discount"] is True
+
+    monkeypatch.setattr(api, "_webapp_telegram_id", lambda: tg_id)
+    seen_order_ids: list[str] = []
+    mode = {"step": "pre_call_error"}
+
+    async def fake_create_yk(**kw):
+        seen_order_ids.append(kw["order_id"])
+        if mode["step"] == "pre_call_error":
+            raise billing.PaymentPreCallError("missing credentials before HTTP call")
+        if mode["step"] == "timeout":
+            raise TimeoutError("simulated YooKassa read timeout")
+        if mode["step"] == "replay_canceled":
+            return {"yookassa_payment_id": f"yk-canceled-{kw['order_id']}", "qr_url": "", "status": "canceled"}
+        return {"yookassa_payment_id": f"yk-ok-{kw['order_id']}", "qr_url": f"https://yk.test/{kw['order_id']}", "status": "pending"}
+
+    async def fake_yk_details(payment_id):
+        return {"id": payment_id, "status": "pending", "amount": {"value": "130.50", "currency": "RUB"}}
+
+    _stub_external_boundaries(monkeypatch, api, yk_create=fake_create_yk, yk_details=fake_yk_details)
+    client = api.app.test_client()
+    req_payload = {
+        "tariff_id": std_1m_id,
+        "discount_offer_code": discount_pilot.OFFER_CODE,
+        "discount_offer_tariff_id": std_1m_id,
+        "discount_offer_vpn_key_id": kid,
+    }
+
+    # A) Proven pre-call error releases claim cleanly
+    r_pre = client.post("/api/payments/sbp", json=req_payload)
+    assert r_pre.status_code == 503
+    assert r_pre.get_json()["error"] == "payment_provider_unavailable"
+    assert discount_pilot.get_user_assignment(uid)["claimed_order_id"] is None
+
+    # B) Timeout during provider call MUST NOT release claim and MUST NOT mutate payments.status
+    seen_order_ids.clear()
+    mode["step"] = "timeout"
+    r_to = client.post("/api/payments/sbp", json=req_payload)
+    assert r_to.status_code == 503
+    to_body = r_to.get_json()
+    assert to_body["error"] == "payment_reconciliation_pending"
+    order_1 = to_body["order_id"]
+    assert discount_pilot.get_user_assignment(uid)["claimed_order_id"] == order_1
+    with db_conn.get_db() as conn:
+        p1 = dict(conn.execute("SELECT status, yookassa_payment_id, fulfillment_error FROM payments WHERE order_id = ?", (order_1,)).fetchone())
+        assert p1["status"] == "pending"
+        assert p1["yookassa_payment_id"] is None
+        assert p1["fulfillment_error"] == discount_pilot.PROVIDER_INIT_UNCONFIRMED
+
+    # Different method while unconfirmed -> 409 payment_reconciliation_pending, claim stays held, no 2nd order
+    r_switch = client.post("/api/payments/card", json=req_payload)
+    assert r_switch.status_code == 409
+    assert r_switch.get_json()["error"] == "payment_reconciliation_pending"
+    assert r_switch.get_json()["order_id"] == order_1
+    assert discount_pilot.get_user_assignment(uid)["claimed_order_id"] == order_1
+
+    # C) Save provider ID exception and False return MUST NOT release claim; retry reuses SAME order_id
+    mode["step"] = "ok"
+    real_save = api.save_yookassa_payment_id
+
+    def failing_save_exc(oid, pid):
+        raise RuntimeError("sqlite busy while saving provider id")
+
+    monkeypatch.setattr(api, "save_yookassa_payment_id", failing_save_exc)
+    r_save_exc = client.post("/api/payments/sbp", json=req_payload)
+    assert r_save_exc.status_code == 503
+    assert r_save_exc.get_json()["error"] == "payment_reconciliation_pending"
+    assert r_save_exc.get_json()["order_id"] == order_1
+    assert discount_pilot.get_user_assignment(uid)["claimed_order_id"] == order_1
+
+    monkeypatch.setattr(api, "save_yookassa_payment_id", lambda oid, pid: False)
+    r_save_false = client.post("/api/payments/sbp", json=req_payload)
+    assert r_save_false.status_code == 503
+    assert r_save_false.get_json()["error"] == "payment_reconciliation_pending"
+    assert r_save_false.get_json()["order_id"] == order_1
+    assert discount_pilot.get_user_assignment(uid)["claimed_order_id"] == order_1
+
+    # Restore save -> safe idempotent retry reuses order_1 (same Idempotence-Key) and succeeds
+    monkeypatch.setattr(api, "save_yookassa_payment_id", real_save)
+    r_ok = client.post("/api/payments/sbp", json=req_payload)
+    assert r_ok.status_code == 200
+    assert r_ok.get_json()["order_id"] == order_1
+    assert r_ok.get_json()["amount_cents"] == 13050
+    assert seen_order_ids == [order_1, order_1, order_1, order_1]
+    with db_conn.get_db() as conn:
+        p1_after = dict(conn.execute("SELECT status, yookassa_payment_id, fulfillment_error FROM payments WHERE order_id = ?", (order_1,)).fetchone())
+        assert p1_after["status"] == "pending"
+        assert p1_after["yookassa_payment_id"] == f"yk-ok-{order_1}"
+        assert p1_after["fulfillment_error"] is None
+
+    # D) Idempotent replay returning provider-verified canceled without confirmation_url releases claim safely
+    async def fake_yk_post_canceled(url, payload, headers):
+        return {"id": "yk-rep-cancel-1", "status": "canceled"}
+
+    monkeypatch.setattr(billing, "get_yookassa_credentials", lambda: ("shop1", "secret1"))
+    monkeypatch.setattr(billing, "_yookassa_post", fake_yk_post_canceled)
+    rep_res = asyncio.run(billing.create_yookassa_qr_payment(
+        amount_rub=Decimal("130.50"),
+        order_id="00REPC",
+        description="ArcVPN — Стандарт · 1 мес.",
+        bot_name="arcvpnnbot",
+    ))
+    assert rep_res["status"] == "canceled"
+    assert rep_res["yookassa_payment_id"] == "yk-rep-cancel-1"
+    assert rep_res["qr_url"] == ""
+
+    # Release order_1 via provider-confirmed cancel, then test unconfirmed -> replay_canceled -> fresh order
+    discount_pilot.release_discount_claim(uid, order_1)
+    mode["step"] = "timeout"
+    r_to2 = client.post("/api/payments/sbp", json=req_payload)
+    assert r_to2.status_code == 503
+    order_2 = r_to2.get_json()["order_id"]
+    assert order_2 != order_1
+
+    mode["step"] = "replay_canceled"
+    r_rep_cancel = client.post("/api/payments/sbp", json=req_payload)
+    assert r_rep_cancel.status_code == 409
+    assert r_rep_cancel.get_json()["error"] == "payment_canceled"
+    assert discount_pilot.get_user_assignment(uid)["claimed_order_id"] is None
+    with db_conn.get_db() as conn:
+        p2 = dict(conn.execute("SELECT status, yookassa_payment_id FROM payments WHERE order_id = ?", (order_2,)).fetchone())
+        assert p2["status"] == "pending"
+        assert p2["yookassa_payment_id"] == f"yk-canceled-{order_2}"
+
+    mode["step"] = "ok"
+    r_fresh = client.post("/api/payments/sbp", json=req_payload)
+    assert r_fresh.status_code == 200
+    assert r_fresh.get_json()["amount_cents"] == 13050
+    assert r_fresh.get_json()["order_id"] != order_2
+
+
+def test_stage1_validation_before_pilot_db_and_pilot_db_error_isolation(monkeypatch, tmp_path):
+    _, std_1m_id, _, trial_tid = _setup_migrated_db(monkeypatch, tmp_path, "pilot_isolation.sqlite3")
+    _set_pilot_flags(enabled="1", enroll_new="1", reminder="0")
+    import subscription_api as api
+
+    now = datetime.now(timezone.utc)
+    uid = _pick_user_id(discount_pilot.VARIANT_DISCOUNT_10, start=600)
+    tg_id, kid = _insert_connected_trial_user(uid, trial_tid=trial_tid, expires_at=now + timedelta(hours=20))
+
+    async def fake_create_yk(**kw):
+        return {"yookassa_payment_id": f"yk-iso-{kw['order_id']}", "qr_url": "https://yk.test/iso", "status": "pending"}
+
+    async def fake_yk_details(payment_id):
+        return {"id": payment_id, "status": "pending", "amount": {"value": "145.00", "currency": "RUB"}}
+
+    monkeypatch.setattr(api, "_webapp_telegram_id", lambda: tg_id)
+    _stub_external_boundaries(monkeypatch, api, yk_create=fake_create_yk, yk_details=fake_yk_details)
+
+    pilot_db_calls = {"n": 0}
+
+    def broken_pilot_db():
+        pilot_db_calls["n"] += 1
+        raise sqlite3.OperationalError("simulated pilot db unavailable")
+
+    monkeypatch.setattr(discount_pilot, "get_db", broken_pilot_db)
+    client = api.app.test_client()
+
+    # 1) Malformed Stage 1 offer_vpn_key_id fails 400 BEFORE touching pilot DB
+    for bad_val in ("abc", "", True, -5, 0, 701.5):
+        resp = client.post("/api/payments/sbp", json={
+            "tariff_id": std_1m_id,
+            "offer_code": "trial_pre_expiry_std_1m",
+            "offer_vpn_key_id": bad_val,
+        })
+        assert resp.status_code == 400
+        assert resp.get_json()["error"] == "invalid_payment_request"
+    assert pilot_db_calls["n"] == 0
+
+    # 2) Stage 1 key mismatch fails 409 BEFORE touching pilot DB
+    mismatch = client.post("/api/payments/sbp", json={
+        "tariff_id": std_1m_id,
+        "offer_code": "trial_pre_expiry_std_1m",
+        "offer_vpn_key_id": kid + 999,
+    })
+    assert mismatch.status_code == 409
+    assert mismatch.get_json()["error"] == "offer_not_available"
+    assert pilot_db_calls["n"] == 0
+
+    # 3) Explicit discount checkout with pilot DB error returns safe 503 (never 500, never full-price fallback)
+    explicit_err = client.post("/api/payments/sbp", json={
+        "tariff_id": std_1m_id,
+        "discount_offer_code": discount_pilot.OFFER_CODE,
+    })
+    assert explicit_err.status_code == 503
+    assert explicit_err.get_json()["error"] == "offer_temporarily_unavailable"
+    assert pilot_db_calls["n"] >= 1
+    with db_conn.get_db() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM payments WHERE user_id = ?", (uid,)).fetchone()[0] == 0
+
+    # 4) Ordinary checkout MUST NOT 500 when optional pilot DB read fails
+    ordinary = client.post("/api/payments/sbp", json={"tariff_id": std_1m_id})
+    assert ordinary.status_code == 200
+    ord_body = ordinary.get_json()
+    assert ord_body["amount_cents"] == 14500
+    assert ord_body["discount_cents"] == 0
+    assert ord_body["offer_code"] is None

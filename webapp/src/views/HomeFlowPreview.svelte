@@ -218,6 +218,7 @@
   let offerAutoApply = false
   let preExpiryShownTracked = false
   let preExpiryFlowActive = false
+  let offerFlowExpectsDiscount = false
   let preExpiryUnavailableMessage = ''
   let recurring = { enabled: false, method: null, provider_ready: false }
   let recurringBusy = false
@@ -288,7 +289,14 @@
     && !(promoQuote && promoQuote.quote_key === purchaseQuoteKey)
   $: preExpiryOrderActive = Boolean(paymentOrderId) || paymentState !== 'idle'
   $: preExpiryLoading = preExpiryFlowActive && !preExpiryOrderActive && (accountLoading || $tariffs.loading)
-  $: preExpiryConfirmed = preExpiryFlowActive && !preExpiryLoading && Boolean(preExpiryOffer) && Boolean(serverStandardMonthlyPlan) && Number(serverStandardMonthlyPlan.id) === Number(preExpiryOffer.tariff_id)
+  $: activeOfferTarget = offerFlowExpectsDiscount
+    ? (hasFirstPurchaseDiscount ? discountPilotOffer : null)
+    : (discountPilotOffer || preExpiryOffer)
+  $: preExpiryConfirmed = preExpiryFlowActive
+    && !preExpiryLoading
+    && Boolean(activeOfferTarget)
+    && Boolean(serverStandardMonthlyPlan)
+    && Number(serverStandardMonthlyPlan.id) === Number(activeOfferTarget.tariff_id)
   $: preExpiryBlocked = preExpiryFlowActive && !preExpiryOrderActive && !preExpiryLoading && !preExpiryConfirmed
   $: if (preExpiryConfirmed) {
     if (selectedProduct !== 'standard') selectedProduct = 'standard'
@@ -656,21 +664,50 @@
       paymentMessage = 'Предложение больше недоступно. Откройте все тарифы для обычного заказа.'
       return
     }
+    const promoApplied = Boolean(promoQuote && promoQuote.quote_key === purchaseQuoteKey)
+    const activeStage1ForPlan = Boolean(
+      preExpiryOffer
+      && !purchaseCustom
+      && Number(plan.id) === Number(preExpiryOffer.tariff_id)
+    )
+    const activePilotForPlan = Boolean(
+      discountPilotOffer
+      && !purchaseCustom
+      && Number(plan.id) === Number(discountPilotOffer.tariff_id)
+    )
+    const activeDiscountForPlan = Boolean(
+      discountAppliesToSelection
+      && activePilotForPlan
+      && discountPilotOffer?.offer_code
+    )
+    if (offerFlowExpectsDiscount && !activeDiscountForPlan && !promoApplied) {
+      paymentMessage = 'Скидка больше недоступна. Откройте все тарифы для обычного заказа.'
+      return
+    }
+    if (preExpiryFlowActive && !activeStage1ForPlan && !activePilotForPlan) {
+      paymentMessage = 'Предложение больше недоступно. Откройте все тарифы для обычного заказа.'
+      return
+    }
     paymentBusy = true
     paymentMessage = ''
     try {
       const createPayment = method === 'card' ? createCardPayment : createSbpPayment
+      const pilotBinding = {
+        discountOfferTariffId: discountPilotOffer?.tariff_id,
+        ...(discountPilotOffer?.vpn_key_id != null ? { discountOfferVpnKeyId: discountPilotOffer.vpn_key_id } : {}),
+      }
       const offerContextParts = {
-        ...(preExpiryFlowActive && preExpiryConfirmed
+        ...(preExpiryFlowActive && preExpiryConfirmed && activeStage1ForPlan
           ? { offerCode: preExpiryOffer.offer_code, offerVpnKeyId: preExpiryOffer.vpn_key_id }
           : {}),
-        ...(discountAppliesToSelection
-          ? { discountOfferCode: discountPilotOffer.offer_code }
-          : {}),
+        ...(activeDiscountForPlan
+          ? { discountOfferCode: discountPilotOffer.offer_code, ...pilotBinding }
+          : preExpiryFlowActive && preExpiryConfirmed && activePilotForPlan && !activeStage1ForPlan && !promoApplied
+            ? pilotBinding
+            : {}),
       }
       const offerContext = Object.keys(offerContextParts).length ? offerContextParts : null
-      if (preExpiryFlowActive && !offerContext?.offerCode) return
-      const effectivePromoCode = discountAppliesToSelection ? '' : promoCode.trim()
+      const effectivePromoCode = activeDiscountForPlan ? '' : promoCode.trim()
       const result = await createPayment(plan.id, purchaseDevices, purchaseLteGb, effectivePromoCode, method === 'card' && autoRenew, purchaseCustom, offerContext)
       paymentKind = 'subscription'
       paymentOrderId = result.order_id
@@ -687,7 +724,14 @@
           ? 'ЮKassa ещё подключает автопродление для выбранного способа. Выберите оплату картой или отключите автопродление.'
         : error.reason === 'offer_not_available'
           ? 'Предложение больше недоступно. Выберите актуальный тариф.'
+        : error.reason === 'offer_temporarily_unavailable'
+          ? 'Не удалось проверить условия скидки. Попробуйте ещё раз через минуту.'
+        : error.reason === 'payment_reconciliation_pending'
+          ? 'Предыдущая попытка оплаты ожидает сверки с банком. Повторите тем же способом через минуту.'
+        : error.reason === 'payment_canceled'
+          ? 'Предыдущий платёж был отменён банком. Попробуйте создать оплату ещё раз.'
         : 'Не удалось создать платёж. Попробуйте ещё раз.'
+      if (error.reason === 'offer_not_available') await refreshTrialAccount()
     } finally { paymentBusy = false }
   }
 
@@ -968,6 +1012,8 @@
 
   function openPurchase() {
     haptic('medium')
+    preExpiryFlowActive = false
+    offerFlowExpectsDiscount = false
     purchaseOpen = true
     selectedPlanId ||= preferredPlan?.id || plans[0]?.id || null
     window.scrollTo({ top: 0, behavior: 'instant' })
@@ -978,10 +1024,9 @@
     preExpiryUnavailableMessage = ''
     if (preExpiryOffer) {
       trackTrialPreExpiryEvent('clicked', 'webapp')
-      preExpiryFlowActive = true
-    } else {
-      preExpiryFlowActive = false
     }
+    preExpiryFlowActive = Boolean(preExpiryOffer || discountPilotOffer)
+    offerFlowExpectsDiscount = hasFirstPurchaseDiscount
     selectedProduct = 'standard'
     requestedPlanMonths = 1
     purchaseCustom = false
@@ -992,6 +1037,7 @@
   function openGenericCatalog() {
     haptic('light')
     preExpiryFlowActive = false
+    offerFlowExpectsDiscount = false
     preExpiryUnavailableMessage = ''
     requestedPlanMonths = 0
     purchaseCustom = false
@@ -1002,6 +1048,7 @@
 
   function closePurchase() {
     preExpiryFlowActive = false
+    offerFlowExpectsDiscount = false
     if (paymentState === 'success') resetPayment()
     haptic('light')
     purchaseOpen = false
@@ -1011,6 +1058,7 @@
 
   function openCustomTariff() {
     preExpiryFlowActive = false
+    offerFlowExpectsDiscount = false
     purchaseCustom = true
     customMonths = Number(selectedPlan?.period_months || 3)
     customDevices = Number(selectedPlan?.device_limit || 3)
@@ -1075,8 +1123,9 @@
 
   function choosePlan(id) {
     selectionHaptic()
-    if (preExpiryFlowActive && (!preExpiryOffer || Number(id) !== Number(preExpiryOffer.tariff_id))) {
+    if (preExpiryFlowActive && (!activeOfferTarget || Number(id) !== Number(activeOfferTarget.tariff_id))) {
       preExpiryFlowActive = false
+      offerFlowExpectsDiscount = false
     }
     selectedPlanId = id
     promoQuote = null
@@ -1344,6 +1393,7 @@
     if (offerEntry === 'trial_pre_expiry_tg') {
       preExpiryUnavailableMessage = ''
       preExpiryFlowActive = true
+      offerFlowExpectsDiscount = false
       selectedProduct = 'standard'
       requestedPlanMonths = 1
       purchaseCustom = false
@@ -1353,7 +1403,8 @@
       window.history.replaceState({}, '', `${pageUrl.pathname}${pageUrl.search}${pageUrl.hash}`)
     } else if (offerEntry === 'first_purchase_discount_10' || offerEntry === 'first_purchase_discount_10_reminder') {
       preExpiryUnavailableMessage = ''
-      preExpiryFlowActive = false
+      preExpiryFlowActive = true
+      offerFlowExpectsDiscount = true
       selectedProduct = 'standard'
       requestedPlanMonths = 1
       purchaseCustom = false

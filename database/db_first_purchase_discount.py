@@ -45,6 +45,9 @@ SETTING_ENABLED = "trial_price_pilot_enabled"
 SETTING_ENROLL_NEW = "trial_price_pilot_enroll_new"
 SETTING_REMINDER_ENABLED = "trial_price_pilot_reminder_enabled"
 
+PROVIDER_INIT_UNCONFIRMED = "provider_init_unconfirmed"
+PROVIDER_INIT_RETRYING = "provider_init_retrying"
+
 MSK = timezone(timedelta(hours=3))
 
 
@@ -510,6 +513,162 @@ def release_discount_claim(user_id: int, order_id: str, *, now: Optional[datetim
         return cur.rowcount == 1
 
 
+def mark_discount_order_unconfirmed(user_id: int, order_id: str) -> bool:
+    """Mark a claimed pending discount order without provider ID as awaiting safe retry/reconciliation."""
+    uid = int(user_id)
+    oid = str(order_id)
+    try:
+        with get_db() as conn:
+            if not conn.in_transaction:
+                conn.execute("BEGIN IMMEDIATE")
+            if not _table_exists(conn, "first_purchase_discount_assignments"):
+                return False
+            cur = conn.execute("""
+                UPDATE payments
+                SET fulfillment_error = ?
+                WHERE order_id = ?
+                  AND user_id = ?
+                  AND status = 'pending'
+                  AND offer_code = ?
+                  AND COALESCE(yookassa_payment_id, '') = ''
+                  AND EXISTS (
+                      SELECT 1 FROM first_purchase_discount_assignments a
+                      WHERE a.user_id = ?
+                        AND a.claimed_order_id = ?
+                        AND a.redeemed_order_id IS NULL
+                  )
+            """, (PROVIDER_INIT_UNCONFIRMED, oid, uid, OFFER_CODE, uid, oid))
+            return cur.rowcount == 1
+    except Exception:
+        logger.warning(
+            "Failed to mark discount order unconfirmed user=%s order=%s",
+            uid,
+            oid,
+            exc_info=True,
+        )
+        return False
+
+
+def clear_discount_order_unconfirmed(user_id: int, order_id: str) -> bool:
+    """Clear temporary provider-init reconciliation marker once provider ID is persisted."""
+    uid = int(user_id)
+    oid = str(order_id)
+    try:
+        with get_db() as conn:
+            if not conn.in_transaction:
+                conn.execute("BEGIN IMMEDIATE")
+            cur = conn.execute("""
+                UPDATE payments
+                SET fulfillment_error = NULL
+                WHERE order_id = ?
+                  AND user_id = ?
+                  AND status = 'pending'
+                  AND fulfillment_error IN (?, ?)
+            """, (oid, uid, PROVIDER_INIT_UNCONFIRMED, PROVIDER_INIT_RETRYING))
+            return cur.rowcount == 1
+    except Exception:
+        logger.warning(
+            "Failed to clear discount order unconfirmed marker user=%s order=%s",
+            uid,
+            oid,
+            exc_info=True,
+        )
+        return False
+
+
+def acquire_unconfirmed_discount_order_for_retry(
+    user_id: int,
+    order_id: str,
+    *,
+    tariff_id: int,
+    payment_type: str,
+    amount_cents: int,
+    vpn_key_id: Optional[int],
+    auto_renew_requested: bool,
+    now: Optional[datetime] = None,
+) -> tuple[str, Optional[dict[str, Any]]]:
+    """Atomically claim an unconfirmed discount order for idempotent retry with the same order_id."""
+    ref_now = _utc_now(now)
+    uid = int(user_id)
+    oid = str(order_id)
+
+    with get_db() as conn:
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
+        if not _table_exists(conn, "first_purchase_discount_assignments"):
+            return "claimed", None
+        if not is_pilot_enabled(conn):
+            return "claimed", None
+        if _has_commercial_subscription_payment(conn, uid):
+            return "claimed", None
+
+        assignment = conn.execute(
+            "SELECT * FROM first_purchase_discount_assignments WHERE user_id = ?",
+            (uid,),
+        ).fetchone()
+        if (
+            not assignment
+            or assignment["variant"] != VARIANT_DISCOUNT_10
+            or assignment["redeemed_order_id"] is not None
+            or str(assignment["claimed_order_id"] or "") != oid
+        ):
+            return "claimed", None
+
+        expires_dt = _parse_utc(assignment["expires_at"])
+        if not expires_dt or ref_now >= expires_dt:
+            return "claimed", None
+
+        order_row = conn.execute(
+            "SELECT * FROM payments WHERE order_id = ? AND user_id = ?",
+            (oid, uid),
+        ).fetchone()
+        if not order_row:
+            return "pending_reconciliation", None
+
+        order = dict(order_row)
+        if order.get("status") != "pending" or (order.get("yookassa_payment_id") or "").strip():
+            return "claimed", None
+
+        marker = str(order.get("fulfillment_error") or "")
+        if marker == PROVIDER_INIT_RETRYING:
+            return "pending_reconciliation", None
+        if marker != PROVIDER_INIT_UNCONFIRMED:
+            return "claimed", None
+
+        same_params = (
+            str(order.get("offer_code") or "") == OFFER_CODE
+            and int(order.get("tariff_id") or 0) == int(tariff_id)
+            and str(order.get("payment_type") or "") == str(payment_type)
+            and int(order.get("amount_cents") or 0) == int(amount_cents)
+            and (
+                (order.get("vpn_key_id") is None and vpn_key_id is None)
+                or (
+                    order.get("vpn_key_id") is not None
+                    and vpn_key_id is not None
+                    and int(order["vpn_key_id"]) == int(vpn_key_id)
+                )
+            )
+            and bool(order.get("auto_renew_requested")) == bool(auto_renew_requested)
+        )
+        if not same_params:
+            return "pending_reconciliation", None
+
+        cur = conn.execute("""
+            UPDATE payments
+            SET fulfillment_error = ?
+            WHERE order_id = ?
+              AND user_id = ?
+              AND status = 'pending'
+              AND COALESCE(yookassa_payment_id, '') = ''
+              AND fulfillment_error = ?
+        """, (PROVIDER_INIT_RETRYING, oid, uid, PROVIDER_INIT_UNCONFIRMED))
+        if cur.rowcount != 1:
+            return "pending_reconciliation", None
+
+        order["fulfillment_error"] = PROVIDER_INIT_RETRYING
+        return "retry", order
+
+
 def mark_discount_order_redeemed(user_id: int, order_id: str, *, now: Optional[datetime] = None) -> bool:
     """Idempotently seal a user's single discount redemption on confirmed payment."""
     ref_now = _utc_now(now)
@@ -809,15 +968,19 @@ __all__ = [
     "OFFER_CODE",
     "OFFER_ENTRY_REMINDER",
     "OFFER_WINDOW_HOURS",
+    "PROVIDER_INIT_RETRYING",
+    "PROVIDER_INIT_UNCONFIRMED",
     "REMINDER_LEAD_HOURS",
     "SETTING_ENABLED",
     "SETTING_ENROLL_NEW",
     "SETTING_REMINDER_ENABLED",
     "VARIANT_CONTROL",
     "VARIANT_DISCOUNT_10",
+    "acquire_unconfirmed_discount_order_for_retry",
     "assign_variant_for_user",
     "claim_discount_offer",
     "claim_due_discount_reminders",
+    "clear_discount_order_unconfirmed",
     "compute_discounted_price_cents",
     "create_schema",
     "format_msk_datetime",
@@ -830,6 +993,7 @@ __all__ = [
     "is_pilot_reminder_enabled",
     "is_standard_monthly_tariff",
     "mark_discount_order_redeemed",
+    "mark_discount_order_unconfirmed",
     "mark_discount_reminder_sent",
     "release_discount_claim",
     "scan_and_assign_discount_pilot_users",
