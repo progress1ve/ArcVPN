@@ -4078,6 +4078,21 @@ def api_create_sbp_payment():
     wants_recurring = recurring_requested and recurring_ready
     addon = payload.get("addon") if isinstance(payload.get("addon"), dict) else None
     if addon:
+        if any(
+            payload.get(field) is not None and str(payload.get(field)).strip() != ""
+            for field in (
+                "discount_offer_code",
+                "discount_offer_percent",
+                "discount_offer_amount_cents",
+                "discount_offer_tariff_id",
+                "discount_offer_vpn_key_id",
+            )
+        ) or str(payload.get("offer_code") or "").strip() in {
+            "first_purchase_discount_10",
+            "first_purchase_discount_15",
+            "first_purchase_discount_20",
+        }:
+            return _api_error("offer_not_available", 409)
         try:
             lte_gb = int(addon.get("lte_gb") or 0)
             device_units = int(addon.get("devices") or 0)
@@ -4157,7 +4172,12 @@ def api_create_sbp_payment():
     promo_code = str(payload.get("promocode") or "").strip().upper()
     offer_code = str(payload.get("offer_code") or "").strip()
     discount_offer_code = str(payload.get("discount_offer_code") or "").strip()
-    if offer_code in {"first_purchase_discount_10", "first_purchase_discount_20"} and not discount_offer_code:
+    _discount_offer_codes = {
+        "first_purchase_discount_10",
+        "first_purchase_discount_15",
+        "first_purchase_discount_20",
+    }
+    if offer_code in _discount_offer_codes and not discount_offer_code:
         discount_offer_code = offer_code
 
     parsed_offer_key_id = None
@@ -4169,6 +4189,13 @@ def api_create_sbp_payment():
     ok_discount_key, parsed_discount_key_id = _parse_optional_positive_int(payload.get("discount_offer_vpn_key_id"))
     if not ok_discount_key:
         return _api_error("invalid_payment_request", 400)
+    ok_direct_key, parsed_direct_key_id = _parse_optional_positive_int(payload.get("vpn_key_id"))
+    if not ok_direct_key:
+        return _api_error("invalid_payment_request", 400)
+    if parsed_discount_key_id is not None and parsed_direct_key_id is not None and parsed_discount_key_id != parsed_direct_key_id:
+        return _api_error("offer_not_available", 409)
+    if parsed_discount_key_id is None and parsed_direct_key_id is not None:
+        parsed_discount_key_id = parsed_direct_key_id
     ok_discount_tariff, parsed_discount_tariff_id = _parse_optional_positive_int(payload.get("discount_offer_tariff_id"))
     if not ok_discount_tariff:
         return _api_error("invalid_payment_request", 400)
@@ -4179,7 +4206,7 @@ def api_create_sbp_payment():
     if not ok_discount_amount:
         return _api_error("invalid_payment_request", 400)
     if (
-        offer_code in {"first_purchase_discount_10", "first_purchase_discount_20"}
+        offer_code in _discount_offer_codes
         and parsed_discount_key_id is None
         and payload.get("offer_vpn_key_id") is not None
     ):
@@ -4187,15 +4214,19 @@ def api_create_sbp_payment():
         if not ok_alt_key:
             return _api_error("invalid_payment_request", 400)
 
-    if discount_offer_code and discount_offer_code not in {"first_purchase_discount_10", "first_purchase_discount_20"}:
+    if discount_offer_code and discount_offer_code not in _discount_offer_codes:
         return _api_error("offer_not_available", 409)
-    if discount_offer_code == "first_purchase_discount_20":
+    if discount_offer_code == "first_purchase_discount_15":
+        if parsed_discount_percent is not None and parsed_discount_percent != 15:
+            return _api_error("offer_not_available", 409)
+        parsed_discount_percent = 15
+    elif discount_offer_code == "first_purchase_discount_20":
         if parsed_discount_percent is not None and parsed_discount_percent != 20:
             return _api_error("offer_not_available", 409)
         parsed_discount_percent = 20
 
     explicit_discount = (
-        discount_offer_code in {"first_purchase_discount_10", "first_purchase_discount_20"}
+        discount_offer_code in _discount_offer_codes
         or parsed_discount_percent is not None
         or parsed_discount_amount_cents is not None
     )
@@ -4245,11 +4276,32 @@ def api_create_sbp_payment():
     apply_first_purchase_discount = False
     if not promo_code:
         from database.db_first_purchase_discount import (
+            compute_discounted_price_cents,
             get_first_purchase_discount_offer,
+            is_public_commercial_tariff,
             is_standard_monthly_tariff,
         )
+
+        def _early_discount_amounts(offer_obj: Dict[str, Any]) -> tuple[int, int]:
+            if (
+                offer_obj.get("claim_pending")
+                and offer_obj.get("claimed_tariff_id") == tariff_id
+                and bool(offer_obj.get("claimed_is_custom")) == is_custom
+                and (
+                    not is_custom
+                    or (
+                        offer_obj.get("claimed_devices") == devices
+                        and offer_obj.get("claimed_lte_gb") == lte_gb
+                    )
+                )
+                and offer_obj.get("final_amount_cents") is not None
+                and offer_obj.get("discount_cents") is not None
+            ):
+                return int(offer_obj["final_amount_cents"]), int(offer_obj["discount_cents"])
+            return compute_discounted_price_cents(base_cents, int(offer_obj.get("discount_percent") or 0))
+
         if explicit_discount:
-            if is_custom or not is_standard_monthly_tariff(tariff):
+            if not is_public_commercial_tariff(tariff):
                 return _api_error("offer_not_available", 409)
             try:
                 discount_pilot_offer = get_first_purchase_discount_offer(
@@ -4261,36 +4313,67 @@ def api_create_sbp_payment():
                     user_id,
                 )
                 return _api_error("offer_temporarily_unavailable", 503)
-            if (
-                not discount_pilot_offer
-                or not discount_pilot_offer.get("has_discount")
-                or (
-                    discount_pilot_offer.get("sequence_mode")
-                    and discount_offer_code
-                    and discount_offer_code != discount_pilot_offer.get("offer_code")
-                    and parsed_discount_percent is None
-                )
-                or int(tariff_id) != int(discount_pilot_offer["tariff_id"])
-                or (
-                    parsed_discount_percent is not None
-                    and parsed_discount_percent != int(discount_pilot_offer.get("discount_percent") or 0)
-                )
-                or (
-                    parsed_discount_amount_cents is not None
-                    and parsed_discount_amount_cents != int(discount_pilot_offer.get("final_amount_cents") or 0)
-                )
-                or (
-                    parsed_discount_key_id is not None
-                    and (
-                        discount_pilot_offer.get("vpn_key_id") is None
-                        or parsed_discount_key_id != int(discount_pilot_offer["vpn_key_id"])
-                    )
-                )
-            ):
+            if not discount_pilot_offer or not discount_pilot_offer.get("has_discount"):
                 return _api_error("offer_not_available", 409)
-            apply_first_purchase_discount = True
+            if discount_pilot_offer.get("early_schedule"):
+                active_percent = int(discount_pilot_offer.get("discount_percent") or 0)
+                active_offer_code = str(discount_pilot_offer.get("offer_code") or "")
+                if (
+                    (discount_offer_code and discount_offer_code != active_offer_code)
+                    or (parsed_discount_percent is not None and parsed_discount_percent != active_percent)
+                    or (
+                        parsed_discount_key_id is not None
+                        and (
+                            discount_pilot_offer.get("vpn_key_id") is None
+                            or parsed_discount_key_id != int(discount_pilot_offer["vpn_key_id"])
+                        )
+                    )
+                ):
+                    return _api_error("offer_not_available", 409)
+                calc_final_cents, calc_discount_cents = _early_discount_amounts(discount_pilot_offer)
+                if calc_discount_cents <= 0:
+                    return _api_error("offer_not_available", 409)
+                if (
+                    parsed_discount_amount_cents is not None
+                    and parsed_discount_amount_cents != calc_final_cents
+                ):
+                    return _api_error("offer_not_available", 409)
+                apply_first_purchase_discount = True
+                discount_cents = calc_discount_cents
+                total_cents = calc_final_cents
+            else:
+                if is_custom or not is_standard_monthly_tariff(tariff):
+                    return _api_error("offer_not_available", 409)
+                if (
+                    (
+                        discount_pilot_offer.get("sequence_mode")
+                        and discount_offer_code
+                        and discount_offer_code != discount_pilot_offer.get("offer_code")
+                        and parsed_discount_percent is None
+                    )
+                    or int(tariff_id) != int(discount_pilot_offer["tariff_id"])
+                    or (
+                        parsed_discount_percent is not None
+                        and parsed_discount_percent != int(discount_pilot_offer.get("discount_percent") or 0)
+                    )
+                    or (
+                        parsed_discount_amount_cents is not None
+                        and parsed_discount_amount_cents != int(discount_pilot_offer.get("final_amount_cents") or 0)
+                    )
+                    or (
+                        parsed_discount_key_id is not None
+                        and (
+                            discount_pilot_offer.get("vpn_key_id") is None
+                            or parsed_discount_key_id != int(discount_pilot_offer["vpn_key_id"])
+                        )
+                    )
+                ):
+                    return _api_error("offer_not_available", 409)
+                apply_first_purchase_discount = True
+                discount_cents = int(discount_pilot_offer["discount_cents"])
+                total_cents = int(discount_pilot_offer["final_amount_cents"])
         elif explicit_pilot_context:
-            if is_custom or not is_standard_monthly_tariff(tariff):
+            if not is_public_commercial_tariff(tariff):
                 return _api_error("offer_not_available", 409)
             try:
                 discount_pilot_offer = get_first_purchase_discount_offer(
@@ -4302,21 +4385,42 @@ def api_create_sbp_payment():
                     user_id,
                 )
                 return _api_error("offer_temporarily_unavailable", 503)
-            if (
-                not discount_pilot_offer
-                or int(tariff_id) != int(discount_pilot_offer["tariff_id"])
-                or (
+            if not discount_pilot_offer:
+                return _api_error("offer_not_available", 409)
+            if discount_pilot_offer.get("early_schedule"):
+                if (
                     parsed_discount_key_id is not None
                     and (
                         discount_pilot_offer.get("vpn_key_id") is None
                         or parsed_discount_key_id != int(discount_pilot_offer["vpn_key_id"])
                     )
-                )
-            ):
-                return _api_error("offer_not_available", 409)
-            if discount_pilot_offer.get("has_discount"):
-                apply_first_purchase_discount = True
-        elif not is_custom and is_standard_monthly_tariff(tariff):
+                ):
+                    return _api_error("offer_not_available", 409)
+                if discount_pilot_offer.get("has_discount"):
+                    calc_final_cents, calc_discount_cents = _early_discount_amounts(discount_pilot_offer)
+                    if calc_discount_cents > 0:
+                        apply_first_purchase_discount = True
+                        discount_cents = calc_discount_cents
+                        total_cents = calc_final_cents
+            else:
+                if is_custom or not is_standard_monthly_tariff(tariff):
+                    return _api_error("offer_not_available", 409)
+                if (
+                    int(tariff_id) != int(discount_pilot_offer["tariff_id"])
+                    or (
+                        parsed_discount_key_id is not None
+                        and (
+                            discount_pilot_offer.get("vpn_key_id") is None
+                            or parsed_discount_key_id != int(discount_pilot_offer["vpn_key_id"])
+                        )
+                    )
+                ):
+                    return _api_error("offer_not_available", 409)
+                if discount_pilot_offer.get("has_discount"):
+                    apply_first_purchase_discount = True
+                    discount_cents = int(discount_pilot_offer["discount_cents"])
+                    total_cents = int(discount_pilot_offer["final_amount_cents"])
+        elif is_public_commercial_tariff(tariff):
             try:
                 candidate_discount = get_first_purchase_discount_offer(
                     user_id, allow_assign=False, surface="webapp"
@@ -4328,17 +4432,23 @@ def api_create_sbp_payment():
                     exc_info=True,
                 )
                 candidate_discount = None
-            if (
-                candidate_discount
-                and candidate_discount.get("has_discount")
-                and int(tariff_id) == int(candidate_discount["tariff_id"])
-            ):
-                discount_pilot_offer = candidate_discount
-                apply_first_purchase_discount = True
-
-        if apply_first_purchase_discount and discount_pilot_offer:
-            discount_cents = int(discount_pilot_offer["discount_cents"])
-            total_cents = int(discount_pilot_offer["final_amount_cents"])
+            if candidate_discount and candidate_discount.get("has_discount"):
+                if candidate_discount.get("early_schedule"):
+                    calc_final_cents, calc_discount_cents = _early_discount_amounts(candidate_discount)
+                    if calc_discount_cents > 0:
+                        discount_pilot_offer = candidate_discount
+                        apply_first_purchase_discount = True
+                        discount_cents = calc_discount_cents
+                        total_cents = calc_final_cents
+                elif (
+                    not is_custom
+                    and is_standard_monthly_tariff(tariff)
+                    and int(tariff_id) == int(candidate_discount["tariff_id"])
+                ):
+                    discount_pilot_offer = candidate_discount
+                    apply_first_purchase_discount = True
+                    discount_cents = int(candidate_discount["discount_cents"])
+                    total_cents = int(candidate_discount["final_amount_cents"])
 
     if pre_expiry_offer:
         key_id = int(pre_expiry_offer["vpn_key_id"])
@@ -4363,6 +4473,9 @@ def api_create_sbp_payment():
                 amount_cents=total_cents,
                 vpn_key_id=key_id,
                 auto_renew_requested=wants_recurring,
+                is_custom_tariff=is_custom,
+                devices=devices,
+                lte_gb=lte_gb,
             )
         except Exception:
             logger.exception("Failed to inspect claimed discount order for user=%s", user_id)
@@ -4524,7 +4637,11 @@ def api_create_sbp_payment():
         "discount_cents": discount_cents,
         "discount_percent": int(discount_pilot_offer["discount_percent"]) if (apply_first_purchase_discount and discount_pilot_offer) else 0,
         "final_amount_cents": total_cents,
-        "offer_code": "first_purchase_discount_10" if apply_first_purchase_discount else None,
+        "offer_code": (
+            discount_pilot_offer.get("offer_code")
+            if (apply_first_purchase_discount and discount_pilot_offer and discount_pilot_offer.get("early_schedule"))
+            else ("first_purchase_discount_10" if apply_first_purchase_discount else None)
+        ),
         "custom": is_custom, "devices": devices, "lte_gb": lte_gb,
     }))
 

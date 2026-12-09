@@ -108,7 +108,13 @@ async def run_fleet_alert_scheduler(bot: Bot) -> None:
 async def _send_lifecycle_batch(bot: Bot) -> None:
     """Send each lifecycle message once; database uniqueness prevents duplicates."""
     from database.connection import get_db
-    from database.db_first_purchase_discount import SEQUENCE_EXPERIMENT_KEY, is_sequence_enabled
+    from database.db_first_purchase_discount import (
+        EARLY_SEQUENCE_EXPERIMENT_KEY,
+        SEQUENCE_EXPERIMENT_KEY,
+        is_early_sequence_enabled,
+        is_sequence_enabled,
+        is_user_in_early_sequence_cohort,
+    )
     from bot.handlers.user.lifecycle import RATING_MESSAGE, WINBACK_MESSAGE, rating_keyboard
 
     with get_db() as conn:
@@ -120,11 +126,11 @@ async def _send_lifecycle_batch(bot: Bot) -> None:
         ).fetchone())
         seq_exclude_clause = (
             "AND NOT EXISTS (SELECT 1 FROM first_purchase_discount_assignments fpd "
-            "WHERE fpd.user_id = u.id AND fpd.experiment_key = ?)"
+            "WHERE fpd.user_id = u.id AND fpd.experiment_key IN (?, ?))"
             if has_fpd
             else ""
         )
-        seq_params = (SEQUENCE_EXPERIMENT_KEY,) if has_fpd else ()
+        seq_params = (SEQUENCE_EXPERIMENT_KEY, EARLY_SEQUENCE_EXPERIMENT_KEY) if has_fpd else ()
         rating_users = conn.execute("""
             SELECT u.id, u.telegram_id FROM users u
             JOIN trial_entitlements te ON te.user_id = u.id
@@ -197,6 +203,19 @@ async def _send_lifecycle_batch(bot: Bot) -> None:
                 AND NOT EXISTS (SELECT 1 FROM lifecycle_delivery_blocked b WHERE b.user_id=u.id AND b.telegram_id=u.telegram_id)
                 LIMIT 25
             """, seq_params).fetchall()
+            if is_early_sequence_enabled(conn):
+                winback_users = [
+                    row for row in winback_users
+                    if not is_user_in_early_sequence_cohort(int(row["id"]), conn=conn)
+                ]
+                offer_users = [
+                    row for row in offer_users
+                    if not is_user_in_early_sequence_cohort(int(row["id"]), conn=conn)
+                ]
+                reminder_users = [
+                    row for row in reminder_users
+                    if not is_user_in_early_sequence_cohort(int(row["id"]), conn=conn)
+                ]
 
 
     blocked_this_batch = set()
@@ -296,6 +315,10 @@ async def _send_lifecycle_batch(bot: Bot) -> None:
     except Exception:
         logger.warning("First-purchase discount enrollment scan failed", exc_info=True)
     try:
+        await send_first_purchase_early_discount_offers(bot)
+    except Exception:
+        logger.warning("First-purchase early discount offer batch failed", exc_info=True)
+    try:
         await send_first_purchase_discount_reminders(bot)
     except Exception:
         logger.warning("First-purchase discount reminder batch failed", exc_info=True)
@@ -303,6 +326,82 @@ async def _send_lifecycle_batch(bot: Bot) -> None:
         await send_first_purchase_discount_stage2_offers(bot)
     except Exception:
         logger.warning("First-purchase discount stage2 batch failed", exc_info=True)
+
+
+async def send_first_purchase_early_discount_offers(bot: Bot, *, now: Optional[datetime] = None) -> int:
+    """Send at most one Telegram promo per early-sequence stage (10%/15%/20%) with a single catalog CTA."""
+    from database.db_first_purchase_discount import (
+        OFFER_ENTRY_EARLY_SEQUENCE,
+        claim_due_early_sequence_offers,
+        get_first_purchase_discount_offer,
+        is_early_sequence_enabled,
+        mark_early_discount_notification_sent,
+        scan_and_assign_discount_pilot_users,
+    )
+
+    if not is_early_sequence_enabled():
+        return 0
+
+    scan_and_assign_discount_pilot_users(now=now)
+    due_items = claim_due_early_sequence_offers(now=now, limit=25)
+    if not due_items:
+        return 0
+
+    webapp_base = os.getenv(
+        "WEBAPP_URL",
+        getattr(__import__("config"), "SUBSCRIPTION_URL", "https://sub.arccnet.space"),
+    ).rstrip("/")
+    offer_url = f"{webapp_base}/app/?screen=tariffs&offer_entry={OFFER_ENTRY_EARLY_SEQUENCE}"
+
+    sent = 0
+    for item in due_items:
+        telegram_id = int(item["telegram_id"])
+        if not notification_allowed(telegram_id, "expiry"):
+            continue
+        user_id = int(item["user_id"])
+        stage = int(item["discount_stage"])
+        current = get_first_purchase_discount_offer(user_id, now=now, allow_assign=False)
+        if (
+            not current
+            or not current.get("early_schedule")
+            or int(current.get("discount_stage") or 0) != stage
+            or current.get("claim_pending")
+        ):
+            continue
+
+        pct = int(current["discount_percent"])
+        expires_msk = str(current["expires_at_msk"])
+        if stage == 1:
+            text = (
+                f"🎁 <b>Скидка {pct}% на первую подписку ArcVPN</b>\n\n"
+                f"Выберите любой тариф или соберите свой — скидка {pct}% применится ко всему первому заказу. "
+                "Оставшиеся дни пробного периода сохранятся.\n"
+                f"Предложение действует до <b>{expires_msk}</b>."
+            )
+        elif stage == 2:
+            text = (
+                f"🎁 <b>Скидка {pct}% на первую подписку ArcVPN</b>\n\n"
+                f"До <b>{expires_msk}</b> действует повышенная скидка {pct}% на любой тариф или свой план. "
+                "Оставшиеся дни пробного периода добавятся к подписке."
+            )
+        else:
+            text = (
+                f"⏳ <b>Финальная скидка {pct}% на первую подписку ArcVPN</b>\n\n"
+                f"Последнее предложение на первый заказ: −{pct}% на любой тариф или свой план до <b>{expires_msk}</b>. "
+                "Оставшиеся дни пробного периода сохранятся."
+            )
+
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(
+                text=f"Выбрать тариф со скидкой {pct}%",
+                web_app=WebAppInfo(url=offer_url),
+            )],
+        ])
+        if await send_to_user(bot, telegram_id, text, reply_markup=kb):
+            mark_early_discount_notification_sent(user_id, stage, now=now)
+            sent += 1
+        await asyncio.sleep(0.05)
+    return sent
 
 
 async def send_first_purchase_discount_reminders(bot: Bot, *, now: Optional[datetime] = None) -> int:
@@ -774,7 +873,7 @@ async def check_and_send_expiry_notifications(bot: Bot) -> None:
                                 allow_assign=True,
                                 surface="telegram",
                             )
-                            if discount_offer and discount_offer.get("has_discount"):
+                            if discount_offer and discount_offer.get("has_discount") and not discount_offer.get("early_schedule"):
                                 if discount_offer.get("sequence_mode") and (
                                     discount_offer.get("claim_pending")
                                     or discount_offer.get("discount_stage") != 1
