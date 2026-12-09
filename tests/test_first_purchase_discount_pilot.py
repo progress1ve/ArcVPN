@@ -401,7 +401,7 @@ def test_concurrent_requests_canceled_retry_duplicate_confirm_and_next_purchase(
     assert st_cancel.get_json()["status"] == "canceled"
     assert discount_pilot.get_user_assignment(uid)["claimed_order_id"] is None
     with db_conn.get_db() as conn:
-        assert conn.execute("SELECT status FROM payments WHERE order_id = ?", (order_1,)).fetchone()[0] == "pending"
+        assert conn.execute("SELECT status FROM payments WHERE order_id = ?", (order_1,)).fetchone()[0] == "canceled"
 
     # 5) Retry succeeds at 130,50 ₽ (with auto_renew=True on bank_card to test recurring regular price)
     retry = client.post("/api/payments/card", json={
@@ -983,7 +983,7 @@ def test_provider_timeout_and_save_id_failure_keep_claim_and_retry_idempotently(
     assert discount_pilot.get_user_assignment(uid)["claimed_order_id"] is None
     with db_conn.get_db() as conn:
         p2 = dict(conn.execute("SELECT status, yookassa_payment_id FROM payments WHERE order_id = ?", (order_2,)).fetchone())
-        assert p2["status"] == "pending"
+        assert p2["status"] == "canceled"
         assert p2["yookassa_payment_id"] == f"yk-canceled-{order_2}"
 
     mode["step"] = "ok"
@@ -1059,3 +1059,58 @@ def test_stage1_validation_before_pilot_db_and_pilot_db_error_isolation(monkeypa
     assert ord_body["amount_cents"] == 14500
     assert ord_body["discount_cents"] == 0
     assert ord_body["offer_code"] is None
+
+def test_scheduler_releases_confirmed_cancellation_without_webhook(monkeypatch, tmp_path):
+    import subscription_api as api
+    from bot.services import scheduler
+    from database import requests as db_requests
+
+    _, std_1m_id, _, trial_tid = _setup_migrated_db(monkeypatch, tmp_path, "poll_discount.sqlite3")
+    uid = _pick_user_id(discount_pilot.VARIANT_DISCOUNT_10)
+    telegram_id, _ = _insert_connected_trial_user(
+        uid, trial_tid=trial_tid, expires_at=datetime.now(timezone.utc) + timedelta(hours=12),
+    )
+    _set_pilot_flags(enabled="1", enroll_new="1")
+    monkeypatch.setattr(api, "_webapp_telegram_id", lambda: telegram_id)
+    create_payment = AsyncMock(return_value={
+        "yookassa_payment_id": "pilot-poll-provider-sbp",
+        "qr_url": "https://yookassa.test/discount",
+        "status": "pending",
+    })
+    _stub_external_boundaries(monkeypatch, api, yk_create=create_payment, yk_details=AsyncMock())
+    request_body = {"tariff_id": std_1m_id, "discount_offer_code": discount_pilot.OFFER_CODE}
+    with api.app.test_client() as client:
+        response = client.post("/api/payments/sbp", json=request_body)
+        assert response.status_code == 200
+        order_id = response.get_json()["order_id"]
+
+        # Even when ordinary pending payments fill their poller batch, the claim is checked.
+        monkeypatch.setattr(db_requests, "get_reconcilable_yookassa_orders", lambda **_: [])
+        provider_status = AsyncMock(return_value="pending")
+        monkeypatch.setattr(billing, "check_yookassa_payment_status", provider_status)
+        fulfillment = AsyncMock()
+        monkeypatch.setattr(billing, "process_payment_order", fulfillment)
+        asyncio.run(scheduler.reconcile_yookassa_payments(None))
+        assert discount_pilot.get_user_assignment(uid)["claimed_order_id"] == order_id
+        assert not discount_pilot.reconcile_canceled_discount_order(uid, order_id, "different-provider")
+
+        provider_status.return_value = "canceled"
+        asyncio.run(scheduler.reconcile_yookassa_payments(None))
+        assert discount_pilot.get_user_assignment(uid)["claimed_order_id"] is None
+        with db_conn.get_db() as conn:
+            status = conn.execute("SELECT status FROM payments WHERE order_id = ?", (order_id,)).fetchone()
+        assert status["status"] == "canceled"
+        assert not discount_pilot.reconcile_canceled_discount_order(uid, order_id, "pilot-poll-provider-sbp")
+        fulfillment.assert_not_awaited()
+
+        create_payment.return_value["yookassa_payment_id"] = "pilot-poll-provider-card"
+        retry = client.post("/api/payments/card", json=request_body)
+        assert retry.status_code == 200
+        assert retry.get_json()["order_id"] != order_id
+        assert retry.get_json()["amount_cents"] == 13050
+        new_order_id = retry.get_json()["order_id"]
+        with db_conn.get_db() as conn:
+            conn.execute("UPDATE payments SET status = 'paid', paid_at = CURRENT_TIMESTAMP WHERE order_id = ?",
+                         (new_order_id,))
+        assert not discount_pilot.reconcile_canceled_discount_order(uid, new_order_id, "pilot-poll-provider-card")
+        assert discount_pilot.get_user_assignment(uid)["claimed_order_id"] == new_order_id

@@ -4460,8 +4460,8 @@ def api_create_sbp_payment():
         from database.db_first_purchase_discount import clear_discount_order_unconfirmed
         clear_discount_order_unconfirmed(user_id, order["order_id"])
         if provider_status == "canceled":
-            from database.db_first_purchase_discount import release_discount_claim
-            release_discount_claim(user_id, order["order_id"])
+            from database.db_first_purchase_discount import reconcile_canceled_discount_order
+            reconcile_canceled_discount_order(user_id, order["order_id"], provider_payment_id)
             return _api_error("payment_canceled", 409, order_id=order["order_id"])
         if provider_status == "succeeded":
             return _api_error("payment_reconciliation_pending", 409, order_id=order["order_id"])
@@ -4519,8 +4519,8 @@ def api_yookassa_webhook():
             try:
                 details = ASYNC_EXECUTOR.run(get_yookassa_payment_details(provider_id), timeout=15)
                 if str(details.get("status") or "") == "canceled":
-                    from database.db_first_purchase_discount import release_discount_claim
-                    release_discount_claim(int(order["user_id"]), order["order_id"])
+                    from database.db_first_purchase_discount import reconcile_canceled_discount_order
+                    reconcile_canceled_discount_order(int(order["user_id"]), order["order_id"], provider_id)
             except Exception:
                 logger.warning("Discount cancel verification failed for order=%s", order["order_id"], exc_info=True)
         return jsonify({"ok": True, "status": "canceled"})
@@ -4621,8 +4621,8 @@ def api_sbp_payment_status(order_id: str):
             from database.db_trial_winback import release_offer
             release_offer(int(order["user_id"]), order_id)
         if status == "canceled" and order.get("offer_code") == "first_purchase_discount_10":
-            from database.db_first_purchase_discount import release_discount_claim
-            release_discount_claim(int(order["user_id"]), order_id)
+            from database.db_first_purchase_discount import reconcile_canceled_discount_order
+            reconcile_canceled_discount_order(int(order["user_id"]), order_id, provider_id)
         if status == "succeeded":
             try:
                 provider_amount_cents = int(

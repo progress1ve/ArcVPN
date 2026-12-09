@@ -931,7 +931,18 @@ async def reconcile_yookassa_payments(bot: Bot) -> None:
 
     # Webhook is the primary path. The poller is only a small fallback batch;
     # it must never monopolize the bot when YooKassa has a network incident.
+    from database.db_first_purchase_discount import (
+        OFFER_CODE as DISCOUNT_OFFER_CODE,
+        get_claimed_discount_orders_for_reconciliation,
+        reconcile_canceled_discount_order,
+    )
+
     orders = get_reconcilable_yookassa_orders(lookback_hours=24, limit=10)
+    seen_order_ids = {order["order_id"] for order in orders}
+    orders.extend(
+        order for order in get_claimed_discount_orders_for_reconciliation()
+        if order["order_id"] not in seen_order_ids
+    )
     for order in orders:
         order_id = str(order.get("order_id") or "")
         provider_id = str(order.get("yookassa_payment_id") or "")
@@ -941,6 +952,8 @@ async def reconcile_yookassa_payments(bot: Bot) -> None:
         try:
             if order.get("status") == "pending":
                 provider_status = await check_yookassa_payment_status(provider_id)
+                if provider_status == "canceled" and order.get("offer_code") == DISCOUNT_OFFER_CODE:
+                    reconcile_canceled_discount_order(int(order["user_id"]), order_id, provider_id)
                 if provider_status != "succeeded":
                     continue
 

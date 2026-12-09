@@ -486,31 +486,76 @@ def claim_discount_offer(
         return True
 
 
-def release_discount_claim(user_id: int, order_id: str, *, now: Optional[datetime] = None) -> bool:
-    """Release an unpaid discount reservation without mutating general payments.status."""
-    ref_now = _utc_now(now)
-    now_sql = _format_utc(ref_now)
-    uid = int(user_id)
+def _release_discount_claim(conn, user_id: int, order_id: str, now_sql: str) -> bool:
+    cur = conn.execute("""
+        UPDATE first_purchase_discount_assignments
+        SET claimed_order_id = NULL,
+            claimed_at = NULL,
+            updated_at = ?
+        WHERE user_id = ?
+          AND claimed_order_id = ?
+          AND redeemed_order_id IS NULL
+          AND NOT EXISTS (
+              SELECT 1 FROM payments p
+              WHERE p.order_id = ? AND p.status IN ('paid', 'succeeded')
+          )
+    """, (now_sql, user_id, order_id, order_id))
+    return cur.rowcount == 1
 
+
+def release_discount_claim(user_id: int, order_id: str, *, now: Optional[datetime] = None) -> bool:
+    """Release an unpaid reservation when provider initialization provably did not start."""
+    with get_db() as conn:
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
+        if not _table_exists(conn, "first_purchase_discount_assignments"):
+            return False
+        return _release_discount_claim(conn, int(user_id), str(order_id), _format_utc(_utc_now(now)))
+
+
+def get_claimed_discount_orders_for_reconciliation(*, limit: int = 5) -> list[dict[str, Any]]:
+    """Give active discount reservations their own bounded polling slots."""
+    safe_limit = max(1, min(int(limit), 10))
+    with get_db() as conn:
+        if not _table_exists(conn, "first_purchase_discount_assignments"):
+            return []
+        rows = conn.execute("""
+            SELECT p.*
+            FROM first_purchase_discount_assignments a
+            JOIN payments p ON p.order_id = a.claimed_order_id AND p.user_id = a.user_id
+            WHERE a.redeemed_order_id IS NULL
+              AND a.expires_at > CURRENT_TIMESTAMP
+              AND p.offer_code = ?
+              AND p.status = 'pending'
+              AND p.paid_at IS NULL
+              AND p.payment_type IN ('yookassa_qr', 'yookassa_card')
+              AND COALESCE(p.yookassa_payment_id, '') != ''
+            ORDER BY RANDOM()
+            LIMIT ?
+        """, (OFFER_CODE, safe_limit)).fetchall()
+        return [dict(row) for row in rows]
+
+
+def reconcile_canceled_discount_order(user_id: int, order_id: str, provider_id: str) -> bool:
+    """Apply a provider-confirmed cancellation and free the same reservation atomically."""
+    if not provider_id:
+        return False
+    uid, oid = int(user_id), str(order_id)
     with get_db() as conn:
         if not conn.in_transaction:
             conn.execute("BEGIN IMMEDIATE")
         if not _table_exists(conn, "first_purchase_discount_assignments"):
             return False
         cur = conn.execute("""
-            UPDATE first_purchase_discount_assignments
-            SET claimed_order_id = NULL,
-                claimed_at = NULL,
-                updated_at = ?
-            WHERE user_id = ?
-              AND claimed_order_id = ?
-              AND redeemed_order_id IS NULL
-              AND NOT EXISTS (
-                  SELECT 1 FROM payments p
-                  WHERE p.order_id = ? AND p.status IN ('paid', 'succeeded')
-              )
-        """, (now_sql, uid, str(order_id), str(order_id)))
-        return cur.rowcount == 1
+            UPDATE payments
+            SET status = 'canceled', fulfillment_error = NULL
+            WHERE user_id = ? AND order_id = ? AND yookassa_payment_id = ?
+              AND offer_code = ? AND status = 'pending' AND paid_at IS NULL
+        """, (uid, oid, provider_id, OFFER_CODE))
+        if cur.rowcount != 1:
+            return False
+        _release_discount_claim(conn, uid, oid, _format_utc(_utc_now()))
+        return True
 
 
 def mark_discount_order_unconfirmed(user_id: int, order_id: str) -> bool:
