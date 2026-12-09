@@ -1,3 +1,7 @@
+# Trial renewal offer live — 2026-12-09
+
+Production runtime 5327790d on Poland, database v78, bot and subscription API active. Eligible connected trial users can open Standard for 145 RUB per 30 days from the cabinet or the existing Telegram expiry message. Public and local checkout acceptance are recorded in .codex/stages/current.md. Production telemetry sees 5 eligible users with no completed 14-day windows as of 2026-12-09. Next: review mature first-purchase conversion and revenue per eligible user. Scoped rollback retains the additive schema and customer data.
+
 # Кнопка менеджера и руководство по клиентам — 2026-11-25
 
 Экономный режим, без субагентов. Runtime b8486ea7 на Poland. Под последним ответом ИИ можно позвать менеджера. Запрос сохраняется в активном чате, останавливает ИИ и использует канал уведомлений поддержки. Повтор не отправляет второе уведомление. Помощник подбирает выдержки из официальных инструкций Happ и INCY, выдаёт ссылку на источник. 101 тест, браузер 360/768/1280/1600, живой синтетический запрос к Groq, новые и старые ассеты 200, анонимный вызов 401. API перезапущен, бот active. OpenCode Console ожидает рабочий ключ, Groq активен. Откат — revert коммита и перезапуск API. Состояние приглашённых менеджеров сохраняется.

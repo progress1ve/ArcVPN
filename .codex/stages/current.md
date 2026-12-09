@@ -63,3 +63,9 @@ Increase conversion from first confirmed trial connection to first commercial su
   - Same continuous open session `manual_review` flow (`360` px): `/api/account` drops offer -> screen keeps `Деньги получены. Поддержка проверит выдачу подписки — повторно платить не нужно.` with action button `Написать в поддержку` (does not ask to pay again).
   - Slow `/api/account` (`0.8s`) + missing offer + unavailable monthly Standard: loading gate -> blocked gate, `0` `POST /api/payments/*`, no silent 3-month purchase, explicit `Открыть все тарифы` opens regular catalog.
 - Review-ready only: **not pushed, not deployed, no live broadcasts sent**.
+
+## Production verification — 2026-12-09
+
+Runtime 5327790d was pushed to main and fast-forwarded on Poland on 2026-12-08. A private, verified SQLite backup preceded the additive v77 → v78 migration. Only the bot and subscription API were restarted. Both services and nginx are active. Landing, cabinet, sitemap, public catalogue and health return HTTP 200. Both public origins serve the new WebApp index and the old entry asset remains available. Anonymous account and telemetry requests return HTTP 401. The public catalogue lists Standard for 145 RUB per 30 days.
+
+The focused release error check returned zero matches. The production 14-day report ran successfully on 2026-12-09 and showed 5 eligible users still inside their observation window and 0 completed windows. This is a rollout check, with no live test payment or manual broadcast. Use the existing operator report after the first cohort matures. Rollback is a scoped code and bundle revert with the additive schema and customer data retained.
