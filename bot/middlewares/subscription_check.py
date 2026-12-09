@@ -1,11 +1,25 @@
 """Versioned legal-consent gate for Telegram bot users."""
 import logging
+import re
 from typing import Callable, Dict, Any, Awaitable
 from aiogram import BaseMiddleware
 from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
 logger = logging.getLogger(__name__)
 
 REQUIRED_CHANNEL_LINK = "https://t.me/arcvpn1"
+
+LEGAL_CALLBACK_PREFIX = "accept_legal:"
+_ATTRIBUTION_PAYLOAD = re.compile(r"(?:ad_|ref_)[A-Za-z0-9_-]{1,48}")
+
+
+def legal_callback_payload(value: str | None) -> str | None:
+    """Recover the original attribution directly from the agreement keyboard."""
+    if value and value.startswith(LEGAL_CALLBACK_PREFIX):
+        payload = value[len(LEGAL_CALLBACK_PREFIX):]
+        if _ATTRIBUTION_PAYLOAD.fullmatch(payload):
+            return payload
+    return None
+
 
 
 def gated_start_payload(event: Message | CallbackQuery) -> str | None:
@@ -46,7 +60,9 @@ class SubscriptionCheckMiddleware(BaseMiddleware):
             message = event.message
         
         # Keep the old callback as an alias for already delivered keyboards.
-        if isinstance(event, CallbackQuery) and event.data in {"accept_legal", "check_subscribe"}:
+        if isinstance(event, CallbackQuery) and (
+            event.data in {"accept_legal", "check_subscribe"} or legal_callback_payload(event.data)
+        ):
             return await handler(event, data)
 
         try:
@@ -63,14 +79,17 @@ class SubscriptionCheckMiddleware(BaseMiddleware):
             state = data.get("state")
             if payload and state is not None:
                 await state.update_data(pending_start_args=payload)
-            await self.send_subscription_required(message)
+            if payload and _ATTRIBUTION_PAYLOAD.fullmatch(payload):
+                await self.send_subscription_required(message, payload=payload)
+            else:
+                await self.send_subscription_required(message)
             if isinstance(event, CallbackQuery):
                 await event.answer("Сначала примите пользовательское соглашение", show_alert=True)
             return
 
         return await handler(event, data)
     
-    async def send_subscription_required(self, message: Message):
+    async def send_subscription_required(self, message: Message, *, payload: str | None = None):
         """Send the required agreement and an optional channel recommendation."""
         from config import SUBSCRIPTION_URL
         agreement_url = f"{SUBSCRIPTION_URL.rstrip('/')}/legal/user-agreement"
@@ -86,7 +105,7 @@ class SubscriptionCheckMiddleware(BaseMiddleware):
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(
                 text="✅ Принять и продолжить",
-                callback_data="accept_legal"
+                callback_data=f"{LEGAL_CALLBACK_PREFIX}{payload}" if payload else "accept_legal"
             )]
         ])
         

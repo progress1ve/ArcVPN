@@ -21,25 +21,33 @@ logger = logging.getLogger(__name__)
 router = Router()
 
 
-async def _restore_pending_start_attribution(user: Dict[str, Any], created: bool, state: FSMContext):
+async def _restore_pending_start_attribution(
+    user: Dict[str, Any],
+    created: bool,
+    state: FSMContext,
+    *,
+    allow_pre_consent_recovery: bool = False,
+    payload_override: str | None = None,
+):
     """Apply an attribution payload consumed by the agreement gate exactly once."""
     state_data = await state.get_data()
-    payload = str(state_data.get("pending_start_args") or "")
+    payload = str(payload_override or state_data.get("pending_start_args") or "").strip()
     if not payload:
         return {"advertising": False, "referral": False}
-    await state.update_data(pending_start_args=None)
 
+    is_new_entry = bool(created or allow_pre_consent_recovery)
     result = {"advertising": False, "referral": False}
     if payload.startswith("ad_") and len(payload) > 3:
         from database.db_campaigns import attribute_user_to_campaign
-        attributed, _campaign = attribute_user_to_campaign(
-            user["id"], payload[3:], is_new_user=created,
+        attributed, _ = attribute_user_to_campaign(
+            user["id"], payload[3:], is_new_user=is_new_entry,
         )
         result["advertising"] = attributed
-    elif created and payload.startswith("ref_") and len(payload) > 4:
+    elif is_new_entry and payload.startswith("ref_") and len(payload) > 4:
         referrer = get_user_by_referral_code(payload[4:])
         if referrer and referrer["id"] != user["id"]:
             result["referral"] = set_user_referrer(user["id"], referrer["id"])
+    await state.update_data(pending_start_args=None)
     return result
 
 
@@ -151,7 +159,7 @@ def trial_welcome_text(user: dict, trial_result: Optional[dict]) -> str:
         return (
             f"👋 <b>{first_name}, добро пожаловать в ArcVPN!</b>\n\n"
             "Мы уже подготовили вашу пробную подписку — активировать её отдельно не нужно.\n\n"
-            f"🎁 <b>{days} дней бесплатно</b>{traffic_line}\n"
+            f"🎁 <b>{_plural_days(days)} бесплатно</b>{traffic_line}\n"
             "⚡ Быстрые серверы для видео, мессенджеров и сайтов\n"
             "🔥 Российские сервисы продолжают работать с VPN\n\n"
             "Нажмите «Подключиться»: внутри подберём приложение и импортируем подписку."
@@ -237,6 +245,8 @@ async def cmd_start(message: Message, state: FSMContext, command: CommandObject)
     user_id = message.from_user.id
     username = message.from_user.username
     logger.info(f'CMD_START: User {user_id} started bot')
+    state_data = await state.get_data()
+    pending_start_args = str(state_data.get("pending_start_args") or "").strip()
     await state.clear()
     
     # Удаляем Reply-клавиатуру, если она "застряла" от предыдущих стейтов
@@ -274,15 +284,19 @@ async def cmd_start(message: Message, state: FSMContext, command: CommandObject)
 
     primary_key = get_user_primary_key(user_id)
     (text, welcome_photo) = get_welcome_text(user, is_admin, show_trial_offer=show_trial, primary_key=primary_key)
-    args = command.args
+    raw_command_args = (command.args or "").strip()
+    args = raw_command_args or pending_start_args
+    used_pending_args = (not raw_command_args) and bool(pending_start_args)
     if args == "help":
         await show_fallback_help(message)
         return
     if args and args.startswith('ad_'):
         from database.db_campaigns import attribute_user_to_campaign
+        from database.db_trial_duration_pilot import is_fresh_unattributed_telegram_user
         campaign_code = args[3:]
+        allow_attr = bool(is_new or (used_pending_args and is_fresh_unattributed_telegram_user(user['id'])))
         attributed, campaign = attribute_user_to_campaign(
-            user['id'], campaign_code, is_new_user=is_new,
+            user['id'], campaign_code, is_new_user=allow_attr,
         )
         if attributed:
             logger.info(
@@ -331,11 +345,24 @@ async def cmd_start(message: Message, state: FSMContext, command: CommandObject)
     # Пользователь мог быть создан middleware'ом/проверкой канала до первого
     # полноценного /start. Поэтому is_new здесь не подходит: выдаём триал
     # идемпотентно всем, кто ещё его не получал.
+    pilot_trial_days = None
+    try:
+        from database.db_trial_duration_pilot import resolve_or_assign_trial_duration
+        pilot_trial_days = resolve_or_assign_trial_duration(
+            user['id'],
+            entry_source='telegram_start',
+        )
+    except Exception:
+        logger.exception("Trial duration pilot resolution failed for user %s", user_id)
+
     trial_result = None
     try:
         if is_trial_enabled() and not has_used_trial(user_id):
             from bot.handlers.user.trial import provision_trial_for_user
-            trial_result = await provision_trial_for_user(user)
+            trial_result = await provision_trial_for_user(
+                user,
+                trial_days_override=pilot_trial_days,
+            )
             if trial_result:
                 logger.info(f"Авто-триал выдан пользователю {user_id}")
             else:
@@ -344,8 +371,10 @@ async def cmd_start(message: Message, state: FSMContext, command: CommandObject)
         logger.error(f"Ошибка авто-триала при /start для {user_id}: {e}")
 
     try:
-        from bot.services.billing import process_campaign_bonus
-        await process_campaign_bonus(user['id'], 'entry')
+        from database.db_trial_duration_pilot import is_user_in_trial_duration_pilot
+        if not is_user_in_trial_duration_pilot(user['id']):
+            from bot.services.billing import process_campaign_bonus
+            await process_campaign_bonus(user['id'], 'entry')
     except Exception:
         logger.exception("Advertising entry bonus failed for user %s", user_id)
 
@@ -842,30 +871,70 @@ async def noop_handler(callback: CallbackQuery):
     """Заглушка: нажатие на заголовок группы ничего не делает."""
     await callback.answer()
 
+@router.callback_query(F.data.startswith("accept_legal:"))
 @router.callback_query(F.data.in_({'accept_legal', 'check_subscribe'}))
 async def check_subscribe_handler(callback: CallbackQuery, state: FSMContext):
     """Record agreement acceptance and continue onboarding."""
-    from database.requests import get_or_create_user, is_trial_enabled, has_used_trial, is_referral_enabled
-    
+    from database.requests import (
+        get_or_create_user,
+        get_setting,
+        has_used_trial,
+        is_referral_enabled,
+        is_trial_enabled,
+        update_user_name,
+    )
+    from bot.middlewares.subscription_check import legal_callback_payload
+    from database.db_legal_consent import get_legal_consent, record_legal_consent
+    from database.db_trial_duration_pilot import (
+        is_fresh_unattributed_telegram_user,
+        is_user_in_trial_duration_pilot,
+        resolve_or_assign_trial_duration,
+    )
+
     user_id = callback.from_user.id
     try:
+        had_prior_consent = get_legal_consent(user_id) is not None
         # Middleware intercepts the first /start before the normal handler, so
         # the user may not exist yet when this callback arrives.
         user, created = get_or_create_user(
             telegram_id=user_id,
             username=callback.from_user.username
         )
-        attribution = await _restore_pending_start_attribution(user, created, state)
+        if getattr(callback.from_user, "first_name", None):
+            update_user_name(user_id, callback.from_user.first_name)
+            user["first_name"] = callback.from_user.first_name
 
-        from database.db_legal_consent import record_legal_consent
-        from database.requests import get_setting
+        can_recover_pre_consent = (
+            (not created)
+            and (not had_prior_consent)
+            and is_fresh_unattributed_telegram_user(user["id"])
+        )
+
         consent_version = get_setting('legal_consent_version', '2026-09-10')
         if not record_legal_consent(user_id, consent_version, 'telegram_agreement_gate'):
             logger.error("Не удалось сохранить согласие пользователя %s", user_id)
             await callback.answer("Не удалось сохранить согласие. Попробуйте ещё раз.", show_alert=True)
             return
+
+        # Persist consent before consuming pending_start_args so a retry never drops attribution.
+        attribution = await _restore_pending_start_attribution(
+            user,
+            created,
+            state,
+            allow_pre_consent_recovery=can_recover_pre_consent,
+            payload_override=legal_callback_payload(callback.data),
+        )
         await callback.answer("✅ Соглашение принято")
-        
+
+        pilot_trial_days = None
+        try:
+            pilot_trial_days = resolve_or_assign_trial_duration(
+                user["id"],
+                entry_source="telegram_agreement_gate",
+            )
+        except Exception:
+            logger.exception("Trial duration pilot resolution failed for user %s", user_id)
+
         # После принятия соглашения триал тоже выдаётся сам. Это
         # покрывает пользователя, которого middleware успел создать раньше
         # первого /start, и не оставляет в интерфейсе устаревший CTA.
@@ -873,12 +942,15 @@ async def check_subscribe_handler(callback: CallbackQuery, state: FSMContext):
         if is_trial_enabled() and not has_used_trial(user_id):
             from bot.handlers.user.trial import provision_trial_for_user
             try:
-                trial_result = await provision_trial_for_user(user)
+                trial_result = await provision_trial_for_user(
+                    user,
+                    trial_days_override=pilot_trial_days,
+                )
                 if not trial_result:
                     logger.warning("Авто-триал после принятия соглашения не создан для %s", user_id)
             except Exception:
                 logger.exception("Ошибка авто-триала после принятия соглашения для %s", user_id)
-        if attribution["advertising"]:
+        if attribution["advertising"] and not is_user_in_trial_duration_pilot(user["id"]):
             try:
                 from bot.services.billing import process_campaign_bonus
                 await process_campaign_bonus(user['id'], 'entry')

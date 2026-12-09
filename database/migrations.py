@@ -28,7 +28,7 @@ def _add_column(conn: sqlite3.Connection, table: str, column_def: str) -> None:
 
 
 # Текущая версия схемы БД
-LATEST_VERSION = 79
+LATEST_VERSION = 80
 
 
 def get_current_version() -> int:
@@ -2696,6 +2696,12 @@ def migration_79(conn):
     create_schema(conn)
 
 
+def migration_80(conn):
+    """Add default-off 7 vs 25 day trial duration pilot schema and campaign trial_duration_days."""
+    from database.db_trial_duration_pilot import create_schema
+    create_schema(conn)
+
+
 MIGRATIONS = {
     1: migration_1,
     2: migration_2,
@@ -2776,6 +2782,7 @@ MIGRATIONS = {
     77: migration_77,
     78: migration_78,
     79: migration_79,
+    80: migration_80,
 }
 
 

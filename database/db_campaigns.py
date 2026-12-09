@@ -8,6 +8,19 @@ from .connection import get_db
 
 
 CAMPAIGN_CODE_RE = re.compile(r"^[A-Za-z0-9_-]{4,40}$")
+VALID_CAMPAIGN_TRIAL_DURATIONS = frozenset({7, 25})
+
+
+def _normalize_trial_duration_days(value: Any) -> Optional[int]:
+    if value is None or str(value).strip() == "":
+        return None
+    try:
+        days = int(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("invalid_trial_duration_days") from exc
+    if days not in VALID_CAMPAIGN_TRIAL_DURATIONS:
+        raise ValueError("invalid_trial_duration_days")
+    return days
 
 
 def _campaign_code(value: Optional[str] = None) -> str:
@@ -25,23 +38,32 @@ def create_campaign(
     code: Optional[str] = None,
     entry_bonus_days: int = 0,
     payment_bonus_days: int = 0,
+    trial_duration_days: Optional[int] = None,
 ) -> Dict[str, Any]:
     name = str(name or "").strip()
     if not name or len(name) > 100:
         raise ValueError("invalid_campaign_name")
     if not 0 <= int(entry_bonus_days) <= 365 or not 0 <= int(payment_bonus_days) <= 365:
         raise ValueError("invalid_campaign_bonus")
+    normalized_trial_days = _normalize_trial_duration_days(trial_duration_days)
     with get_db() as conn:
-        cursor = conn.execute("""
-            INSERT INTO ad_campaigns(name,code,entry_bonus_days,payment_bonus_days)
-            VALUES(?,?,?,?)
-        """, (name, _campaign_code(code), int(entry_bonus_days), int(payment_bonus_days)))
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(ad_campaigns)").fetchall()}
+        if "trial_duration_days" in cols:
+            cursor = conn.execute("""
+                INSERT INTO ad_campaigns(name,code,entry_bonus_days,payment_bonus_days,trial_duration_days)
+                VALUES(?,?,?,?,?)
+            """, (name, _campaign_code(code), int(entry_bonus_days), int(payment_bonus_days), normalized_trial_days))
+        else:
+            cursor = conn.execute("""
+                INSERT INTO ad_campaigns(name,code,entry_bonus_days,payment_bonus_days)
+                VALUES(?,?,?,?)
+            """, (name, _campaign_code(code), int(entry_bonus_days), int(payment_bonus_days)))
         row = conn.execute("SELECT * FROM ad_campaigns WHERE id=?", (cursor.lastrowid,)).fetchone()
     return dict(row)
 
 
 def update_campaign(campaign_id: int, **changes: Any) -> Optional[Dict[str, Any]]:
-    allowed = {"name", "is_active", "entry_bonus_days", "payment_bonus_days"}
+    allowed = {"name", "is_active", "entry_bonus_days", "payment_bonus_days", "trial_duration_days"}
     values = {key: value for key, value in changes.items() if key in allowed}
     if "name" in values:
         values["name"] = str(values["name"] or "").strip()
@@ -54,7 +76,12 @@ def update_campaign(campaign_id: int, **changes: Any) -> Optional[Dict[str, Any]
             values[field] = int(values[field])
             if not 0 <= values[field] <= 365:
                 raise ValueError("invalid_campaign_bonus")
+    if "trial_duration_days" in values:
+        values["trial_duration_days"] = _normalize_trial_duration_days(values["trial_duration_days"])
     with get_db() as conn:
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(ad_campaigns)").fetchall()}
+        if "trial_duration_days" in values and "trial_duration_days" not in cols:
+            values.pop("trial_duration_days", None)
         if values:
             assignments = ",".join(f"{field}=?" for field in values)
             conn.execute(
@@ -62,6 +89,19 @@ def update_campaign(campaign_id: int, **changes: Any) -> Optional[Dict[str, Any]
                 (*values.values(), int(campaign_id)),
             )
         row = conn.execute("SELECT * FROM ad_campaigns WHERE id=?", (int(campaign_id),)).fetchone()
+    return dict(row) if row else None
+
+
+def get_user_attributed_campaign(user_id: int) -> Optional[Dict[str, Any]]:
+    """Return the first-touch campaign attributed to a user, if any."""
+    with get_db() as conn:
+        row = conn.execute("""
+            SELECT c.*, a.attributed_at
+            FROM user_campaign_attribution a
+            JOIN ad_campaigns c ON c.id = a.campaign_id
+            WHERE a.user_id = ?
+            LIMIT 1
+        """, (int(user_id),)).fetchone()
     return dict(row) if row else None
 
 
@@ -144,6 +184,15 @@ def reserve_campaign_bonus(user_id: int, kind: str) -> Optional[Dict[str, Any]]:
         raise ValueError("invalid_campaign_bonus_kind")
     field = "entry_bonus_days" if kind == "entry" else "payment_bonus_days"
     with get_db() as conn:
+        if kind == "entry" and conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='trial_duration_assignments'"
+        ).fetchone():
+            if conn.execute(
+                "SELECT 1 FROM trial_duration_assignments WHERE user_id=? LIMIT 1",
+                (int(user_id),),
+            ).fetchone():
+                # Never stack campaign entry_bonus_days on top of a trial-duration pilot arm.
+                return None
         attribution = conn.execute(f"""
             SELECT a.campaign_id,c.{field} AS days
             FROM user_campaign_attribution a
@@ -175,6 +224,7 @@ def finish_campaign_bonus(user_id: int, kind: str, applied: bool, error: Optiona
 
 
 __all__ = [
-    "attribute_user_to_campaign", "create_campaign", "finish_campaign_bonus", "list_campaign_stats",
+    "attribute_user_to_campaign", "create_campaign", "finish_campaign_bonus",
+    "get_user_attributed_campaign", "list_campaign_stats",
     "reserve_campaign_bonus", "update_campaign",
 ]

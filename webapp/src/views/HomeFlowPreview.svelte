@@ -344,10 +344,10 @@
   $: lteUsedBytes = Number(primary?.lte_used_bytes || account?.lte_used_bytes || 0)
   $: lteValue = lteQuotaBytes ? formatBytes(Math.max(0, lteQuotaBytes - lteUsedBytes)) : '—'
   $: ref = $referral.data ?? {}
-  $: referralBonus = Number(ref.purchase_bonus_days || 15)
-  $: referralEntryBonus = Number(ref.trial_bonus_days || 5)
+  $: referralBonus = Number(ref.purchase_bonus_days ?? 15)
+  $: referralEntryBonus = Number(ref.trial_bonus_days ?? 5)
   $: referralSiteLink = ref.site_link || (ref.code ? `${location.origin}/invite/${encodeURIComponent(ref.code)}` : '')
-  $: referralTelegramLink = ref.link || ''
+  $: referralTelegramLink = ref.telegram_link || ref.link || ''
   $: currentReferralLink = referralLinkType === 'site' ? referralSiteLink : referralTelegramLink
   $: subKey = activeKeys.find((key) => key.has_sub) || keys.find((key) => key.has_sub) || null
   $: currentDevice = devicesList.find((item) => item.id === selectedDevice) || devicesList[0]
@@ -549,6 +549,14 @@
     if (platform === 'android') return 'android'
     if (platform === 'windows') return 'windows'
     return 'unknown'
+  }
+
+  function shareReferral() {
+    if (!currentReferralLink) return
+    const text = referralBonus > 0
+      ? `После первой оплаты в ArcVPN получим по ${referralBonus} ${daysWord(referralBonus)}.`
+      : 'Приглашение в ArcVPN'
+    openTelegram(`https://t.me/share/url?url=${encodeURIComponent(currentReferralLink)}&text=${encodeURIComponent(text)}`)
   }
 
   async function openReferralQr() {
@@ -1823,7 +1831,8 @@
             <div class="referral-art"><img class="referral-gift-art" src={`${asset}/referral-gift-phone-v4.png`} alt="" /></div>
             <div class="referral-copy">
               <h1>Приглашайте друзей</h1>
-              <p>+{referralEntryBonus} дней за первый вход друга · +{referralBonus} дней после первой покупки вам и другу</p>
+              <p>{#if referralEntryBonus > 0}+{referralEntryBonus} {daysWord(referralEntryBonus)} вам после первого подключения друга.{/if}
+              {#if referralBonus > 0} После первой оплаты получите по {referralBonus} {daysWord(referralBonus)}.{/if}</p>
             </div>
           </article>
 
@@ -1838,6 +1847,7 @@
               <button class:active={referralLinkType === 'telegram'} aria-pressed={referralLinkType === 'telegram'} on:click={() => (referralLinkType = 'telegram')}>Для Telegram</button>
             </div>
             <button class="referral-link" disabled={!currentReferralLink} on:click={() => copyText(currentReferralLink, 'Реферальная ссылка скопирована')}><span>{currentReferralLink || 'Ссылка загружается…'}</span><i><ArcIcon name="copy" size={19} weight="bold" /></i></button>
+            <button class="qr-referral invite-referral" disabled={!currentReferralLink} on:click={shareReferral}>Пригласить друга</button>
             <button class="qr-referral" disabled={!currentReferralLink} on:click={openReferralQr}><ArcIcon name="qr" size={19} weight="bold" />Показать QR-код</button>
           </section>
         </section>
@@ -3129,6 +3139,8 @@
   .referral-screen .referral-link span { font-size:13px; }
   .referral-screen .link-switch button { font-size:13px; }
   .referral-screen .qr-referral { min-height:44px; font-size:14px; }
+  .referral-screen .invite-referral { background:#98d9ff; color:#07111b; font-weight:800; }
+  .referral-screen .invite-referral:focus-visible { outline:2px solid #fff; outline-offset:2px; }
   .referral-screen .metric-grid { margin:0 0 18px; }
   .referral-screen .metric-grid article { padding:14px 18px; background:var(--surface); border-radius:20px; }
   .referral-screen .metric-grid span,.referral-screen .metric-grid small { font-size:13px; }

@@ -36,7 +36,17 @@ async def provision_trial_for_user(user: dict, *, trial_days_override: int | Non
 
     internal_user_id = user['id']
     telegram_id = user['telegram_id']
-    trial_days = int(trial_days_override or get_trial_days())
+    if trial_days_override is not None:
+        trial_days = int(trial_days_override)
+    else:
+        locked_days = None
+        if str(user.get('identity_source') or 'telegram').strip().lower() == 'telegram':
+            try:
+                from database.db_trial_duration_pilot import get_locked_trial_days_for_user
+                locked_days = get_locked_trial_days_for_user(internal_user_id)
+            except Exception:
+                logger.warning('provision_trial_for_user: failed to read locked pilot duration for user_id=%s', internal_user_id, exc_info=True)
+        trial_days = int(locked_days) if locked_days is not None else int(get_trial_days())
 
     tariff = get_standard_trial_tariff()
     if not tariff:
@@ -167,6 +177,11 @@ async def provision_trial_for_user(user: dict, *, trial_days_override: int | Non
     if not activate_trial_entitlement(internal_user_id, first_key_id):
         logger.error('Триал создан, но entitlement не активирован для user_id=%s', internal_user_id)
         return None
+    try:
+        from database.db_trial_duration_pilot import mark_trial_duration_provisioned
+        mark_trial_duration_provisioned(internal_user_id, vpn_key_id=first_key_id)
+    except Exception:
+        logger.warning('provision_trial_for_user: failed to mark pilot assignment provisioned for user_id=%s', internal_user_id, exc_info=True)
     from database.db_traffic_cycles import start_or_preserve_traffic_cycle
     start_or_preserve_traffic_cycle(
         internal_user_id, preserve_existing=False

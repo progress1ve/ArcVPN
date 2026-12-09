@@ -45,8 +45,8 @@ def test_legal_gate_preserves_advertising_payload(monkeypatch):
     state = FakeState()
     delivered = []
 
-    async def send_required(_message):
-        delivered.append(True)
+    async def send_required(_message, *, payload=None):
+        delivered.append(payload)
 
     async def handler(_event, _data):
         raise AssertionError("legal gate must stop the original /start")
@@ -56,7 +56,7 @@ def test_legal_gate_preserves_advertising_payload(monkeypatch):
     monkeypatch.setattr("database.requests.get_setting", lambda _key, default: default)
     asyncio.run(middleware(handler, message("/start ad_campaign_one"), {"state": state}))
 
-    assert delivered == [True]
+    assert delivered == ["ad_campaign_one"]
     assert state.data["pending_start_args"] == "ad_campaign_one"
 
 
@@ -67,7 +67,7 @@ def test_legal_gate_preserves_referral_payload(monkeypatch):
     async def handler(_event, _data):
         raise AssertionError("legal gate must stop the original /start")
 
-    monkeypatch.setattr(middleware, "send_subscription_required", lambda _message: asyncio.sleep(0))
+    monkeypatch.setattr(middleware, "send_subscription_required", lambda _message, **_kwargs: asyncio.sleep(0))
     monkeypatch.setattr("database.db_legal_consent.get_legal_consent", lambda _user_id: None)
     monkeypatch.setattr("database.requests.get_setting", lambda _key, default: default)
 
