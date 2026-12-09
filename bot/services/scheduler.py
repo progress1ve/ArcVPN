@@ -272,6 +272,64 @@ async def _send_lifecycle_batch(bot: Bot) -> None:
         except Exception as exc:
             delivery_failed(row, exc, "reminder")
 
+    try:
+        from database.db_first_purchase_discount import scan_and_assign_discount_pilot_users
+        scan_and_assign_discount_pilot_users()
+    except Exception:
+        logger.warning("First-purchase discount enrollment scan failed", exc_info=True)
+    try:
+        await send_first_purchase_discount_reminders(bot)
+    except Exception:
+        logger.warning("First-purchase discount reminder batch failed", exc_info=True)
+
+
+async def send_first_purchase_discount_reminders(bot: Bot, *, now: Optional[datetime] = None) -> int:
+    """Send at most one 24h-before-expiry reminder to active discount_10 users before purchase."""
+    from database.db_first_purchase_discount import (
+        OFFER_ENTRY_REMINDER,
+        claim_due_discount_reminders,
+        is_pilot_reminder_enabled,
+        mark_discount_reminder_sent,
+    )
+
+    if not is_pilot_reminder_enabled():
+        return 0
+
+    due_items = claim_due_discount_reminders(now=now, limit=25)
+    if not due_items:
+        return 0
+
+    webapp_base = os.getenv(
+        "WEBAPP_URL",
+        getattr(__import__("config"), "SUBSCRIPTION_URL", "https://sub.arccnet.space"),
+    ).rstrip("/")
+    offer_url = (
+        f"{webapp_base}/app/?screen=tariffs&product=standard&months=1"
+        f"&offer_entry={OFFER_ENTRY_REMINDER}"
+    )
+
+    sent = 0
+    for item in due_items:
+        telegram_id = int(item["telegram_id"])
+        if not notification_allowed(telegram_id, "expiry"):
+            continue
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(
+                text=f"Продлить на месяц за {item['final_price_formatted']}",
+                web_app=WebAppInfo(url=offer_url),
+            )],
+        ])
+        text = (
+            f"⏳ <b>Скидка {item['discount_percent']}% на первый месяц «Стандарта» скоро закончится</b>\n\n"
+            f"Цена со скидкой: <b>{item['final_price_formatted']}</b> вместо {item['base_price_formatted']}.\n"
+            f"Предложение действует до <b>{item['expires_at_msk']}</b>."
+        )
+        if await send_to_user(bot, telegram_id, text, reply_markup=kb):
+            mark_discount_reminder_sent(int(item["user_id"]), now=now)
+            sent += 1
+        await asyncio.sleep(0.05)
+    return sent
+
 
 async def run_lifecycle_scheduler(bot: Bot) -> None:
     """Check lifecycle campaigns hourly, with a short startup delay."""
@@ -567,6 +625,11 @@ async def check_and_send_expiry_notifications(bot: Bot) -> None:
     except Exception:
         logger.warning("Фоновая фиксация eligible_first завершилась с ошибкой", exc_info=True)
     try:
+        from database.db_first_purchase_discount import scan_and_assign_discount_pilot_users
+        scan_and_assign_discount_pilot_users()
+    except Exception:
+        logger.warning("Фоновая фиксация first_purchase_discount завершилась с ошибкой", exc_info=True)
+    try:
         from bot.services.notifications import render_template
         days = int(get_setting('notification_days', '3'))
 
@@ -608,6 +671,21 @@ async def check_and_send_expiry_notifications(bot: Bot) -> None:
                     )
                     if candidate and int(candidate["vpn_key_id"]) == int(vpn_key_id):
                         pre_expiry_offer = candidate
+                        try:
+                            from database.db_first_purchase_discount import get_first_purchase_discount_offer
+                            discount_offer = get_first_purchase_discount_offer(
+                                int(user_id),
+                                allow_assign=True,
+                                surface="telegram",
+                            )
+                            if discount_offer and discount_offer.get("has_discount"):
+                                pre_expiry_offer = {
+                                    **candidate,
+                                    "button_text": discount_offer["button_text"],
+                                    "subtext": discount_offer["subtext"],
+                                }
+                        except Exception:
+                            logger.warning("Discount pilot check failed in expiring_1d for key=%s", vpn_key_id, exc_info=True)
                         webapp_base = os.getenv(
                             "WEBAPP_URL",
                             getattr(__import__("config"), "SUBSCRIPTION_URL", "https://sub.arccnet.space"),

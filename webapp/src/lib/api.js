@@ -413,11 +413,13 @@ export const createSbpPayment = (tariffId, devices = 2, lteGb = 0, promocode = '
   post('/api/payments/sbp', {
     tariff_id: tariffId, devices, lte_gb: lteGb, promocode, auto_renew: autoRenew, custom,
     ...(offerContext?.offerCode ? { offer_code: offerContext.offerCode, offer_vpn_key_id: offerContext.offerVpnKeyId } : {}),
+    ...(offerContext?.discountOfferCode ? { discount_offer_code: offerContext.discountOfferCode } : {}),
   })
 export const createCardPayment = (tariffId, devices = 2, lteGb = 0, promocode = '', autoRenew = true, custom = false, offerContext = null) =>
   post('/api/payments/card', {
     tariff_id: tariffId, devices, lte_gb: lteGb, promocode, auto_renew: autoRenew, custom,
     ...(offerContext?.offerCode ? { offer_code: offerContext.offerCode, offer_vpn_key_id: offerContext.offerVpnKeyId } : {}),
+    ...(offerContext?.discountOfferCode ? { discount_offer_code: offerContext.discountOfferCode } : {}),
   })
 export const createAddonPayment = (lteGb = 0, devices = 0, method = 'sbp') =>
   post(`/api/payments/${method === 'card' ? 'card' : 'sbp'}`, { addon: { lte_gb: lteGb, devices } })

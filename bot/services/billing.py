@@ -652,6 +652,9 @@ async def apply_paid_order(order_id: str) -> Tuple[bool, str, Optional[Dict[str,
 
     if operation_type in {'new', 'renew', 'upgrade'}:
         complete_trial_entitlement(int(order['user_id']))
+    if order.get('offer_code') == 'first_purchase_discount_10':
+        from database.db_first_purchase_discount import mark_discount_order_redeemed
+        mark_discount_order_redeemed(int(order['user_id']), order_id)
 
     update_order_fulfillment(order_id, 'pending', None, increment_attempt_count=True)
 
@@ -901,6 +904,7 @@ async def create_yookassa_qr_payment(
     return_url: str = "https://t.me",
     save_payment_method: bool = False,
     payment_method_type: str = "sbp",
+    amount_cents: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
     Создаёт платёж в ЮКасса REST API с подтверждением через QR-код.
@@ -940,9 +944,16 @@ async def create_yookassa_qr_payment(
     if payment_method_type not in {"sbp", "bank_card"}:
         raise ValueError("Unsupported YooKassa payment method")
 
+    from decimal import Decimal, ROUND_HALF_UP
+    if amount_cents is not None:
+        exact_amount = (Decimal(int(amount_cents)) / Decimal(100)).quantize(Decimal("0.01"))
+    else:
+        exact_amount = Decimal(str(amount_rub)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    amount_value = f"{exact_amount:.2f}"
+
     payload = {
         "amount": {
-            "value": f"{amount_rub:.2f}",
+            "value": amount_value,
             "currency": "RUB"
         },
         "capture": True,
@@ -964,7 +975,7 @@ async def create_yookassa_qr_payment(
                     "description": description[:128],
                     "quantity": "1.00",
                     "amount": {
-                        "value": f"{amount_rub:.2f}",
+                        "value": amount_value,
                         "currency": "RUB"
                     },
                     "vat_code": 1,

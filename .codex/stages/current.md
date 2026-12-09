@@ -1,71 +1,153 @@
-# Active — Trial Pre-Expiry Offer (Stage 1 Growth), 2026-12-08
+# Active — Next Growth Stage: First-Purchase 10% Discount Pilot & Next-Pilot Contracts, 2026-12-09
 
 ## Goal
-Increase conversion from first confirmed trial connection to first commercial subscription payment without changing tariffs, discounts, trial duration, referral rules, or payment status transitions.
+1. Deliver a **local, disabled-by-default** candidate for the first commercial price A/B test (`control` 145 ₽ vs `discount_10` 10% = 130,50 ₽ on first monthly Standard) without breaking the live Stage 1 pre-expiry renewal offer, its observational telemetry, access, UUIDs, subscription URLs, or existing catalog prices.
+2. Prepare executable contracts for the next growth pilots:
+   - Trial duration A/B (`7` vs `25` days for new Telegram users only)
+   - Referral activation + first-month acquisition budget plan tied to residual surplus, prepayment reserve, and 15 000 ₽/month recognized revenue target
+   - Post-10% follow-up design for a separate `15–20%` discount comparison (no escalation in code)
 
-## Production baseline
-- Verified production commit on `pl-control` (`/root/ArcVPN`): `a334636490fc4c8caea75cfb4c414cca39ef32f1` (`Show Germany Turtle in admin node views`).
-- Services on `pl-control`: `arcvpn-bot.service`, `arcvpn-subscription.service`, `nginx.service` all `active`.
-- Isolated branch/worktree: `codex/trial-pre-expiry-offer` at `C:\Users\babay\.codex\worktrees\trial-pre-expiry-offer` (dirty primary owner checkout untouched).
+## Baseline
+- Branch / worktree: `codex/growth-pilots` from `3f817d2f` (production Stage 1 pre-expiry offer live on Poland `5327790d`, DB v78).
+- Production deploy, Git push, real payments, broadcasts, and ad purchases are **strictly out of scope** for this pass.
+- No manual edits to `webapp_dist/`; build, tests, and commit are executed by Codex.
 
-## Scope & Contract
-- **Eligible user**: active trial (`used_trial=1` or active `trial_entitlements`), confirmed traffic/connection (`traffic_used > 0` or `normal_used_bytes > 0` or `lte_used_bytes > 0` or `connect_notified = 1` or `last_online_at IS NOT NULL`), zero successful commercial subscription payments, not banned, not active friend subscription, active key with `0 < remaining_seconds <= 48 * 3600`.
-- **WebApp / Cabinet (`HomeFlowPreview.svelte`)**: show compact offer block when `0 < remaining <= 48h` with button `Продлить на месяц за {price_rub} ₽` (server catalog price for `standard / 1 мес.`, currently `145 ₽`) and subtext `Оставшиеся дни триала сохранятся. Подписка добавит 30 дней к текущему сроку`. Opens existing purchase flow with `Standard · 1 мес.` preselected. Disappears after confirmed payment.
-- **Telegram (`bot/services/scheduler.py`)**: reuse existing `expiring_1d` notification and schedule. For eligible users, replace the renewal button with WebApp button `Продлить на месяц за {price_rub} ₽` pointing to `/app/?screen=tariffs&product=standard&months=1&offer_entry=trial_pre_expiry_tg` and include the remaining-days preservation note.
-- **Telemetry**: additive migration v78 (`payments.created_at` nullable for historical rows; `trial_pre_expiry_events` table for `eligible_first`, `offer_shown_webapp`, `offer_shown_telegram`, `offer_clicked_webapp`, `offer_clicked_telegram`, `order_created`). First confirmed payment reuses `payments.paid_at`. Opening generic `/app/?screen=tariffs` does NOT count as offer click.
-- **Metrics**: 14-day completed-window conversion rate (`first_paid_users / eligible_users`) and revenue per eligible user (`first_paid_revenue_rub / eligible_users`), observational (no control group), with absolute counts and diagnostic clicks/orders.
+## Pilot 1 Contract — First-Purchase 10% Discount A/B (Implemented, Default OFF)
 
-## Non-Goals
-- No changes to tariffs, discounts, promocodes, trial duration, referrals, or mass broadcasts.
-- No changes to YooKassa/billing `pending` -> `canceled` status transitions (documented as a separate billing task).
-- No production deploy or live messages in this stage (review-ready branch + local QA only).
+### Flags & Operating States
+Stored in `settings` (seeded by additive `migration_79`, all `'0'` by default):
+- `trial_price_pilot_enabled` (`'0'`): Master switch. When `'0'`, no groups are assigned, no discount is shown, and no discount is applied at checkout.
+- `trial_price_pilot_enroll_new` (`'0'`): Enrollment switch. When `trial_price_pilot_enabled='1'` and `trial_price_pilot_enroll_new='0'`, new users are not assigned, while already-assigned `discount_10` users keep their original 72-hour deadline and can still redeem once.
+- `trial_price_pilot_reminder_enabled` (`'0'`): Optional 24h-before-expiry Telegram reminder switch. Requires `trial_price_pilot_enabled='1'` and `trial_price_pilot_reminder_enabled='1'`. Remains `'0'` by default.
+
+### Assignment, Pricing & Window
+- **Target group**: Identical to Stage 1 connected pre-expiry trial users (active bound trial key, confirmed VPN traffic/connection on that key, 0 commercial subscription payments, not banned, no active friend subscription, `0 < remaining <= 48h`, active server monthly Standard tariff).
+- **Stable group**: One immutable row per `user_id` in `first_purchase_discount_assignments` (`PRIMARY KEY (user_id)`), deterministic 50/50 split via `SHA-256("first_purchase_std1m_10pct:<user_id>")` (orthogonal to `user_id % 2` used by legacy `trial_winback_offers`).
+- **Control (`control`, 0%)**: Monthly Standard at live server catalog price (currently `145 ₽` / `14500` kop).
+- **Test (`discount_10`, 10%)**: 10% off first commercial purchase of monthly Standard only. Exact kopeck arithmetic via `Decimal` (`ROUND_HALF_UP`): `14500` → discount `1450` kop (`14,50 ₽`) → final `13050` kop (`130,50 ₽`), never rounded to `131 ₽`. Dynamic catalog changes automatically update both base and discounted prices.
+- **Same CTA & purchase path**: Both groups see the same offer CTA structure and go through the same WebApp/YooKassa checkout flow for `Standard · 1 мес.`.
+- **Window**: Real `72 hours` from `assigned_at` (`expires_at = assigned_at + 72h` UTC), displayed with exact Moscow time (`DD.MM.YYYY в HH:MM МСК`).
+- **Single-use, no stacking, normal renewals**:
+  - Applies strictly once per user and only to monthly Standard (`product_code='standard'`, `period_months=1`, non-custom).
+  - Never stacks with promocodes or `ARCTRIAL20`.
+  - Subsequent purchases and saved recurring renewals use the ordinary catalog price (`renewal_amount_cents = base_amount_cents`, `renewal_period_days = 30`).
+- **Reminder (24h before end, max 1)**:
+  - Integrated into hourly `_send_lifecycle_batch` in `bot/services/scheduler.py` via `send_first_purchase_discount_reminders(bot)`, gated behind `trial_price_pilot_enabled='1'` AND `trial_price_pilot_reminder_enabled='1'` (OFF by default).
+  - Targets only `discount_10` users in `(expires_at - 24h, expires_at)` with zero commercial payments, not banned/blocked/friend, `notification_allowed(..., "expiry")`.
+  - Uses atomic `reminder_attempt_at` stamp before send to enforce strict at-most-once delivery even across crashes/retries.
+- **Metrics (14-day completed windows)**:
+  - `get_first_purchase_discount_metrics(window_days=14)` reports `overall`, `control`, and `discount_10`: `assigned_users` (completed 14d window only), `immature_assigned_users`, `first_paid_users`, `first_paid_rate`, `first_paid_revenue_cents` / `first_paid_revenue_rub` (from exact `payments.amount_cents`), and `revenue_per_assigned_cents` / `revenue_per_assigned_rub`, plus honest UTC/MSK evaluation timestamps.
+  - No discount escalation in code.
+
+### Cancellation Handling & Known Dependency (`pending -> canceled`)
+- **Reuse existing order pipeline**: Uses `prepare_payment_order`, `create_yookassa_qr_payment`, `api_yookassa_webhook`, `api_sbp_payment_status`, and `billing.process_payment_order`.
+- **Safe release paths implemented (without mutating general `payments.status` transitions)**:
+  1. Provider failure before YooKassa payment creation → immediate claim release.
+  2. `GET /api/payments/sbp/<order_id>` observes provider-verified `status == 'canceled'` → releases `claimed_order_id` on `first_purchase_discount_assignments`.
+  3. `POST /api/payments/yookassa/webhook` (`payment.canceled`) for `first_purchase_discount_10` verifies `get_yookassa_payment_details(provider_id)` returns `'canceled'` → releases `claimed_order_id` on `first_purchase_discount_assignments`.
+- **Explicit dependency on separate `pending -> canceled` billing fix**:
+  - **Reproducible case**: User in `discount_10` creates a discounted order (`claimed_order_id = order_1`) → cancels payment at YooKassa/bank → closes WebApp without calling `GET /api/payments/sbp/<order_1>` AND YooKassa `payment.canceled` webhook is lost/undelivered. Because `reconcile_yookassa_payments` currently skips any `provider_status != "succeeded"` and does not transition `pending -> canceled`, `order_1` stays `pending` and `claimed_order_id` stays held until the user polls `order_1` or the separate `pending -> canceled` reconciliation task lands.
+  - Per stage rules, the general `pending -> canceled` fix is **excluded** from this stage, and the pilot remains **disabled by default**.
 
 ## Mapped Components
-- `database/migrations.py` (v78 additive migration)
-- `database/db_payments.py` (populate `payments.created_at` for new orders)
-- `database/db_trial_pre_expiry.py` (eligibility, event logging, 14-day observational metrics)
-- `subscription_api.py` (`/api/account`, `/api/offers/trial-pre-expiry/event`, order_created hook)
-- `bot/services/scheduler.py` (`expiring_1d` button replacement for eligible users)
-- `webapp/src/lib/api.js`, `webapp/src/views/HomeFlowPreview.svelte`, `webapp_dist/`
-- `tests/test_trial_pre_expiry_offer.py`
+- `database/db_first_purchase_discount.py` (new isolated pilot module: schema, settings, deterministic assignment, exact kopeck math, atomic claim/release/redeem, reminder queue, 14-day metrics)
+- `database/migrations.py` (additive `migration_79`, `LATEST_VERSION = 79`)
+- `bot/services/billing.py` (exact `Decimal` / kopeck formatting in `create_yookassa_qr_payment`; idempotent `mark_discount_order_redeemed` in `apply_paid_order`)
+- `subscription_api.py` (`/api/account`, `/api/payments/sbp|card`, `/api/payments/yookassa/webhook`, `/api/payments/sbp/<order_id>`, recurring renewal regular-price preservation)
+- `bot/services/scheduler.py` (optional enrollment scan + default-off 24h reminder hook + `expiring_1d` test-group price reflection when pilot enabled)
+- `webapp/src/lib/api.js`, `webapp/src/views/HomeFlowPreview.svelte` (exact kopeck display `130,50 ₽`, MSK deadline, non-stacking notice, same CTA/flow)
+- `tests/test_first_purchase_discount_pilot.py` (unit + real SQLite migration/checkout/billing/scheduler integration suite)
 
-## Acceptance Criteria
-1. Boundary checks: `0s` (expired) -> ineligible, `1s` -> eligible, `48h` -> eligible, `48h + 1s` -> ineligible.
-2. Exclusions: paid users, trial users without traffic, banned/friend users -> ineligible.
-3. Server-driven price: button displays live `standard / 1 мес.` price from server catalog (`145 ₽`) and opens purchase flow with `Standard · 1 мес.` preselected.
-4. Early renewal math: confirmed payment during active trial adds `+30 days` to existing `expires_at` (remaining trial preserved), and offer disappears.
-5. Cancellation return: `?payment=<order_id>` with `canceled` shows cancel state and allows retry; YooKassa `pending` cancellation behavior documented separately without mutating billing status transitions.
-6. Telemetry integrity: `eligible_first`, `offer_shown_webapp`, `offer_shown_telegram`, `offer_clicked_webapp`, `offer_clicked_telegram`, `order_created`, and `payments.paid_at` recorded; generic tariff open not counted as offer click; historical `payments.created_at` stays `NULL`.
-7. Responsive browser QA at `360`, `768`, `1280`, `1600` px: no horizontal overflow, no JS/console errors, readable hierarchy, verified mobile + desktop preview screenshots.
+## Acceptance Criteria (Pilot 1)
+1. Pilot OFF by default (`trial_price_pilot_enabled='0'`, `trial_price_pilot_enroll_new='0'`, `trial_price_pilot_reminder_enabled='0'`): zero assignments, zero price changes, existing Stage 1 `trial_pre_expiry_offer` and telemetry untouched.
+2. Stable 50/50 assignment per user; stopping new enrollments (`enroll_new='0'`) stops new users while honoring already-issued 72h offers until `expires_at`.
+3. Exact kopeck pricing end-to-end: `145 ₽` → `130,50 ₽` (`13050` cents in DB, `"130.50"` in YooKassa `amount` and `receipt`, `130,50 ₽` in UI); dynamic catalog change (e.g., `179 ₽` → `161,10 ₽`) reflected automatically.
+4. No stacking with promocodes / `ARCTRIAL20`; applies only to first monthly Standard (non-custom); next purchase and saved recurring method use ordinary `14500` cents.
+5. Edge cases verified:
+   - Two concurrent checkout requests → strictly 1 succeeds (`13050`), 2nd gets `409 offer_not_available`.
+   - Provider-confirmed canceled payment → claim released → retry succeeds at `13050` within 72h.
+   - Duplicate confirmation (`process_payment_order` × 2) → `+30d` applied once, offer sealed as redeemed.
+   - Expiry (`now >= assigned_at + 72h`) → discount unavailable (`409` on explicit offer / ordinary price on normal checkout).
+   - Normal payment (control or non-Standard-1m or post-first-purchase) → ordinary catalog price.
+   - Payment while pilot disabled → ordinary catalog price, no assignment.
+6. Reminder: max 1 reminder in final 24h only for active `discount_10` before purchase; skipped when disabled, for `control`, after purchase, or outside `(48h, 72h)`.
+7. 14-day metrics: accurate `overall`, `control`, and `discount_10` completed-window counts, exact kopeck revenue, and revenue per assigned user; immature cohorts excluded from denominator.
 
-## Risks & Rollback
-- **Risks**: Additive SQLite migration v78 (`ALTER TABLE payments ADD COLUMN created_at DATETIME` + new table `trial_pre_expiry_events`) is backward-compatible and does not modify existing rows, UUIDs, URLs, or quotas.
-- **Separate billing note**: Confirmed YooKassa cancellation leaves `payments.status='pending'` in the local DB because `api_yookassa_webhook` (`payment.canceled`) and `reconcile_yookassa_payments` do not transition regular orders from `pending` to `canceled`. Left unchanged per stage boundary; tracked for a separate billing task.
-- **Rollback**: Revert this commit (or checkout `a334636490fc4c8caea75cfb4c414cca39ef32f1`) and restart `arcvpn-bot.service` + `arcvpn-subscription.service`; keep additive schema columns/table and old `webapp_dist/assets/*` chunks (no DB restore needed).
+## Risks & Rollback (Pilot 1)
+- **Risks**: Additive `migration_79` adds `payments.discount_cents` (`DEFAULT 0`), default-off settings, and `first_purchase_discount_assignments`. No existing rows, UUIDs, URLs, or quotas are modified. Residual canceled-claim lock if both WebApp polling and `payment.canceled` webhook are missed (tracked under separate `pending -> canceled` task).
+- **Kill switch / drain**:
+  - Stop new assignments only: set `trial_price_pilot_enroll_new='0'` (existing 72h offers finish naturally).
+  - Immediate hard off: set `trial_price_pilot_enabled='0'`, `trial_price_pilot_enroll_new='0'`, `trial_price_pilot_reminder_enabled='0'`.
+  - Code rollback: revert commit, restart `arcvpn-bot.service` + `arcvpn-subscription.service`, keep additive schema.
 
-## Local Verification (2026-12-08, final pre-release)
-- Command:
-  ```powershell
-  $env:PYTHONPATH = "C:\Users\babay\.codex\worktrees\trial-pre-expiry-offer;C:\Users\babay\Documents\kamil\portfolio\YadrenoVPN-main\.venv\Lib\site-packages"
-  python -m pytest -s -p no:cacheprovider tests/test_trial_pre_expiry_offer.py tests/test_trial_winback_offer.py -v
-  ```
-  Result: **7 passed in 5.59s**:
-  1. Boundaries `0s`/`1s`/`48h`/`48h+1s`, paid/no-traffic/friend exclusions, dynamic server catalog price, historical `payments.created_at IS NULL`.
-  2. Strict trial-key binding: expired trial key with another active key -> hidden; multi-key user with traffic only on non-trial key -> hidden; legacy `used_trial=1` with only regular Standard key -> hidden (confirmed `trial_tariff_id` or `payment_type='trial'`/`operation_type='trial_start'` markers only); legacy ambiguous multi-key -> hidden; disabled monthly Standard -> hidden.
-  3. Telegram `expiring_1d`: replaces button ONLY when notification key matches bound trial key (`key_renew:<id>` kept for other keys).
-  4. Background eligibility scan (`scan_and_record_eligible_users`): full-string `fromisoformat` TZ parsing before UTC conversion (verified fractional seconds with `+03:00` across `48h`, `48h+0.5s`, `47h59m59.5s`, `-0.5s`); eligible users with 0 cabinet shows and 0 Telegram sends enter the completed 14-day denominator.
-  5. API validation regression: malformed/fractional `offer_vpn_key_id` (`"abc"`, `""`, `True`, `-5`, `0`, `{}`, `[]`, `1.9`, `701.0`, `701.5`, `"701.0"`, `"701.5"`, `" 701.5 "`) returns `400 invalid_payment_request` without truncation or HTTP 500; non-matching positive ID returns `409 offer_not_available`.
-  6. Real `billing.process_payment_order` integration on isolated pytest `tmp_path` SQLite DB (`run_migrations()` v1..v78, no external scratch paths): multi-key checkout binds to trial key `601` (not `602`), telemetry failure after YooKassa URL still returns `200 OK` with same `order_id` and `confirmation_url`, duplicate `process_payment_order` adds `+30d` ONCE to `601` while `602` stays unchanged, `trial_entitlements.status` moves to `completed`, offer hides in `/api/account`, stale `offer_code` returns `409`.
-  - **External boundaries mocked ONLY in integration test**: Flask auth (`_webapp_telegram_id`), YooKassa API (`create_yookassa_qr_payment`, `get_yookassa_payment_details`), VPN panel/Remnawave (`push_key_to_panel`, `remnawave_authority_config`, `RemnawaveClient`, `provision_lte_identity`), Telegram send (`_notify_referral_bonus`), and simulated telemetry failure on `provider_payment_created`.
-- `webapp` build (`vite build`): **passed** (`184 modules`, `4.99s`); old `webapp_dist/assets/*` preserved alongside new chunks; restored `aria-label="Увеличить количество устройств"` on addon device stepper `+` button.
-- Headless Chromium QA (`360`, `768`, `1280`, `1600` px): **passed**, `overflow=false`, `0` console/page errors:
-  - Same continuous open session paid flow (`360` and `1280` px): click offer -> pay (`offer_code="trial_pre_expiry_std_1m"`, `offer_vpn_key_id=101`) -> `/api/account` returns `trial_pre_expiry_offer=null` -> screen keeps `Оплата получена / Подписка обновлена и уже готова к работе.` (no `unavailable` flash) -> click `Вернуться в ArcVPN` -> offer banner gone (`false`).
-  - Same continuous open session `manual_review` flow (`360` px): `/api/account` drops offer -> screen keeps `Деньги получены. Поддержка проверит выдачу подписки — повторно платить не нужно.` with action button `Написать в поддержку` (does not ask to pay again).
-  - Slow `/api/account` (`0.8s`) + missing offer + unavailable monthly Standard: loading gate -> blocked gate, `0` `POST /api/payments/*`, no silent 3-month purchase, explicit `Открыть все тарифы` opens regular catalog.
-- Review-ready only: **not pushed, not deployed, no live broadcasts sent**.
+---
 
-## Production verification — 2026-12-09
+## Next Stage Executable Contracts (Prepared, Not Implemented in Code Yet)
 
-Runtime 5327790d was pushed to main and fast-forwarded on Poland on 2026-12-08. A private, verified SQLite backup preceded the additive v77 → v78 migration. Only the bot and subscription API were restarted. Both services and nginx are active. Landing, cabinet, sitemap, public catalogue and health return HTTP 200. Both public origins serve the new WebApp index and the old entry asset remains available. Anonymous account and telemetry requests return HTTP 401. The public catalogue lists Standard for 145 RUB per 30 days.
+### Contract A — Trial 7 vs 25 Days (New Telegram Users Only)
+- **Scope**: Brand-new Telegram users only (`identity_source='telegram'`, `used_trial=0`, no `trial_entitlements`, no `vpn_keys`, no commercial payments). Existing trials and email users are never modified.
+- **Equal onboarding & quotas**: Both arms receive identical trial quotas (`5 GiB` LTE/XHTTP, unlimited ordinary traffic, Standard `device_limit=3`), identical Remnawave provisioning (`provision_trial_for_user`), and identical onboarding copy except the displayed trial days (`trial_welcome_text` already renders `trial_result['trial_days']`).
+- **Pre-launch code prerequisites found in audit**:
+  1. **Persist pre-consent start payload in SQLite**: `main.py` uses `MemoryStorage()` for FSM, so `pending_start_args` in `SubscriptionCheckMiddleware` is lost on bot restart. Persist `(telegram_id, start_payload, click_token, expires_at)` in SQLite before the legal consent gate, and accept a new `td_` prefix alongside `ad_` / `ref_`.
+  2. **First-attempt duration lock**: Assign variant (`trial_7` / `trial_25`) in a dedicated `trial_duration_assignments(user_id PRIMARY KEY, variant, trial_days, click_token, source_code, assigned_at)` table BEFORE calling `provision_trial_for_user(user, trial_days_override=assigned_days)`. Retries after panel failure read the stored `trial_days`, guaranteeing exact duration on first successful provisioning and zero mutation on retries.
+  3. **Campaign bonus isolation**: `start.py` runs `process_campaign_bonus(user['id'], 'entry')` right after trial creation. For experiment integrity, links entering the 7 vs 25 experiment must have `entry_bonus_days=0` (and exclude users arriving from campaigns with `entry_bonus_days > 0` from the experiment cohort so arms stay strictly `7` vs `25`).
+  4. **Neutralize stale bot profile description**: `main.py` line 85 currently hardcodes `"🎁 Новым пользователям — 5 дней бесплатно."` — update before launch so users do not see conflicting numbers.
+  5. **Early purchase preservation**: Already verified in `billing.py` (`_apply_renew_order` → `extend_vpn_key` adds `+30d` to active `expires_at` and preserves active traffic cycle). Add regression test confirming day-5 purchase on 25-day trial yields `50` remaining days and marks `trial_entitlements.status='completed'`.
+- **Acquisition & Day-35 evaluation**:
+  - Track pre-registration offer exposure + unique click via dedicated landing/redirect token (`trial_offer_clicks`, deduped without raw PII) linked to `/start td_<token>` so both acquisition lift (`click -> start -> trial -> paid`) and post-start conversion (`start -> connected -> paid`) are measured.
+  - Evaluate purchases at **Day 35** (completed 35-day cohorts only: gives the 25-day arm a full 10-day post-expiry conversion window alongside the 7-day arm).
+  - Primary KPIs: `first_paid_rate_d35`, `revenue_per_new_user_d35`, and (for acquisition creatives) `revenue_per_unique_click_d35`.
+- **Load & Issuance Cap (Circuit Breaker)**:
+  - Steady-state active free seats grow up to `25 / 7 ≈ 3.57×` in the 25-day arm; LTE CDN (5 GiB cap per user) is the main variable cost, and Cherry LT has a `1 TB` reported monthly cap.
+  - Mandatory default-off flags & caps:
+    - `trial_duration_pilot_enabled='0'`
+    - `trial_duration_pilot_daily_cap_25d` (recommended initial cap: `20` new 25d trials / MSK day)
+    - `trial_duration_pilot_total_cap_25d` (recommended pilot cap: `150` total 25d trials)
+    - When cap hit → fall back to standard `7` days and exclude from experiment denominator.
+    - Auto-pause guardrails: node p95 CPU/bandwidth `> 75%`, LT traffic `> 70%` of 1 TB, or CDN spend anomaly.
 
-The focused release error check returned zero matches. The production 14-day report ran successfully on 2026-12-09 and showed 5 eligible users still inside their observation window and 0 completed windows. This is a rollout check, with no live test payment or manual broadcast. Use the existing operator report after the first cohort matures. Rollback is a scoped code and bundle revert with the additive schema and customer data retained.
+### Contract B — Referral Activation & First-Month Acquisition Budget Plan
+- **Existing referral rules (verified & preserved)**:
+  - `+5 дней` (`referral_trial_bonus_days=5`) to referrer after friend's **first confirmed device connection** (`scheduler.py:_process_first_device_connection` → `process_referral_trial_reward`).
+  - `+15 дней каждому` (`referral_purchase_bonus_days=15`) to BOTH referrer and friend after friend's **first commercial payment** (`billing.py:process_referral_reward`).
+  - **Copy alignment fix needed next pass**: `subscription_api.py` (announce lines 205/709) and `HomeFlowPreview.svelte` (line 1711) currently say `"за вход друга в бот"` / `"за первый вход друга"`, while real backend logic (`bot/handlers/user/referral.py` + `scheduler.py`) rewards **after first confirmed connection**. All new CTAs and posts must state the exact trigger (`после подключения друга`).
+- **Higher-visibility CTA proposals (next UI/bot pass, no broadcast now)**:
+  1. Cabinet Home shortcut card: `"Пригласи друга"` + compact badge `"+5 и +15 дней"`.
+  2. Post-first-connection Telegram notification (`_process_first_device_connection`): add inline button `"🎁 Пригласить друга (+5 / +15 дн.)"` → `referral_system`.
+  3. Post-payment Telegram confirmation (`_notify_payment_applied`): add secondary button `"🎁 Продлить бесплатно за друзей"`.
+- **Draft channel/share post (exact rules, ready for owner review — NOT published)**:
+  > **Бесплатные дни ArcVPN за друзей**
+  >
+  > Делитесь персональной ссылкой из раздела «Друзья» в приложении или боте:
+  > • **+5 дней вам** — как только друг подключит ArcVPN на своём устройстве;
+  > • **+15 дней и вам, и другу** — после первой оплаты подписки другом.
+  >
+  > Дни начисляются автоматически и добавляются к текущему сроку вашей подписки — остаток не сгорает. Ограничений по числу приглашённых друзей нет.
+  >
+  > Открыть ссылку: кнопка «Друзья» в ArcVPN.
+- **Strict 1-link-per-source attribution policy**:
+  - Use `ad_campaigns` (`https://t.me/<bot>?start=ad_<code>`) with **exactly one unique code per allowed source/placement**:
+    - Own channel `@arcvpn1` post/pin: `ad_tg_own_channel_202612` (`entry_bonus_days=0`, `payment_bonus_days=0`)
+    - Website / Arccnet Tools organic: `ad_site_organic_202612`
+    - Paid Telegram placements: `ad_tg_seed_01`, `ad_tg_seed_02`, ... (never reuse across channels!)
+    - Personal referrals: existing `ref_<code>` (exclusive `referral` channel in `db_acquisition.py`)
+- **First-month acquisition budget formula & 15 000 ₽/mo revenue bridge**:
+  - **Inputs to read live from `/api/admin/expenses` before allocating spend** (not fabricated here): `cash_balance_rub`, `month_expenses_rub` (all active VPS + CDN + tools; only partial costs like Moscow `250 ₽` and NL dhost `300 ₽` exist in repo inventory), and `unearned_prepaid_rub` (remaining multi-month obligations for 3m/6m/12m orders).
+  - **Budget guardrail formula**:
+    - `Reserve_Rub = max(unearned_prepaid_rub, 2 * month_expenses_rub)`
+    - `Surplus_Rub = max(0, cash_balance_rub - month_expenses_rub - Reserve_Rub)`
+    - `Month1_Ad_Budget = min(0.5 * Surplus_Rub, owner_approved_cap)`
+    - Release in 3 gated tranches (`25%` micro-tests across 3–4 sources → `25%` double-down only on sources with `CAC <= 145–220 ₽` per first buyer → `50%` scale winners; pause any source with `0` paid users after `2×` target CAC).
+  - **Path to 15 000 ₽/month recognized revenue**:
+    - At `145 ₽` monthly Standard anchor: `15 000 / 145 ≈ 104` active paying subscribers (`~111` at `135 ₽` blended ARPU; `~94` at `160 ₽` with Family/addons).
+    - From ~19–25 active paid baseline (2026-11-09 handoff: 19 paid), net gap is `+80..85` active paying subscribers.
+    - Renewal-rate sensitivity to sustain `104` active paid:
+      - At `70%` monthly renewal (`30%` churn): need `~31` new first buyers/month (`~155` connected trials at `20%` conv, or `~124` at `25%` conv).
+      - At `80%` monthly renewal (`20%` churn): need `~21` new first buyers/month (`~105` connected trials at `20%` conv, or `~84` at `25%` conv).
+    - Channel mix target: organic/referral (`15–25%` of new buyers at `0 ₽` cash CAC, boosting retention via `+5/+15` bonus days) + paid Telegram placements (`75–85%`, strictly bounded by `CAC <= 1.0–1.5 × Month1_ARPU`), multiplied by conversion lift from Stage 1 pre-expiry offer + validated discount/trial pilots.
+
+### Contract C — Post-10% Follow-Up Comparison (`15–20%`, Plan Only)
+- Run ONLY after Pilot 1 (`10%`) finishes its mature 14-day evaluation window.
+- Decision gate before designing 15–20%:
+  - If `10%` increases `first_paid_rate` AND `revenue_per_assigned_rub` ≥ `control` → run a clean new experiment (`experiment_key='first_purchase_std1m_15_20'`), fresh cohort of unassigned eligible users split 3 ways (`control` 0% vs `discount_15` 15% vs `discount_20` 20% on first monthly Standard, exact kopecks: `123,25 ₽` and `116,00 ₽` at `145 ₽`, same 72h window, single-use, no escalation).
+  - If `10%` lowers `revenue_per_assigned_rub` without meaningful volume lift → do NOT increase discounts; shift focus to Contract A (trial duration) and onboarding/connection activation.

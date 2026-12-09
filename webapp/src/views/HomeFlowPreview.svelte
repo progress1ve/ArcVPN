@@ -263,12 +263,29 @@
   $: purchaseLteGb = purchaseCustom ? customLteGb : Number(selectedPlan?.lte_quota_gb || 0)
   $: purchaseQuoteKey = `${selectedPlan?.id || 0}:${purchaseCustom ? `${purchaseDevices}:${purchaseLteGb}` : 'fixed'}`
   $: preExpiryOffer = account?.trial_pre_expiry_offer?.eligible ? account.trial_pre_expiry_offer : null
+  $: discountPilotOffer = account?.first_purchase_discount_offer?.active ? account.first_purchase_discount_offer : null
+  $: hasFirstPurchaseDiscount = Boolean(discountPilotOffer?.has_discount)
   $: serverStandardMonthlyPlan = plans.find((plan) => (plan.product_code || 'standard') === 'standard' && Number(plan.period_months) === 1) || null
   $: preExpiryPriceRub = Number(serverStandardMonthlyPlan?.price_rub || preExpiryOffer?.price_rub || 0)
+  $: discountBaseCents = Math.round(Number(serverStandardMonthlyPlan?.price_rub || 0) * 100) || Number(discountPilotOffer?.base_amount_cents || 0)
+  $: discountAmountCents = hasFirstPurchaseDiscount
+    ? Math.min(Math.max(0, discountBaseCents - 100), Math.round(discountBaseCents * Number(discountPilotOffer?.discount_percent || 0) / 100))
+    : 0
+  $: discountFinalCents = Math.max(0, discountBaseCents - discountAmountCents)
   $: preExpiryButtonText = preExpiryPriceRub > 0
     ? `Продлить на месяц за ${preExpiryPriceRub} ₽`
     : (preExpiryOffer?.button_text || '')
   $: preExpirySubtext = preExpiryOffer?.subtext || 'Оставшиеся дни триала сохранятся. Подписка добавит 30 дней к текущему сроку'
+  $: homeOfferActive = Boolean(preExpiryOffer || discountPilotOffer)
+  $: homeOfferButtonText = hasFirstPurchaseDiscount && discountFinalCents > 0
+    ? `Продлить на месяц за ${rubFromCents(discountFinalCents)}`
+    : (preExpiryButtonText || (discountPilotOffer && discountBaseCents > 0 ? `Продлить на месяц за ${rubFromCents(discountBaseCents)}` : discountPilotOffer?.button_text || ''))
+  $: homeOfferSubtext = discountPilotOffer?.subtext || preExpirySubtext
+  $: discountAppliesToSelection = hasFirstPurchaseDiscount
+    && !purchaseCustom
+    && Boolean(selectedPlan)
+    && Number(selectedPlan.id) === Number(discountPilotOffer?.tariff_id)
+    && !(promoQuote && promoQuote.quote_key === purchaseQuoteKey)
   $: preExpiryOrderActive = Boolean(paymentOrderId) || paymentState !== 'idle'
   $: preExpiryLoading = preExpiryFlowActive && !preExpiryOrderActive && (accountLoading || $tariffs.loading)
   $: preExpiryConfirmed = preExpiryFlowActive && !preExpiryLoading && Boolean(preExpiryOffer) && Boolean(serverStandardMonthlyPlan) && Number(serverStandardMonthlyPlan.id) === Number(preExpiryOffer.tariff_id)
@@ -290,6 +307,11 @@
   $: purchaseTotalRub = promoQuote && promoQuote.quote_key === purchaseQuoteKey
     ? Number(promoQuote.final_amount_rub)
     : purchaseBaseRub
+  $: purchaseTotalCents = promoQuote && promoQuote.quote_key === purchaseQuoteKey
+    ? Math.round(Number(promoQuote.final_amount_rub) * 100)
+    : discountAppliesToSelection
+      ? discountFinalCents
+      : Math.round(purchaseBaseRub * 100)
   $: purchaseMonthlyRub = Math.round(purchaseTotalRub / purchaseMonths)
   $: addonTotalRub = ({5:20,15:35,30:60,45:90,75:175,115:290}[addonLteGb] || 0) + addonDevices * 25
   $: addonDeviceMax = Math.max(0, 15 - deviceLimit)
@@ -638,11 +660,18 @@
     paymentMessage = ''
     try {
       const createPayment = method === 'card' ? createCardPayment : createSbpPayment
-      const offerContext = preExpiryFlowActive && preExpiryConfirmed
-        ? { offerCode: preExpiryOffer.offer_code, offerVpnKeyId: preExpiryOffer.vpn_key_id }
-        : null
-      if (preExpiryFlowActive && !offerContext) return
-      const result = await createPayment(plan.id, purchaseDevices, purchaseLteGb, promoCode.trim(), method === 'card' && autoRenew, purchaseCustom, offerContext)
+      const offerContextParts = {
+        ...(preExpiryFlowActive && preExpiryConfirmed
+          ? { offerCode: preExpiryOffer.offer_code, offerVpnKeyId: preExpiryOffer.vpn_key_id }
+          : {}),
+        ...(discountAppliesToSelection
+          ? { discountOfferCode: discountPilotOffer.offer_code }
+          : {}),
+      }
+      const offerContext = Object.keys(offerContextParts).length ? offerContextParts : null
+      if (preExpiryFlowActive && !offerContext?.offerCode) return
+      const effectivePromoCode = discountAppliesToSelection ? '' : promoCode.trim()
+      const result = await createPayment(plan.id, purchaseDevices, purchaseLteGb, effectivePromoCode, method === 'card' && autoRenew, purchaseCustom, offerContext)
       paymentKind = 'subscription'
       paymentOrderId = result.order_id
       paymentConfirmationUrl = result.confirmation_url
@@ -947,8 +976,12 @@
   function openPreExpiryOffer() {
     haptic('light')
     preExpiryUnavailableMessage = ''
-    trackTrialPreExpiryEvent('clicked', 'webapp')
-    preExpiryFlowActive = true
+    if (preExpiryOffer) {
+      trackTrialPreExpiryEvent('clicked', 'webapp')
+      preExpiryFlowActive = true
+    } else {
+      preExpiryFlowActive = false
+    }
     selectedProduct = 'standard'
     requestedPlanMonths = 1
     purchaseCustom = false
@@ -1092,6 +1125,18 @@
 
   function rub(value) {
     return `${Math.round(Number(value) || 0).toLocaleString('ru-RU')} ₽`
+  }
+
+  function rubFromCents(cents) {
+    const value = Math.round(Number(cents) || 0)
+    const rubPart = Math.trunc(value / 100)
+    const kopPart = Math.abs(value % 100)
+    if (kopPart === 0) return `${rubPart.toLocaleString('ru-RU')} ₽`
+    return `${rubPart.toLocaleString('ru-RU')},${String(kopPart).padStart(2, '0')} ₽`
+  }
+
+  function isDiscountPlan(plan, discountActive, discountTariffId) {
+    return Boolean(discountActive && plan && Number(plan.id) === Number(discountTariffId))
   }
 
   function openConnect() {
@@ -1306,6 +1351,15 @@
       trackTrialPreExpiryEvent('clicked', 'telegram')
       pageUrl.searchParams.delete('offer_entry')
       window.history.replaceState({}, '', `${pageUrl.pathname}${pageUrl.search}${pageUrl.hash}`)
+    } else if (offerEntry === 'first_purchase_discount_10' || offerEntry === 'first_purchase_discount_10_reminder') {
+      preExpiryUnavailableMessage = ''
+      preExpiryFlowActive = false
+      selectedProduct = 'standard'
+      requestedPlanMonths = 1
+      purchaseCustom = false
+      purchaseOpen = true
+      pageUrl.searchParams.delete('offer_entry')
+      window.history.replaceState({}, '', `${pageUrl.pathname}${pageUrl.search}${pageUrl.hash}`)
     }
     if (pageUrl.searchParams.get('offer') === 'trial_winback') {
       selectedProduct = 'standard'
@@ -1469,11 +1523,16 @@
                 <button class="plan-arrow previous" aria-label="Предыдущий период" disabled={productPlans.findIndex((plan) => plan.id === selectedPlanId) <= 0} on:click={() => movePlan(-1)}><ArcIcon name="back" size={22} weight="bold" /></button>
                 <div class="plan-strip" bind:this={planStrip} aria-label="Выбор тарифа">
                   {#each productPlans as plan, planIndex}
+                    {@const planHasDiscount = isDiscountPlan(plan, hasFirstPurchaseDiscount, discountPilotOffer?.tariff_id)}
                     <button class="plan-card" data-plan-index={planIndex} class:active={selectedPlanId === plan.id} aria-pressed={selectedPlanId === plan.id} on:click={() => choosePlan(plan.id)}>
                       <span class="plan-term">{planPeriod(plan)}</span>
-                      <em class="plan-badge" class:empty={!planBadge(plan)} aria-hidden={!planBadge(plan)}>{planBadge(plan) || " "}</em>
-                      <strong><span class="plan-money">{rub(planMonthly(plan))}</span><b>/ мес</b></strong>
-                      <small>Всего <span class="plan-money">{rub(plan.price_rub)}</span></small>
+                      <em class="plan-badge" class:empty={!planHasDiscount && !planBadge(plan)} aria-hidden={!planHasDiscount && !planBadge(plan)}>{planHasDiscount ? `−${discountPilotOffer.discount_percent}%` : (planBadge(plan) || " ")}</em>
+                      <strong><span class="plan-money">{planHasDiscount ? rubFromCents(discountFinalCents) : rub(planMonthly(plan))}</span><b>/ мес</b></strong>
+                      {#if planHasDiscount}
+                        <small>Вместо <del class="plan-money">{rubFromCents(discountBaseCents)}</del></small>
+                      {:else}
+                        <small>Всего <span class="plan-money">{rub(plan.price_rub)}</span></small>
+                      {/if}
                       {#if selectedPlanId === plan.id}<i><ArcIcon name="check" size={15} weight="bold" /></i>{/if}
                     </button>
                   {/each}
@@ -1496,6 +1555,11 @@
 
           {#if !preExpiryLoading && !preExpiryBlocked}
             <section class="purchase-total">
+            {#if discountAppliesToSelection}
+              <p class="discount-offer-note" data-testid="first-purchase-discount-note">
+                Скидка {discountPilotOffer.discount_percent}% (вместо {rubFromCents(discountBaseCents)}) действует до {discountPilotOffer.expires_at_msk}. Не суммируется с промокодами.
+              </p>
+            {/if}
             {#if paymentState !== 'idle'}
               <div class="payment-state" class:success={paymentState === 'success'} class:canceled={paymentState === 'canceled'} class:review={paymentState === 'review'} role="status" aria-live="polite">
                 <span class="payment-state-icon">
@@ -1512,7 +1576,7 @@
             {/if}
             <button disabled={!selectedPlan || paymentBusy || paymentChecking} on:click={purchaseAction}>
               <span>{paymentBusy || paymentChecking ? 'Подождите…' : paymentState === 'success' ? 'Вернуться в ArcVPN' : paymentState === 'review' ? 'Написать в поддержку' : paymentState === 'awaiting' ? 'Открыть СБП снова' : paymentState === 'canceled' ? 'Создать новый платёж' : 'Выбрать способ оплаты'}</span>
-              {#if paymentState === 'idle' || paymentState === 'canceled'}<strong>{rub(purchaseTotalRub)}</strong>{/if}
+              {#if paymentState === 'idle' || paymentState === 'canceled'}<strong>{rubFromCents(purchaseTotalCents)}</strong>{/if}
             </button>
             {#if paymentOrderId && paymentState === 'awaiting'}<button class="payment-check" disabled={paymentChecking} on:click={() => checkPayment(false)}>Проверить сейчас</button>{/if}
             {#if paymentState === 'idle' && paymentMessage}<p class="purchase-error" role="alert">{paymentMessage}</p>{/if}
@@ -1530,7 +1594,7 @@
                 <div class="promo-field"><ArcIcon name="gift" size={20}/><input aria-label="Промокод" bind:value={promoCode} on:input={editPromo} maxlength="32" placeholder="Промокод" autocomplete="off"/><button disabled={promoBusy || !promoCode.trim()} on:click={applyPromocode}>{promoBusy ? 'Проверяем…' : 'Применить'}</button></div>
                 {#if promoMessage}<p class:success={Boolean(promoQuote)} class="promo-message" role={promoQuote ? 'status' : 'alert'}>{promoMessage}</p>{/if}
                 <button class="autorenew" aria-pressed={autoRenew} on:click={() => autoRenew=!autoRenew}><i class:checked={autoRenew}>{#if autoRenew}<ArcIcon name="check" size={15} weight="bold" />{/if}</i><span><b>Автопродление</b><small>{autoRenew ? (selectedPaymentMethod==='sbp' ? 'Счёт СБП сохранится, отключить можно в настройках' : 'Карта сохранится, отключить можно в настройках') : 'Способ оплаты не будет сохранён'}</small></span></button>
-                <button class="method-confirm" disabled={paymentBusy} on:click={confirmPaymentMethod}>Оплатить {selectedPaymentMethod==='sbp'?'через СБП':'картой'} · {rub(purchaseTotalRub)}</button>
+                <button class="method-confirm" disabled={paymentBusy} on:click={confirmPaymentMethod}>Оплатить {selectedPaymentMethod==='sbp'?'через СБП':'картой'} · {rubFromCents(purchaseTotalCents)}</button>
                 <p>Оплачивая, вы принимаете <a href="/legal/user-agreement" target="_blank">Пользовательское соглашение</a></p>
               </section>
             </div>
@@ -1667,13 +1731,13 @@
           {#if preExpiryUnavailableMessage}
             <p class="form-message" role="alert" data-testid="trial-pre-expiry-unavailable">{preExpiryUnavailableMessage}</p>
           {/if}
-          {#if preExpiryOffer && preExpiryButtonText}
+          {#if homeOfferActive && homeOfferButtonText}
             <div class="trial-pre-expiry-offer" data-testid="trial-pre-expiry-offer">
               <button class="trial-pre-expiry-btn" type="button" on:click={openPreExpiryOffer}>
-                <span>{preExpiryButtonText}</span>
+                <span>{homeOfferButtonText}</span>
                 <i><ArcIcon name="arrow" size={18} weight="bold" /></i>
               </button>
-              <p class="trial-pre-expiry-note">{preExpirySubtext}</p>
+              <p class="trial-pre-expiry-note">{homeOfferSubtext}</p>
             </div>
           {/if}
 
@@ -2249,6 +2313,8 @@
   .trial-pre-expiry-btn:focus-visible{outline:2px solid #fff;outline-offset:2px}
   .trial-pre-expiry-btn>i{display:grid;place-items:center;width:30px;height:30px;flex-shrink:0;border-radius:50%;color:#98d9ff;background:#07111b}
   .trial-pre-expiry-note{margin:0;padding:0 4px;color:#a8bccd;font-size:12px;line-height:1.45;text-align:left}
+  .discount-offer-note{margin:0 0 10px!important;color:#a8d7f5!important;font-size:12px!important;line-height:1.45;text-align:left!important}
+  .plan-card del{color:#8fa2b5;text-decoration:line-through}
   .pre-expiry-gate{display:flex;flex-direction:column;gap:14px;margin-top:20px;padding:22px 20px;border:1px solid rgba(157,218,255,.16);border-radius:22px;background:rgba(15,27,40,.86);color:#e9f4fc}
   .pre-expiry-gate strong{display:block;font-size:16px;font-weight:800}
   .pre-expiry-gate p{margin:6px 0 0;color:#9eb3c6;font-size:13px;line-height:1.45}

@@ -28,7 +28,7 @@ def _add_column(conn: sqlite3.Connection, table: str, column_def: str) -> None:
 
 
 # Текущая версия схемы БД
-LATEST_VERSION = 78
+LATEST_VERSION = 79
 
 
 def get_current_version() -> int:
@@ -2690,6 +2690,12 @@ def migration_78(conn):
     create_schema(conn)
 
 
+def migration_79(conn):
+    """Add default-off first-purchase 10% discount A/B pilot schema and kopeck discount column."""
+    from database.db_first_purchase_discount import create_schema
+    create_schema(conn)
+
+
 MIGRATIONS = {
     1: migration_1,
     2: migration_2,
@@ -2769,6 +2775,7 @@ MIGRATIONS = {
     76: migration_76,
     77: migration_77,
     78: migration_78,
+    79: migration_79,
 }
 
 

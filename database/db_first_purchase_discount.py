@@ -1,0 +1,836 @@
+"""First-purchase 10% discount A/B pilot for monthly Standard.
+
+Disabled by default via settings:
+- trial_price_pilot_enabled ('0'): master switch (off => no assignments, no price changes)
+- trial_price_pilot_enroll_new ('0'): enrollment switch (off while enabled => no new assignments;
+  already-assigned users keep their original 72-hour window)
+- trial_price_pilot_reminder_enabled ('0'): 24h-before-expiry Telegram reminder switch (max 1)
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal, ROUND_HALF_UP
+from typing import Any, Optional
+
+from .connection import get_db
+from .db_trial_pre_expiry import (
+    MAX_REMAINING_SECONDS,
+    OFFER_SUBTEXT as BASE_PRE_EXPIRY_SUBTEXT,
+    _format_utc,
+    _get_standard_monthly_tariff,
+    _has_active_friend_subscription,
+    _has_commercial_subscription_payment,
+    _parse_utc,
+    _resolve_trial_key,
+    _trial_key_has_confirmed_traffic,
+    _utc_now,
+)
+
+logger = logging.getLogger(__name__)
+
+EXPERIMENT_KEY = "first_purchase_std1m_10pct"
+OFFER_CODE = "first_purchase_discount_10"
+OFFER_ENTRY_REMINDER = "first_purchase_discount_10_reminder"
+
+VARIANT_CONTROL = "control"
+VARIANT_DISCOUNT_10 = "discount_10"
+DISCOUNT_PERCENT = 10
+OFFER_WINDOW_HOURS = 72
+REMINDER_LEAD_HOURS = 24
+
+SETTING_ENABLED = "trial_price_pilot_enabled"
+SETTING_ENROLL_NEW = "trial_price_pilot_enroll_new"
+SETTING_REMINDER_ENABLED = "trial_price_pilot_reminder_enabled"
+
+MSK = timezone(timedelta(hours=3))
+
+
+def create_schema(conn) -> None:
+    """Additive v79 schema: kopeck discount column, default-off flags, assignment table."""
+    payment_cols = {row[1] for row in conn.execute("PRAGMA table_info(payments)").fetchall()}
+    if "discount_cents" not in payment_cols:
+        conn.execute("ALTER TABLE payments ADD COLUMN discount_cents INTEGER NOT NULL DEFAULT 0")
+
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS first_purchase_discount_assignments (
+            user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+            experiment_key TEXT NOT NULL DEFAULT 'first_purchase_std1m_10pct',
+            variant TEXT NOT NULL CHECK(variant IN ('control', 'discount_10')),
+            discount_percent INTEGER NOT NULL DEFAULT 0 CHECK(discount_percent IN (0, 10)),
+            vpn_key_id INTEGER,
+            assigned_surface TEXT,
+            assigned_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            expires_at DATETIME NOT NULL,
+            claimed_order_id TEXT UNIQUE,
+            claimed_at DATETIME,
+            redeemed_order_id TEXT UNIQUE,
+            redeemed_at DATETIME,
+            reminder_attempt_at DATETIME,
+            reminder_sent_at DATETIME,
+            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS idx_fpd_variant_assigned
+            ON first_purchase_discount_assignments(variant, assigned_at)
+    """)
+    conn.execute("""
+        CREATE INDEX IF NOT EXISTS idx_fpd_expires_reminder
+            ON first_purchase_discount_assignments(variant, expires_at, reminder_attempt_at)
+    """)
+
+    has_settings = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'settings'"
+    ).fetchone()
+    if has_settings:
+        for key, value in (
+            (SETTING_ENABLED, "0"),
+            (SETTING_ENROLL_NEW, "0"),
+            (SETTING_REMINDER_ENABLED, "0"),
+        ):
+            conn.execute(
+                "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)",
+                (key, value),
+            )
+
+
+def _table_exists(conn, table_name: str) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+        (table_name,),
+    ).fetchone()
+    return bool(row)
+
+
+def _get_setting_conn(conn, key: str, default: str = "0") -> str:
+    if not _table_exists(conn, "settings"):
+        return default
+    row = conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    if not row or row["value"] is None:
+        return default
+    return str(row["value"]).strip()
+
+
+def is_pilot_enabled(conn=None) -> bool:
+    if conn is not None:
+        return _get_setting_conn(conn, SETTING_ENABLED, "0") == "1"
+    with get_db() as db_conn:
+        return _get_setting_conn(db_conn, SETTING_ENABLED, "0") == "1"
+
+
+def is_pilot_enrollment_enabled(conn=None) -> bool:
+    if conn is not None:
+        return is_pilot_enabled(conn) and _get_setting_conn(conn, SETTING_ENROLL_NEW, "0") == "1"
+    with get_db() as db_conn:
+        return is_pilot_enabled(db_conn) and _get_setting_conn(db_conn, SETTING_ENROLL_NEW, "0") == "1"
+
+
+def is_pilot_reminder_enabled(conn=None) -> bool:
+    if conn is not None:
+        return is_pilot_enabled(conn) and _get_setting_conn(conn, SETTING_REMINDER_ENABLED, "0") == "1"
+    with get_db() as db_conn:
+        return is_pilot_enabled(db_conn) and _get_setting_conn(db_conn, SETTING_REMINDER_ENABLED, "0") == "1"
+
+
+def assign_variant_for_user(user_id: int) -> str:
+    """Deterministic 50/50 split orthogonal to legacy user_id % 2 cohorts."""
+    digest = hashlib.sha256(f"{EXPERIMENT_KEY}:{int(user_id)}".encode("utf-8")).digest()
+    return VARIANT_DISCOUNT_10 if (digest[0] & 1) else VARIANT_CONTROL
+
+
+def compute_discounted_price_cents(base_amount_cents: int, discount_percent: int) -> tuple[int, int]:
+    """Compute (final_amount_cents, discount_cents) using exact Decimal kopeck math."""
+    base = int(base_amount_cents)
+    pct = int(discount_percent)
+    if base <= 0:
+        return 0, 0
+    if pct <= 0:
+        return base, 0
+    discount_cents = int(
+        (Decimal(base) * Decimal(pct) / Decimal(100)).quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+    )
+    discount_cents = max(0, min(max(0, base - 100), discount_cents))
+    return base - discount_cents, discount_cents
+
+
+def format_rub_from_cents(amount_cents: int) -> str:
+    """Format exact kopeck amount in Russian notation (e.g. 14500 -> '145 ₽', 13050 -> '130,50 ₽')."""
+    cents = int(amount_cents)
+    sign = "-" if cents < 0 else ""
+    rubles, kop = divmod(abs(cents), 100)
+    if kop == 0:
+        return f"{sign}{rubles} ₽"
+    return f"{sign}{rubles},{kop:02d} ₽"
+
+
+def format_msk_datetime(dt: datetime) -> str:
+    """Format an aware UTC datetime in Moscow time (UTC+3)."""
+    msk_dt = _utc_now(dt).astimezone(MSK)
+    return msk_dt.strftime("%d.%m.%Y в %H:%M МСК")
+
+
+def is_standard_monthly_tariff(tariff: Optional[dict[str, Any]]) -> bool:
+    """Check whether a tariff row is the active commercial monthly Standard plan."""
+    if not tariff:
+        return False
+    if not bool(tariff.get("is_active", 1)):
+        return False
+    code = str(tariff.get("product_code") or "").strip().lower()
+    if code != "standard":
+        return False
+    period = tariff.get("period_months")
+    if period is not None:
+        try:
+            if int(period) != 1:
+                return False
+        except (TypeError, ValueError):
+            return False
+    else:
+        try:
+            if int(tariff.get("duration_days") or 0) != 30:
+                return False
+        except (TypeError, ValueError):
+            return False
+    try:
+        return int(tariff.get("price_rub") or 0) > 0
+    except (TypeError, ValueError):
+        return False
+
+
+def _evaluate_enrollment_trial_key(
+    conn,
+    user: dict[str, Any],
+    keys: list[dict[str, Any]],
+    ref_now: datetime,
+) -> Optional[dict[str, Any]]:
+    """Use the exact Stage 1 connected pre-expiry trial target-group predicate."""
+    trial_key = _resolve_trial_key(conn, user, keys)
+    if not trial_key:
+        return None
+    if trial_key["panel_disabled_at"]:
+        return None
+    if not _trial_key_has_confirmed_traffic(user, trial_key, len(keys)):
+        return None
+    exp_dt = _parse_utc(trial_key["expires_at"])
+    if not exp_dt:
+        return None
+    remaining_seconds = (exp_dt - ref_now).total_seconds()
+    if remaining_seconds <= 0 or remaining_seconds > MAX_REMAINING_SECONDS:
+        return None
+    return trial_key
+
+
+def get_user_assignment(user_id: int) -> Optional[dict[str, Any]]:
+    """Read the persisted experiment assignment for a user without mutating state."""
+    with get_db() as conn:
+        if not _table_exists(conn, "first_purchase_discount_assignments"):
+            return None
+        row = conn.execute(
+            "SELECT * FROM first_purchase_discount_assignments WHERE user_id = ?",
+            (int(user_id),),
+        ).fetchone()
+        return dict(row) if row else None
+
+
+def get_first_purchase_discount_offer(
+    user_id: int,
+    *,
+    now: Optional[datetime] = None,
+    allow_assign: bool = True,
+    surface: Optional[str] = None,
+) -> Optional[dict[str, Any]]:
+    """Evaluate active pilot offer for a user, enrolling once when enabled."""
+    ref_now = _utc_now(now)
+    uid = int(user_id)
+
+    with get_db() as conn:
+        if not _table_exists(conn, "first_purchase_discount_assignments"):
+            return None
+        if not is_pilot_enabled(conn):
+            return None
+
+        user_row = conn.execute("""
+            SELECT id, is_banned, used_trial, normal_used_bytes, lte_used_bytes
+            FROM users
+            WHERE id = ?
+        """, (uid,)).fetchone()
+        if not user_row or user_row["is_banned"]:
+            return None
+        user = dict(user_row)
+        if _has_active_friend_subscription(conn, uid):
+            return None
+        if _has_commercial_subscription_payment(conn, uid):
+            return None
+
+        tariff = _get_standard_monthly_tariff(conn)
+        if not tariff:
+            return None
+
+        key_rows = conn.execute("""
+            SELECT id, tariff_id, expires_at, traffic_used, connect_notified, last_online_at, panel_disabled_at
+            FROM vpn_keys
+            WHERE user_id = ?
+            ORDER BY expires_at DESC, id DESC
+        """, (uid,)).fetchall()
+        keys = [dict(r) for r in key_rows]
+
+        assignment_row = conn.execute(
+            "SELECT * FROM first_purchase_discount_assignments WHERE user_id = ?",
+            (uid,),
+        ).fetchone()
+
+        if assignment_row is None:
+            if not allow_assign or not is_pilot_enrollment_enabled(conn):
+                return None
+            if not keys:
+                return None
+            trial_key = _evaluate_enrollment_trial_key(conn, user, keys, ref_now)
+            if not trial_key:
+                return None
+
+            variant = assign_variant_for_user(uid)
+            discount_percent = DISCOUNT_PERCENT if variant == VARIANT_DISCOUNT_10 else 0
+            assigned_sql = _format_utc(ref_now)
+            expires_sql = _format_utc(ref_now + timedelta(hours=OFFER_WINDOW_HOURS))
+
+            if not conn.in_transaction:
+                conn.execute("BEGIN IMMEDIATE")
+            conn.execute("""
+                INSERT OR IGNORE INTO first_purchase_discount_assignments (
+                    user_id, experiment_key, variant, discount_percent,
+                    vpn_key_id, assigned_surface, assigned_at, expires_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                uid,
+                EXPERIMENT_KEY,
+                variant,
+                discount_percent,
+                int(trial_key["id"]),
+                surface,
+                assigned_sql,
+                expires_sql,
+                assigned_sql,
+            ))
+            assignment_row = conn.execute(
+                "SELECT * FROM first_purchase_discount_assignments WHERE user_id = ?",
+                (uid,),
+            ).fetchone()
+            if assignment_row is None:
+                return None
+
+        assignment = dict(assignment_row)
+        if assignment.get("redeemed_order_id"):
+            return None
+
+        assigned_dt = _parse_utc(assignment.get("assigned_at"))
+        expires_dt = _parse_utc(assignment.get("expires_at"))
+        if not assigned_dt or not expires_dt:
+            return None
+        remaining_seconds = (expires_dt - ref_now).total_seconds()
+        if remaining_seconds <= 0:
+            return None
+
+        bound_key_id: Optional[int] = None
+        bound_key: Optional[dict[str, Any]] = None
+        if assignment.get("vpn_key_id") is not None:
+            for key in keys:
+                if int(key["id"]) == int(assignment["vpn_key_id"]) and int(key["tariff_id"] or 0) != 1:
+                    bound_key_id = int(key["id"])
+                    bound_key = key
+                    break
+
+        trial_still_active = False
+        if bound_key and not bound_key.get("panel_disabled_at"):
+            key_exp = _parse_utc(bound_key.get("expires_at"))
+            trial_still_active = bool(key_exp and key_exp > ref_now)
+
+        base_amount_cents = int(tariff["price_rub"]) * 100
+        discount_percent = int(assignment.get("discount_percent") or 0)
+        final_amount_cents, discount_cents = compute_discounted_price_cents(base_amount_cents, discount_percent)
+        has_discount = assignment["variant"] == VARIANT_DISCOUNT_10 and discount_percent > 0 and discount_cents > 0
+
+        base_formatted = format_rub_from_cents(base_amount_cents)
+        final_formatted = format_rub_from_cents(final_amount_cents)
+        discount_formatted = format_rub_from_cents(discount_cents)
+        expires_msk = format_msk_datetime(expires_dt)
+
+        if has_discount:
+            if trial_still_active:
+                subtext = (
+                    f"Скидка {discount_percent}% вместо {base_formatted} действует до {expires_msk}. "
+                    "Оставшиеся дни триала сохранятся."
+                )
+            else:
+                subtext = (
+                    f"Скидка {discount_percent}% вместо {base_formatted} на первый месяц «Стандарта» "
+                    f"действует до {expires_msk}."
+                )
+        else:
+            subtext = (
+                BASE_PRE_EXPIRY_SUBTEXT
+                if trial_still_active
+                else "Месячный тариф «Стандарт» — 30 дней доступа."
+            )
+
+        return {
+            "active": True,
+            "experiment_key": assignment["experiment_key"],
+            "variant": assignment["variant"],
+            "has_discount": has_discount,
+            "offer_code": OFFER_CODE if has_discount else None,
+            "discount_percent": discount_percent if has_discount else 0,
+            "tariff_id": int(tariff["id"]),
+            "product_code": "standard",
+            "period_months": 1,
+            "duration_days": int(tariff.get("duration_days") or 30),
+            "base_amount_cents": base_amount_cents,
+            "discount_cents": discount_cents if has_discount else 0,
+            "final_amount_cents": final_amount_cents,
+            "base_price_formatted": base_formatted,
+            "final_price_formatted": final_formatted,
+            "discount_formatted": discount_formatted if has_discount else "0 ₽",
+            "assigned_at_utc": _format_utc(assigned_dt),
+            "expires_at_utc": _format_utc(expires_dt),
+            "expires_at_unix": int(expires_dt.timestamp()),
+            "expires_at_msk": expires_msk,
+            "remaining_seconds": int(remaining_seconds),
+            "vpn_key_id": bound_key_id,
+            "claimed_order_id": assignment.get("claimed_order_id"),
+            "claim_pending": bool(assignment.get("claimed_order_id")),
+            "button_text": f"Продлить на месяц за {final_formatted}",
+            "subtext": subtext,
+        }
+
+
+def claim_discount_offer(
+    user_id: int,
+    order_id: str,
+    *,
+    discount_cents: int,
+    renewal_amount_cents: int,
+    renewal_period_days: int = 30,
+    now: Optional[datetime] = None,
+) -> bool:
+    """Atomically reserve the single 10% discount checkout for one pending order."""
+    ref_now = _utc_now(now)
+    uid = int(user_id)
+    now_sql = _format_utc(ref_now)
+
+    with get_db() as conn:
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
+        if not _table_exists(conn, "first_purchase_discount_assignments"):
+            return False
+        if not is_pilot_enabled(conn):
+            return False
+        if _has_commercial_subscription_payment(conn, uid):
+            return False
+
+        row = conn.execute(
+            "SELECT * FROM first_purchase_discount_assignments WHERE user_id = ?",
+            (uid,),
+        ).fetchone()
+        if not row:
+            return False
+        if row["variant"] != VARIANT_DISCOUNT_10 or int(row["discount_percent"] or 0) != DISCOUNT_PERCENT:
+            return False
+        if row["claimed_order_id"] is not None or row["redeemed_order_id"] is not None:
+            return False
+
+        expires_dt = _parse_utc(row["expires_at"])
+        if not expires_dt or ref_now >= expires_dt:
+            return False
+
+        cur = conn.execute("""
+            UPDATE first_purchase_discount_assignments
+            SET claimed_order_id = ?,
+                claimed_at = ?,
+                updated_at = ?
+            WHERE user_id = ?
+              AND variant = 'discount_10'
+              AND claimed_order_id IS NULL
+              AND redeemed_order_id IS NULL
+        """, (str(order_id), now_sql, now_sql, uid))
+        if cur.rowcount != 1:
+            return False
+
+        order_cur = conn.execute("""
+            UPDATE payments
+            SET offer_code = ?,
+                discount_cents = ?,
+                renewal_amount_cents = ?,
+                renewal_period_days = ?
+            WHERE order_id = ? AND user_id = ? AND status = 'pending'
+        """, (
+            OFFER_CODE,
+            max(0, int(discount_cents)),
+            max(0, int(renewal_amount_cents)),
+            max(1, int(renewal_period_days)),
+            str(order_id),
+            uid,
+        ))
+        if order_cur.rowcount != 1:
+            conn.execute("""
+                UPDATE first_purchase_discount_assignments
+                SET claimed_order_id = NULL, claimed_at = NULL, updated_at = ?
+                WHERE user_id = ? AND claimed_order_id = ? AND redeemed_order_id IS NULL
+            """, (now_sql, uid, str(order_id)))
+            return False
+        return True
+
+
+def release_discount_claim(user_id: int, order_id: str, *, now: Optional[datetime] = None) -> bool:
+    """Release an unpaid discount reservation without mutating general payments.status."""
+    ref_now = _utc_now(now)
+    now_sql = _format_utc(ref_now)
+    uid = int(user_id)
+
+    with get_db() as conn:
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
+        if not _table_exists(conn, "first_purchase_discount_assignments"):
+            return False
+        cur = conn.execute("""
+            UPDATE first_purchase_discount_assignments
+            SET claimed_order_id = NULL,
+                claimed_at = NULL,
+                updated_at = ?
+            WHERE user_id = ?
+              AND claimed_order_id = ?
+              AND redeemed_order_id IS NULL
+              AND NOT EXISTS (
+                  SELECT 1 FROM payments p
+                  WHERE p.order_id = ? AND p.status IN ('paid', 'succeeded')
+              )
+        """, (now_sql, uid, str(order_id), str(order_id)))
+        return cur.rowcount == 1
+
+
+def mark_discount_order_redeemed(user_id: int, order_id: str, *, now: Optional[datetime] = None) -> bool:
+    """Idempotently seal a user's single discount redemption on confirmed payment."""
+    ref_now = _utc_now(now)
+    now_sql = _format_utc(ref_now)
+    uid = int(user_id)
+
+    with get_db() as conn:
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
+        if not _table_exists(conn, "first_purchase_discount_assignments"):
+            return False
+        cur = conn.execute("""
+            UPDATE first_purchase_discount_assignments
+            SET redeemed_order_id = ?,
+                redeemed_at = COALESCE(redeemed_at, ?),
+                claimed_order_id = ?,
+                updated_at = ?
+            WHERE user_id = ?
+              AND variant = 'discount_10'
+              AND (redeemed_order_id IS NULL OR redeemed_order_id = ?)
+        """, (str(order_id), now_sql, str(order_id), now_sql, uid, str(order_id)))
+        return cur.rowcount == 1
+
+
+def scan_and_assign_discount_pilot_users(*, now: Optional[datetime] = None) -> int:
+    """Enroll currently eligible pre-expiry trial users so non-cabinet visitors enter the A/B denominator."""
+    ref_now = _utc_now(now)
+    with get_db() as conn:
+        if not _table_exists(conn, "first_purchase_discount_assignments"):
+            return 0
+        if not is_pilot_enrollment_enabled(conn):
+            return 0
+        candidates = conn.execute("""
+            SELECT DISTINCT u.id
+            FROM users u
+            JOIN vpn_keys vk ON vk.user_id = u.id
+            WHERE COALESCE(u.is_banned, 0) = 0
+              AND vk.panel_disabled_at IS NULL
+              AND vk.expires_at IS NOT NULL
+              AND (
+                  u.used_trial = 1
+                  OR EXISTS (
+                      SELECT 1 FROM trial_entitlements te
+                      WHERE te.user_id = u.id AND te.status IN ('active', 'activated')
+                  )
+              )
+              AND NOT EXISTS (
+                  SELECT 1 FROM first_purchase_discount_assignments a
+                  WHERE a.user_id = u.id
+              )
+        """).fetchall()
+
+    assigned = 0
+    for row in candidates:
+        uid = int(row["id"])
+        try:
+            before = get_user_assignment(uid)
+            if before is not None:
+                continue
+            offer = get_first_purchase_discount_offer(
+                uid,
+                now=ref_now,
+                allow_assign=True,
+                surface="background_scan",
+            )
+            if offer is not None:
+                assigned += 1
+        except Exception:
+            logger.warning("Discount pilot scan failed for user=%s", uid, exc_info=True)
+    return assigned
+
+
+def claim_due_discount_reminders(*, now: Optional[datetime] = None, limit: int = 25) -> list[dict[str, Any]]:
+    """Atomically claim at most one 24h-before-expiry reminder per active discount_10 user."""
+    ref_now = _utc_now(now)
+    now_sql = _format_utc(ref_now)
+    safe_limit = max(1, min(int(limit), 100))
+
+    with get_db() as conn:
+        if not _table_exists(conn, "first_purchase_discount_assignments"):
+            return []
+        if not is_pilot_reminder_enabled(conn):
+            return []
+        tariff = _get_standard_monthly_tariff(conn)
+        if not tariff:
+            return []
+
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
+
+        has_blocked = _table_exists(conn, "lifecycle_delivery_blocked")
+        blocked_clause = (
+            "AND NOT EXISTS (SELECT 1 FROM lifecycle_delivery_blocked b "
+            "WHERE b.user_id = u.id AND b.telegram_id = u.telegram_id)"
+            if has_blocked
+            else ""
+        )
+        rows = conn.execute(f"""
+            SELECT a.user_id, a.discount_percent, a.expires_at, u.telegram_id
+            FROM first_purchase_discount_assignments a
+            JOIN users u ON u.id = a.user_id
+            WHERE a.variant = 'discount_10'
+              AND a.discount_percent = 10
+              AND a.claimed_order_id IS NULL
+              AND a.redeemed_order_id IS NULL
+              AND a.reminder_attempt_at IS NULL
+              AND a.reminder_sent_at IS NULL
+              AND COALESCE(u.is_banned, 0) = 0
+              AND u.telegram_id IS NOT NULL
+              AND u.telegram_id > 0
+              {blocked_clause}
+            ORDER BY a.expires_at ASC, a.user_id ASC
+        """).fetchall()
+
+        base_amount_cents = int(tariff["price_rub"]) * 100
+        claimed: list[dict[str, Any]] = []
+        for row in rows:
+            if len(claimed) >= safe_limit:
+                break
+            uid = int(row["user_id"])
+            expires_dt = _parse_utc(row["expires_at"])
+            if not expires_dt:
+                continue
+            remaining_seconds = (expires_dt - ref_now).total_seconds()
+            if remaining_seconds <= 0 or remaining_seconds > REMINDER_LEAD_HOURS * 3600:
+                continue
+            if _has_active_friend_subscription(conn, uid):
+                continue
+            if _has_commercial_subscription_payment(conn, uid):
+                continue
+
+            cur = conn.execute("""
+                UPDATE first_purchase_discount_assignments
+                SET reminder_attempt_at = ?,
+                    updated_at = ?
+                WHERE user_id = ?
+                  AND reminder_attempt_at IS NULL
+                  AND reminder_sent_at IS NULL
+                  AND redeemed_order_id IS NULL
+                  AND claimed_order_id IS NULL
+            """, (now_sql, now_sql, uid))
+            if cur.rowcount != 1:
+                continue
+
+            pct = int(row["discount_percent"] or DISCOUNT_PERCENT)
+            final_cents, discount_cents = compute_discounted_price_cents(base_amount_cents, pct)
+            claimed.append({
+                "user_id": uid,
+                "telegram_id": int(row["telegram_id"]),
+                "discount_percent": pct,
+                "base_amount_cents": base_amount_cents,
+                "discount_cents": discount_cents,
+                "final_amount_cents": final_cents,
+                "base_price_formatted": format_rub_from_cents(base_amount_cents),
+                "final_price_formatted": format_rub_from_cents(final_cents),
+                "expires_at_utc": _format_utc(expires_dt),
+                "expires_at_msk": format_msk_datetime(expires_dt),
+            })
+        return claimed
+
+
+def mark_discount_reminder_sent(user_id: int, *, now: Optional[datetime] = None) -> bool:
+    """Mark a claimed reminder as successfully delivered to Telegram."""
+    ref_now = _utc_now(now)
+    now_sql = _format_utc(ref_now)
+    with get_db() as conn:
+        if not _table_exists(conn, "first_purchase_discount_assignments"):
+            return False
+        cur = conn.execute("""
+            UPDATE first_purchase_discount_assignments
+            SET reminder_sent_at = ?,
+                updated_at = ?
+            WHERE user_id = ? AND reminder_sent_at IS NULL
+        """, (now_sql, now_sql, int(user_id)))
+        return cur.rowcount == 1
+
+
+def _empty_bucket() -> dict[str, Any]:
+    return {
+        "assigned_users": 0,
+        "immature_assigned_users": 0,
+        "first_paid_users": 0,
+        "discounted_first_paid_users": 0,
+        "first_paid_revenue_cents": 0,
+        "reminders_sent": 0,
+    }
+
+
+def _finalize_bucket(raw: dict[str, Any]) -> dict[str, Any]:
+    denom = int(raw["assigned_users"])
+    paid = int(raw["first_paid_users"])
+    rev_cents = int(raw["first_paid_revenue_cents"])
+    rev_rub = round(rev_cents / 100.0, 2)
+    return {
+        "assigned_users": denom,
+        "immature_assigned_users": int(raw["immature_assigned_users"]),
+        "first_paid_users": paid,
+        "discounted_first_paid_users": int(raw["discounted_first_paid_users"]),
+        "first_paid_rate": round(paid / denom, 4) if denom else None,
+        "first_paid_revenue_cents": rev_cents,
+        "first_paid_revenue_rub": rev_rub,
+        "revenue_per_assigned_cents": round(rev_cents / denom) if denom else None,
+        "revenue_per_assigned_rub": round(rev_cents / 100.0 / denom, 2) if denom else None,
+        "reminders_sent": int(raw["reminders_sent"]),
+    }
+
+
+def get_first_purchase_discount_metrics(
+    *,
+    window_days: int = 14,
+    now: Optional[datetime] = None,
+) -> dict[str, Any]:
+    """Compute completed 14-day metrics across all assigned users and by A/B group."""
+    ref_now = _utc_now(now)
+    safe_window = max(1, int(window_days))
+    cutoff = ref_now - timedelta(days=safe_window)
+
+    overall_raw = _empty_bucket()
+    groups_raw = {
+        VARIANT_CONTROL: _empty_bucket(),
+        VARIANT_DISCOUNT_10: _empty_bucket(),
+    }
+
+    with get_db() as conn:
+        if _table_exists(conn, "first_purchase_discount_assignments"):
+            rows = conn.execute("""
+                SELECT user_id, variant, assigned_at, reminder_sent_at
+                FROM first_purchase_discount_assignments
+                ORDER BY assigned_at ASC, user_id ASC
+            """).fetchall()
+
+            for row in rows:
+                variant = str(row["variant"])
+                if variant not in groups_raw:
+                    continue
+                assigned_dt = _parse_utc(row["assigned_at"])
+                if not assigned_dt:
+                    continue
+                if assigned_dt > cutoff:
+                    overall_raw["immature_assigned_users"] += 1
+                    groups_raw[variant]["immature_assigned_users"] += 1
+                    continue
+
+                uid = int(row["user_id"])
+                overall_raw["assigned_users"] += 1
+                groups_raw[variant]["assigned_users"] += 1
+
+                if row["reminder_sent_at"]:
+                    rem_dt = _parse_utc(row["reminder_sent_at"])
+                    if rem_dt and assigned_dt <= rem_dt <= assigned_dt + timedelta(days=safe_window):
+                        overall_raw["reminders_sent"] += 1
+                        groups_raw[variant]["reminders_sent"] += 1
+
+                pay = conn.execute("""
+                    SELECT amount_cents, paid_at, offer_code
+                    FROM payments
+                    WHERE user_id = ?
+                      AND status IN ('paid', 'succeeded')
+                      AND operation_type IN ('new', 'renew', 'upgrade')
+                      AND addon_kind IS NULL
+                      AND COALESCE(payment_type, '') NOT IN ('trial', 'demo')
+                      AND COALESCE(offer_code, '') != 'email_paid_trial'
+                      AND paid_at IS NOT NULL
+                    ORDER BY paid_at ASC, id ASC
+                    LIMIT 1
+                """, (uid,)).fetchone()
+                if pay:
+                    paid_dt = _parse_utc(pay["paid_at"])
+                    if paid_dt and assigned_dt <= paid_dt <= assigned_dt + timedelta(days=safe_window):
+                        cents = int(pay["amount_cents"] or 0)
+                        is_disc = str(pay["offer_code"] or "") == OFFER_CODE
+                        for bucket in (overall_raw, groups_raw[variant]):
+                            bucket["first_paid_users"] += 1
+                            bucket["first_paid_revenue_cents"] += cents
+                            if is_disc:
+                                bucket["discounted_first_paid_users"] += 1
+
+    return {
+        "experiment_key": EXPERIMENT_KEY,
+        "window_days": safe_window,
+        "evaluated_at_utc": _format_utc(ref_now),
+        "evaluated_at_msk": format_msk_datetime(ref_now),
+        "completed_window_cutoff_utc": _format_utc(cutoff),
+        "completed_window_cutoff_msk": format_msk_datetime(cutoff),
+        "overall": _finalize_bucket(overall_raw),
+        "groups": {
+            VARIANT_CONTROL: _finalize_bucket(groups_raw[VARIANT_CONTROL]),
+            VARIANT_DISCOUNT_10: _finalize_bucket(groups_raw[VARIANT_DISCOUNT_10]),
+        },
+    }
+
+
+__all__ = [
+    "DISCOUNT_PERCENT",
+    "EXPERIMENT_KEY",
+    "MSK",
+    "OFFER_CODE",
+    "OFFER_ENTRY_REMINDER",
+    "OFFER_WINDOW_HOURS",
+    "REMINDER_LEAD_HOURS",
+    "SETTING_ENABLED",
+    "SETTING_ENROLL_NEW",
+    "SETTING_REMINDER_ENABLED",
+    "VARIANT_CONTROL",
+    "VARIANT_DISCOUNT_10",
+    "assign_variant_for_user",
+    "claim_discount_offer",
+    "claim_due_discount_reminders",
+    "compute_discounted_price_cents",
+    "create_schema",
+    "format_msk_datetime",
+    "format_rub_from_cents",
+    "get_first_purchase_discount_metrics",
+    "get_first_purchase_discount_offer",
+    "get_user_assignment",
+    "is_pilot_enabled",
+    "is_pilot_enrollment_enabled",
+    "is_pilot_reminder_enabled",
+    "is_standard_monthly_tariff",
+    "mark_discount_order_redeemed",
+    "mark_discount_reminder_sent",
+    "release_discount_claim",
+    "scan_and_assign_discount_pilot_users",
+]
