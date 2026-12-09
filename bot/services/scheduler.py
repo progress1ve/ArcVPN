@@ -108,12 +108,23 @@ async def run_fleet_alert_scheduler(bot: Bot) -> None:
 async def _send_lifecycle_batch(bot: Bot) -> None:
     """Send each lifecycle message once; database uniqueness prevents duplicates."""
     from database.connection import get_db
+    from database.db_first_purchase_discount import SEQUENCE_EXPERIMENT_KEY, is_sequence_enabled
     from bot.handlers.user.lifecycle import RATING_MESSAGE, WINBACK_MESSAGE, rating_keyboard
 
     with get_db() as conn:
         conn.execute("""CREATE TABLE IF NOT EXISTS lifecycle_delivery_blocked (
             user_id INTEGER PRIMARY KEY, telegram_id INTEGER NOT NULL,
             blocked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+        has_fpd = bool(conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='first_purchase_discount_assignments'"
+        ).fetchone())
+        seq_exclude_clause = (
+            "AND NOT EXISTS (SELECT 1 FROM first_purchase_discount_assignments fpd "
+            "WHERE fpd.user_id = u.id AND fpd.experiment_key = ?)"
+            if has_fpd
+            else ""
+        )
+        seq_params = (SEQUENCE_EXPERIMENT_KEY,) if has_fpd else ()
         rating_users = conn.execute("""
             SELECT u.id, u.telegram_id FROM users u
             JOIN trial_entitlements te ON te.user_id = u.id
@@ -127,59 +138,66 @@ async def _send_lifecycle_batch(bot: Bot) -> None:
             AND NOT EXISTS (SELECT 1 FROM lifecycle_delivery_blocked b WHERE b.user_id=u.id AND b.telegram_id=u.telegram_id)
             LIMIT 25
         """).fetchall()
-        winback_users = conn.execute("""
-            SELECT u.id, u.telegram_id FROM users u
-            WHERE u.created_at >= COALESCE((SELECT value FROM settings WHERE key='lifecycle_eligible_after'), datetime('now'))
-              AND EXISTS (
-                SELECT 1 FROM vpn_keys vk WHERE vk.user_id=u.id
-                AND vk.expires_at BETWEEN datetime('now', '-10 days') AND datetime('now', '-2 days')
-            )
-              AND NOT EXISTS (SELECT 1 FROM vpn_keys active WHERE active.user_id=u.id AND active.expires_at > datetime('now'))
-              AND NOT EXISTS (SELECT 1 FROM lifecycle_events le WHERE le.user_id=u.id AND le.event_key='expired_winback')
-              AND NOT (u.id % 2 = 0
-                AND EXISTS (SELECT 1 FROM trial_entitlements te WHERE te.user_id=u.id)
-                AND EXISTS (SELECT 1 FROM vpn_keys vk JOIN trial_entitlements te ON te.vpn_key_id=vk.id
-                    WHERE te.user_id=u.id AND vk.last_online_at IS NOT NULL)
-                AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.user_id=u.id
-                  AND p.status IN ('paid','succeeded') AND COALESCE(p.payment_type,'')!='trial'
-                  AND COALESCE(p.operation_type,'')!='trial_start'
-                  AND COALESCE(p.offer_code,'')!='email_paid_trial'))
-            AND NOT EXISTS (SELECT 1 FROM lifecycle_delivery_blocked b WHERE b.user_id=u.id AND b.telegram_id=u.telegram_id)
-            LIMIT 25
-        """).fetchall()
-        offer_users = conn.execute("""
-            SELECT u.id,u.telegram_id FROM users u
-            JOIN trial_entitlements te ON te.user_id=u.id
-            LEFT JOIN trial_winback_offers offer ON offer.user_id=u.id
-            WHERE u.id % 2 = 0
-              AND u.created_at >= COALESCE((SELECT value FROM settings WHERE key='lifecycle_eligible_after'), datetime('now'))
-              AND EXISTS (SELECT 1 FROM vpn_keys vk WHERE vk.user_id=u.id
-                  AND vk.id=te.vpn_key_id AND vk.last_online_at IS NOT NULL
-                  AND vk.expires_at BETWEEN datetime('now','-10 days') AND datetime('now','-2 days'))
-              AND NOT EXISTS (SELECT 1 FROM vpn_keys vk WHERE vk.user_id=u.id AND vk.expires_at>datetime('now'))
-              AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.user_id=u.id
-                  AND p.status IN ('paid','succeeded') AND COALESCE(p.payment_type,'')!='trial'
-                  AND COALESCE(p.operation_type,'')!='trial_start'
-                  AND COALESCE(p.offer_code,'')!='email_paid_trial')
-              AND NOT EXISTS (SELECT 1 FROM lifecycle_events le WHERE le.user_id=u.id AND le.event_key='expired_winback')
-              AND (offer.user_id IS NULL OR offer.sent_at IS NULL)
-            AND NOT EXISTS (SELECT 1 FROM lifecycle_delivery_blocked b WHERE b.user_id=u.id AND b.telegram_id=u.telegram_id)
-            LIMIT 25
-        """).fetchall()
-        reminder_users = conn.execute("""
-            SELECT u.id,u.telegram_id,offer.sent_at FROM trial_winback_offers offer
-            JOIN users u ON u.id=offer.user_id
-            WHERE offer.sent_at<=datetime('now','-24 hours')
-              AND offer.sent_at>datetime('now','-48 hours')
-              AND offer.reminder_sent_at IS NULL
-              AND offer.claimed_order_id IS NULL
-              AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.user_id=u.id
-                  AND p.status IN ('paid','succeeded') AND COALESCE(p.payment_type,'')!='trial'
-                  AND COALESCE(p.operation_type,'')!='trial_start'
-                  AND COALESCE(p.offer_code,'')!='email_paid_trial')
-            AND NOT EXISTS (SELECT 1 FROM lifecycle_delivery_blocked b WHERE b.user_id=u.id AND b.telegram_id=u.telegram_id)
-            LIMIT 25
-        """).fetchall()
+        if is_sequence_enabled(conn):
+            winback_users = offer_users = reminder_users = ()
+        else:
+            winback_users = conn.execute(f"""
+                SELECT u.id, u.telegram_id FROM users u
+                WHERE u.created_at >= COALESCE((SELECT value FROM settings WHERE key='lifecycle_eligible_after'), datetime('now'))
+                  AND EXISTS (
+                    SELECT 1 FROM vpn_keys vk WHERE vk.user_id=u.id
+                    AND vk.expires_at BETWEEN datetime('now', '-10 days') AND datetime('now', '-2 days')
+                )
+                  AND NOT EXISTS (SELECT 1 FROM vpn_keys active WHERE active.user_id=u.id AND active.expires_at > datetime('now'))
+                  AND NOT EXISTS (SELECT 1 FROM lifecycle_events le WHERE le.user_id=u.id AND le.event_key='expired_winback')
+                  AND NOT (u.id % 2 = 0
+                    AND EXISTS (SELECT 1 FROM trial_entitlements te WHERE te.user_id=u.id)
+                    AND EXISTS (SELECT 1 FROM vpn_keys vk JOIN trial_entitlements te ON te.vpn_key_id=vk.id
+                        WHERE te.user_id=u.id AND vk.last_online_at IS NOT NULL)
+                    AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.user_id=u.id
+                      AND p.status IN ('paid','succeeded') AND COALESCE(p.payment_type,'')!='trial'
+                      AND COALESCE(p.operation_type,'')!='trial_start'
+                      AND COALESCE(p.offer_code,'')!='email_paid_trial'))
+                  {seq_exclude_clause}
+                AND NOT EXISTS (SELECT 1 FROM lifecycle_delivery_blocked b WHERE b.user_id=u.id AND b.telegram_id=u.telegram_id)
+                LIMIT 25
+            """, seq_params).fetchall()
+            offer_users = conn.execute(f"""
+                SELECT u.id,u.telegram_id FROM users u
+                JOIN trial_entitlements te ON te.user_id=u.id
+                LEFT JOIN trial_winback_offers offer ON offer.user_id=u.id
+                WHERE u.id % 2 = 0
+                  AND u.created_at >= COALESCE((SELECT value FROM settings WHERE key='lifecycle_eligible_after'), datetime('now'))
+                  AND EXISTS (SELECT 1 FROM vpn_keys vk WHERE vk.user_id=u.id
+                      AND vk.id=te.vpn_key_id AND vk.last_online_at IS NOT NULL
+                      AND vk.expires_at BETWEEN datetime('now','-10 days') AND datetime('now','-2 days'))
+                  AND NOT EXISTS (SELECT 1 FROM vpn_keys vk WHERE vk.user_id=u.id AND vk.expires_at>datetime('now'))
+                  AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.user_id=u.id
+                      AND p.status IN ('paid','succeeded') AND COALESCE(p.payment_type,'')!='trial'
+                      AND COALESCE(p.operation_type,'')!='trial_start'
+                      AND COALESCE(p.offer_code,'')!='email_paid_trial')
+                  AND NOT EXISTS (SELECT 1 FROM lifecycle_events le WHERE le.user_id=u.id AND le.event_key='expired_winback')
+                  AND (offer.user_id IS NULL OR offer.sent_at IS NULL)
+                  {seq_exclude_clause}
+                AND NOT EXISTS (SELECT 1 FROM lifecycle_delivery_blocked b WHERE b.user_id=u.id AND b.telegram_id=u.telegram_id)
+                LIMIT 25
+            """, seq_params).fetchall()
+            reminder_users = conn.execute(f"""
+                SELECT u.id,u.telegram_id,offer.sent_at FROM trial_winback_offers offer
+                JOIN users u ON u.id=offer.user_id
+                WHERE offer.sent_at<=datetime('now','-24 hours')
+                  AND offer.sent_at>datetime('now','-48 hours')
+                  AND offer.reminder_sent_at IS NULL
+                  AND offer.claimed_order_id IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.user_id=u.id
+                      AND p.status IN ('paid','succeeded') AND COALESCE(p.payment_type,'')!='trial'
+                      AND COALESCE(p.operation_type,'')!='trial_start'
+                      AND COALESCE(p.offer_code,'')!='email_paid_trial')
+                  {seq_exclude_clause}
+                AND NOT EXISTS (SELECT 1 FROM lifecycle_delivery_blocked b WHERE b.user_id=u.id AND b.telegram_id=u.telegram_id)
+                LIMIT 25
+            """, seq_params).fetchall()
+
 
     blocked_this_batch = set()
 
@@ -281,6 +299,10 @@ async def _send_lifecycle_batch(bot: Bot) -> None:
         await send_first_purchase_discount_reminders(bot)
     except Exception:
         logger.warning("First-purchase discount reminder batch failed", exc_info=True)
+    try:
+        await send_first_purchase_discount_stage2_offers(bot)
+    except Exception:
+        logger.warning("First-purchase discount stage2 batch failed", exc_info=True)
 
 
 async def send_first_purchase_discount_reminders(bot: Bot, *, now: Optional[datetime] = None) -> int:
@@ -326,6 +348,60 @@ async def send_first_purchase_discount_reminders(bot: Bot, *, now: Optional[date
         )
         if await send_to_user(bot, telegram_id, text, reply_markup=kb):
             mark_discount_reminder_sent(int(item["user_id"]), now=now)
+            sent += 1
+        await asyncio.sleep(0.05)
+    return sent
+
+
+async def send_first_purchase_discount_stage2_offers(bot: Bot, *, now: Optional[datetime] = None) -> int:
+    """Send at most one stage-2 (-20%, 48h) Telegram offer per sequence user before purchase."""
+    from database.db_first_purchase_discount import (
+        OFFER_ENTRY_STAGE2,
+        claim_due_stage2_discount_offers,
+        get_first_purchase_discount_offer,
+        is_discount_enabled,
+        mark_discount_reminder_sent,
+    )
+
+    if not is_discount_enabled():
+        return 0
+
+    due_items = claim_due_stage2_discount_offers(now=now, limit=25)
+    if not due_items:
+        return 0
+
+    webapp_base = os.getenv(
+        "WEBAPP_URL",
+        getattr(__import__("config"), "SUBSCRIPTION_URL", "https://sub.arccnet.space"),
+    ).rstrip("/")
+    offer_url = (
+        f"{webapp_base}/app/?screen=tariffs&product=standard&months=1"
+        f"&offer_entry={OFFER_ENTRY_STAGE2}"
+    )
+
+    sent = 0
+    for item in due_items:
+        telegram_id = int(item["telegram_id"])
+        if not notification_allowed(telegram_id, "expiry"):
+            continue
+        user_id = int(item["user_id"])
+        current = get_first_purchase_discount_offer(user_id, now=now, allow_assign=False)
+        if not current or current.get("discount_stage") != 2 or current.get("claim_pending"):
+            continue
+        item = current
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(
+                text=f"Продлить на месяц за {item['final_price_formatted']}",
+                web_app=WebAppInfo(url=offer_url),
+            )],
+        ])
+        text = (
+            f"🎁 <b>Скидка {item['discount_percent']}% на первый месяц «Стандарта»</b>\n\n"
+            f"Цена со скидкой: <b>{item['final_price_formatted']}</b> вместо {item['base_price_formatted']} за 30 дней.\n"
+            f"Предложение действует до <b>{item['expires_at_msk']}</b>."
+        )
+        if await send_to_user(bot, telegram_id, text, reply_markup=kb):
+            mark_discount_reminder_sent(user_id, now=now)
             sent += 1
         await asyncio.sleep(0.05)
     return sent
@@ -595,6 +671,12 @@ async def notify_expired_subscription(bot: Bot, vpn_key_id: int, telegram_id: in
     if (not telegram_id or not notification_allowed(telegram_id, "expiry")
             or is_notification_sent_today(vpn_key_id, "expired", 30)):
         return False
+    try:
+        from database.db_first_purchase_discount import should_suppress_expired_notification_for_key
+        if should_suppress_expired_notification_for_key(vpn_key_id):
+            return False
+    except Exception:
+        logger.warning("Discount sequence expired suppression check failed for key=%s", vpn_key_id, exc_info=True)
     from bot.services.notifications import render_template
     default_expired = (
         '🔒 <b>Подписка ArcVPN закончилась</b>\n\n'
@@ -655,6 +737,14 @@ async def check_and_send_expiry_notifications(bot: Bot) -> None:
             if is_notification_sent_today(vpn_key_id, stage, 30):
                 continue
 
+            if stage == "expiring_3d" and user_id is not None:
+                try:
+                    from database.db_first_purchase_discount import should_suppress_service_expiry_notification
+                    if should_suppress_service_expiry_notification(int(user_id), int(vpn_key_id), stage):
+                        continue
+                except Exception:
+                    logger.warning("Discount sequence expiring_3d suppression check failed for key=%s", vpn_key_id, exc_info=True)
+
             pre_expiry_offer = None
             offer_url = None
             if stage == "expiring_1d" and user_id is not None:
@@ -671,28 +761,45 @@ async def check_and_send_expiry_notifications(bot: Bot) -> None:
                     )
                     if candidate and int(candidate["vpn_key_id"]) == int(vpn_key_id):
                         pre_expiry_offer = candidate
+                        offer_entry = OFFER_ENTRY_TELEGRAM
+                        skip_for_active_claim = False
                         try:
-                            from database.db_first_purchase_discount import get_first_purchase_discount_offer
+                            from database.db_first_purchase_discount import (
+                                OFFER_CODE as DISCOUNT_OFFER_CODE,
+                                claim_stage1_discount_notification,
+                                get_first_purchase_discount_offer,
+                            )
                             discount_offer = get_first_purchase_discount_offer(
                                 int(user_id),
                                 allow_assign=True,
                                 surface="telegram",
                             )
                             if discount_offer and discount_offer.get("has_discount"):
-                                pre_expiry_offer = {
-                                    **candidate,
-                                    "button_text": discount_offer["button_text"],
-                                    "subtext": discount_offer["subtext"],
-                                }
+                                if discount_offer.get("sequence_mode") and (
+                                    discount_offer.get("claim_pending")
+                                    or discount_offer.get("discount_stage") != 1
+                                    or not claim_stage1_discount_notification(int(user_id), int(vpn_key_id))
+                                ):
+                                    skip_for_active_claim = True
+                                else:
+                                    pre_expiry_offer = {
+                                        **candidate,
+                                        "button_text": discount_offer["button_text"],
+                                        "subtext": discount_offer["subtext"],
+                                    }
+                                    if discount_offer.get("sequence_mode"):
+                                        offer_entry = DISCOUNT_OFFER_CODE
                         except Exception:
                             logger.warning("Discount pilot check failed in expiring_1d for key=%s", vpn_key_id, exc_info=True)
+                        if skip_for_active_claim:
+                            continue
                         webapp_base = os.getenv(
                             "WEBAPP_URL",
                             getattr(__import__("config"), "SUBSCRIPTION_URL", "https://sub.arccnet.space"),
                         ).rstrip("/")
                         offer_url = (
                             f"{webapp_base}/app/?screen=tariffs&product=standard&months=1"
-                            f"&offer_entry={OFFER_ENTRY_TELEGRAM}"
+                            f"&offer_entry={offer_entry}"
                         )
                 except Exception:
                     logger.warning("Pre-expiry offer check failed for key=%s", vpn_key_id, exc_info=True)
@@ -712,7 +819,8 @@ async def check_and_send_expiry_notifications(bot: Bot) -> None:
                 },
             )
             if pre_expiry_offer and pre_expiry_offer["subtext"] not in text:
-                text = f"{text}\n\n{pre_expiry_offer['subtext']}."
+                subtext = str(pre_expiry_offer["subtext"]).rstrip(".")
+                text = f"{text}\n\n{subtext}."
             if await send_to_user(bot, user_telegram_id, text, reply_markup=expiring_kb, photo=photo):
                 log_notification_sent(vpn_key_id, stage)
                 if pre_expiry_offer and user_id is not None:

@@ -39,7 +39,7 @@ async def send_to_user(
     """
     Отправляет уведомление пользователю с единой обработкой ошибок.
 
-    - TelegramForbiddenError (бот заблокирован) → users.is_active=0, return False;
+    - TelegramForbiddenError (бот заблокирован) → запоминаем блокировку, return False;
     - TelegramRetryAfter (rate-limit) → подождать и повторить один раз;
     - TelegramBadRequest / прочее → лог, return False.
 
@@ -60,13 +60,22 @@ async def send_to_user(
                 )
             return True
         except TelegramForbiddenError:
-            # Пользователь заблокировал бота — помечаем неактивным, больше не шлём.
             try:
-                from database.requests import set_user_active
-                set_user_active(telegram_id, False)
-            except Exception as e:
-                logger.debug("Не удалось пометить %s неактивным: %s", telegram_id, e)
-            logger.info("Пользователь %s заблокировал бота — помечен неактивным", telegram_id)
+                from database.connection import get_db
+                with get_db() as conn:
+                    conn.execute("""
+                        CREATE TABLE IF NOT EXISTS lifecycle_delivery_blocked (
+                            user_id INTEGER PRIMARY KEY, telegram_id INTEGER NOT NULL,
+                            blocked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                        )
+                    """)
+                    conn.execute("""
+                        INSERT OR REPLACE INTO lifecycle_delivery_blocked (user_id, telegram_id)
+                        SELECT id, telegram_id FROM users WHERE telegram_id = ?
+                    """, (telegram_id,))
+            except Exception:
+                logger.warning("Не удалось сохранить статус доставки Telegram", exc_info=True)
+            logger.info("Уведомления Telegram приостановлены после блокировки бота")
             return False
         except TelegramRetryAfter as e:
             if attempt == 0:

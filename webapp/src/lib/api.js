@@ -414,6 +414,8 @@ function paymentOfferPayload(offerContext) {
   return {
     ...(offerContext.offerCode ? { offer_code: offerContext.offerCode, offer_vpn_key_id: offerContext.offerVpnKeyId } : {}),
     ...(offerContext.discountOfferCode ? { discount_offer_code: offerContext.discountOfferCode } : {}),
+    ...(offerContext.discountOfferPercent != null ? { discount_offer_percent: offerContext.discountOfferPercent } : {}),
+    ...(offerContext.discountOfferAmountCents != null ? { discount_offer_amount_cents: offerContext.discountOfferAmountCents } : {}),
     ...(offerContext.discountOfferTariffId != null ? { discount_offer_tariff_id: offerContext.discountOfferTariffId } : {}),
     ...(offerContext.discountOfferVpnKeyId != null ? { discount_offer_vpn_key_id: offerContext.discountOfferVpnKeyId } : {}),
   }

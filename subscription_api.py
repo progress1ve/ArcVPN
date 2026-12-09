@@ -4157,7 +4157,7 @@ def api_create_sbp_payment():
     promo_code = str(payload.get("promocode") or "").strip().upper()
     offer_code = str(payload.get("offer_code") or "").strip()
     discount_offer_code = str(payload.get("discount_offer_code") or "").strip()
-    if offer_code == "first_purchase_discount_10" and not discount_offer_code:
+    if offer_code in {"first_purchase_discount_10", "first_purchase_discount_20"} and not discount_offer_code:
         discount_offer_code = offer_code
 
     parsed_offer_key_id = None
@@ -4172,8 +4172,14 @@ def api_create_sbp_payment():
     ok_discount_tariff, parsed_discount_tariff_id = _parse_optional_positive_int(payload.get("discount_offer_tariff_id"))
     if not ok_discount_tariff:
         return _api_error("invalid_payment_request", 400)
+    ok_discount_percent, parsed_discount_percent = _parse_optional_positive_int(payload.get("discount_offer_percent"))
+    if not ok_discount_percent:
+        return _api_error("invalid_payment_request", 400)
+    ok_discount_amount, parsed_discount_amount_cents = _parse_optional_positive_int(payload.get("discount_offer_amount_cents"))
+    if not ok_discount_amount:
+        return _api_error("invalid_payment_request", 400)
     if (
-        offer_code == "first_purchase_discount_10"
+        offer_code in {"first_purchase_discount_10", "first_purchase_discount_20"}
         and parsed_discount_key_id is None
         and payload.get("offer_vpn_key_id") is not None
     ):
@@ -4181,7 +4187,18 @@ def api_create_sbp_payment():
         if not ok_alt_key:
             return _api_error("invalid_payment_request", 400)
 
-    explicit_discount = discount_offer_code == "first_purchase_discount_10"
+    if discount_offer_code and discount_offer_code not in {"first_purchase_discount_10", "first_purchase_discount_20"}:
+        return _api_error("offer_not_available", 409)
+    if discount_offer_code == "first_purchase_discount_20":
+        if parsed_discount_percent is not None and parsed_discount_percent != 20:
+            return _api_error("offer_not_available", 409)
+        parsed_discount_percent = 20
+
+    explicit_discount = (
+        discount_offer_code in {"first_purchase_discount_10", "first_purchase_discount_20"}
+        or parsed_discount_percent is not None
+        or parsed_discount_amount_cents is not None
+    )
     explicit_pilot_context = (
         explicit_discount
         or parsed_discount_key_id is not None
@@ -4247,7 +4264,21 @@ def api_create_sbp_payment():
             if (
                 not discount_pilot_offer
                 or not discount_pilot_offer.get("has_discount")
+                or (
+                    discount_pilot_offer.get("sequence_mode")
+                    and discount_offer_code
+                    and discount_offer_code != discount_pilot_offer.get("offer_code")
+                    and parsed_discount_percent is None
+                )
                 or int(tariff_id) != int(discount_pilot_offer["tariff_id"])
+                or (
+                    parsed_discount_percent is not None
+                    and parsed_discount_percent != int(discount_pilot_offer.get("discount_percent") or 0)
+                )
+                or (
+                    parsed_discount_amount_cents is not None
+                    and parsed_discount_amount_cents != int(discount_pilot_offer.get("final_amount_cents") or 0)
+                )
                 or (
                     parsed_discount_key_id is not None
                     and (
@@ -4383,6 +4414,7 @@ def api_create_sbp_payment():
                     discount_cents=discount_cents,
                     renewal_amount_cents=base_cents,
                     renewal_period_days=int(tariff.get("duration_days") or 30),
+                    expected_discount_percent=int(discount_pilot_offer["discount_percent"]) if discount_pilot_offer else None,
                 )
             except Exception:
                 logger.exception("Failed to claim first-purchase discount for user=%s order=%s", user_id, order["order_id"])
@@ -4490,6 +4522,7 @@ def api_create_sbp_payment():
         "amount_cents": total_cents,
         "base_amount_cents": base_cents,
         "discount_cents": discount_cents,
+        "discount_percent": int(discount_pilot_offer["discount_percent"]) if (apply_first_purchase_discount and discount_pilot_offer) else 0,
         "final_amount_cents": total_cents,
         "offer_code": "first_purchase_discount_10" if apply_first_purchase_discount else None,
         "custom": is_custom, "devices": devices, "lte_gb": lte_gb,

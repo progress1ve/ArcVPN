@@ -1,10 +1,13 @@
-"""First-purchase 10% discount A/B pilot for monthly Standard.
+"""First-purchase discount engine: legacy 10% A/B pilot and unified 10% -> 20% sequence.
 
 Disabled by default via settings:
-- trial_price_pilot_enabled ('0'): master switch (off => no assignments, no price changes)
-- trial_price_pilot_enroll_new ('0'): enrollment switch (off while enabled => no new assignments;
-  already-assigned users keep their original 72-hour window)
-- trial_price_pilot_reminder_enabled ('0'): 24h-before-expiry Telegram reminder switch (max 1)
+- trial_price_sequence_enabled ('0'): unified two-stage sequence switch (off => legacy A/B or off)
+  When enabled, every eligible connected trial user receives the same sequence:
+  stage 1 (-10% for 72h, stored in expires_at) -> stage 2 (-20% for 48h, derived as expires_at + 48h).
+- trial_price_pilot_enabled ('0'): legacy master switch (off while sequence off => no assignments, no price changes)
+- trial_price_pilot_enroll_new ('0'): enrollment switch (off while pilot enabled => drain mode: no new assignments;
+  already-assigned users keep their original offer window)
+- trial_price_pilot_reminder_enabled ('0'): legacy 24h-before-expiry Telegram reminder switch (legacy A/B only)
 """
 
 from __future__ import annotations
@@ -32,18 +35,24 @@ from .db_trial_pre_expiry import (
 logger = logging.getLogger(__name__)
 
 EXPERIMENT_KEY = "first_purchase_std1m_10pct"
+SEQUENCE_EXPERIMENT_KEY = "first_purchase_std1m_seq_10_20"
 OFFER_CODE = "first_purchase_discount_10"
+OFFER_CODE_STAGE2 = "first_purchase_discount_20"
 OFFER_ENTRY_REMINDER = "first_purchase_discount_10_reminder"
+OFFER_ENTRY_STAGE2 = "first_purchase_discount_20"
 
 VARIANT_CONTROL = "control"
 VARIANT_DISCOUNT_10 = "discount_10"
 DISCOUNT_PERCENT = 10
+STAGE2_DISCOUNT_PERCENT = 20
 OFFER_WINDOW_HOURS = 72
+STAGE2_WINDOW_HOURS = 48
 REMINDER_LEAD_HOURS = 24
 
 SETTING_ENABLED = "trial_price_pilot_enabled"
 SETTING_ENROLL_NEW = "trial_price_pilot_enroll_new"
 SETTING_REMINDER_ENABLED = "trial_price_pilot_reminder_enabled"
+SETTING_SEQUENCE_ENABLED = "trial_price_sequence_enabled"
 
 PROVIDER_INIT_UNCONFIRMED = "provider_init_unconfirmed"
 PROVIDER_INIT_RETRYING = "provider_init_retrying"
@@ -93,6 +102,7 @@ def create_schema(conn) -> None:
             (SETTING_ENABLED, "0"),
             (SETTING_ENROLL_NEW, "0"),
             (SETTING_REMINDER_ENABLED, "0"),
+            (SETTING_SEQUENCE_ENABLED, "0"),
         ):
             conn.execute(
                 "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)",
@@ -124,6 +134,20 @@ def is_pilot_enabled(conn=None) -> bool:
         return _get_setting_conn(db_conn, SETTING_ENABLED, "0") == "1"
 
 
+def is_sequence_enabled(conn=None) -> bool:
+    if conn is not None:
+        return _get_setting_conn(conn, SETTING_SEQUENCE_ENABLED, "0") == "1"
+    with get_db() as db_conn:
+        return _get_setting_conn(db_conn, SETTING_SEQUENCE_ENABLED, "0") == "1"
+
+
+def is_discount_enabled(conn=None) -> bool:
+    if conn is not None:
+        return is_pilot_enabled(conn) or is_sequence_enabled(conn)
+    with get_db() as db_conn:
+        return is_pilot_enabled(db_conn) or is_sequence_enabled(db_conn)
+
+
 def is_pilot_enrollment_enabled(conn=None) -> bool:
     if conn is not None:
         return is_pilot_enabled(conn) and _get_setting_conn(conn, SETTING_ENROLL_NEW, "0") == "1"
@@ -131,11 +155,72 @@ def is_pilot_enrollment_enabled(conn=None) -> bool:
         return is_pilot_enabled(db_conn) and _get_setting_conn(db_conn, SETTING_ENROLL_NEW, "0") == "1"
 
 
+def is_sequence_enrollment_enabled(conn=None) -> bool:
+    if conn is not None:
+        if not is_sequence_enabled(conn):
+            return False
+        if is_pilot_enabled(conn) and _get_setting_conn(conn, SETTING_ENROLL_NEW, "0") != "1":
+            return False
+        return True
+    with get_db() as db_conn:
+        return is_sequence_enrollment_enabled(db_conn)
+
+
+def is_any_enrollment_enabled(conn=None) -> bool:
+    if conn is not None:
+        return is_sequence_enrollment_enabled(conn) or is_pilot_enrollment_enabled(conn)
+    with get_db() as db_conn:
+        return is_sequence_enrollment_enabled(db_conn) or is_pilot_enrollment_enabled(db_conn)
+
+
 def is_pilot_reminder_enabled(conn=None) -> bool:
     if conn is not None:
         return is_pilot_enabled(conn) and _get_setting_conn(conn, SETTING_REMINDER_ENABLED, "0") == "1"
     with get_db() as db_conn:
         return is_pilot_enabled(db_conn) and _get_setting_conn(db_conn, SETTING_REMINDER_ENABLED, "0") == "1"
+
+
+def is_sequence_assignment(assignment: Optional[dict[str, Any]]) -> bool:
+    return bool(assignment and str(assignment.get("experiment_key") or "") == SEQUENCE_EXPERIMENT_KEY)
+
+
+def _stage2_expires_dt(stage1_expires_dt: datetime) -> datetime:
+    return stage1_expires_dt + timedelta(hours=STAGE2_WINDOW_HOURS)
+
+
+def _users_table_columns(conn) -> set[str]:
+    return {row[1] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
+
+
+def _resolve_claimed_order_terms(
+    conn,
+    user_id: int,
+    claimed_order_id: Optional[str],
+) -> Optional[tuple[int, int, int]]:
+    """Preserve locked (discount_percent, final_amount_cents, discount_cents) of an open pending order."""
+    if not claimed_order_id:
+        return None
+    order_row = conn.execute(
+        """
+        SELECT status, amount_cents, discount_cents, renewal_amount_cents
+        FROM payments
+        WHERE order_id = ? AND user_id = ?
+        LIMIT 1
+        """,
+        (str(claimed_order_id), int(user_id)),
+    ).fetchone()
+    if not order_row or str(order_row["status"] or "") != "pending":
+        return None
+    order_final = int(order_row["amount_cents"] or 0)
+    order_disc = int(order_row["discount_cents"] or 0)
+    if order_final <= 0 or order_disc <= 0:
+        return None
+    order_base = int(order_row["renewal_amount_cents"] or (order_final + order_disc))
+    _, disc_10 = compute_discounted_price_cents(order_base, DISCOUNT_PERCENT)
+    _, disc_20 = compute_discounted_price_cents(order_base, STAGE2_DISCOUNT_PERCENT)
+    if order_disc == disc_20 and order_disc != disc_10:
+        return STAGE2_DISCOUNT_PERCENT, order_final, order_disc
+    return DISCOUNT_PERCENT, order_final, order_disc
 
 
 def assign_variant_for_user(user_id: int) -> str:
@@ -252,7 +337,7 @@ def get_first_purchase_discount_offer(
     with get_db() as conn:
         if not _table_exists(conn, "first_purchase_discount_assignments"):
             return None
-        if not is_pilot_enabled(conn):
+        if not is_discount_enabled(conn):
             return None
 
         user_row = conn.execute("""
@@ -286,7 +371,7 @@ def get_first_purchase_discount_offer(
         ).fetchone()
 
         if assignment_row is None:
-            if not allow_assign or not is_pilot_enrollment_enabled(conn):
+            if not allow_assign or not is_any_enrollment_enabled(conn):
                 return None
             if not keys:
                 return None
@@ -294,8 +379,14 @@ def get_first_purchase_discount_offer(
             if not trial_key:
                 return None
 
-            variant = assign_variant_for_user(uid)
-            discount_percent = DISCOUNT_PERCENT if variant == VARIANT_DISCOUNT_10 else 0
+            if is_sequence_enrollment_enabled(conn):
+                experiment_key = SEQUENCE_EXPERIMENT_KEY
+                variant = VARIANT_DISCOUNT_10
+                discount_percent = DISCOUNT_PERCENT
+            else:
+                experiment_key = EXPERIMENT_KEY
+                variant = assign_variant_for_user(uid)
+                discount_percent = DISCOUNT_PERCENT if variant == VARIANT_DISCOUNT_10 else 0
             assigned_sql = _format_utc(ref_now)
             expires_sql = _format_utc(ref_now + timedelta(hours=OFFER_WINDOW_HOURS))
 
@@ -309,7 +400,7 @@ def get_first_purchase_discount_offer(
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 uid,
-                EXPERIMENT_KEY,
+                experiment_key,
                 variant,
                 discount_percent,
                 int(trial_key["id"]),
@@ -330,11 +421,13 @@ def get_first_purchase_discount_offer(
             return None
 
         assigned_dt = _parse_utc(assignment.get("assigned_at"))
-        expires_dt = _parse_utc(assignment.get("expires_at"))
-        if not assigned_dt or not expires_dt:
+        stage1_expires_dt = _parse_utc(assignment.get("expires_at"))
+        if not assigned_dt or not stage1_expires_dt:
             return None
-        remaining_seconds = (expires_dt - ref_now).total_seconds()
-        if remaining_seconds <= 0:
+
+        sequence_mode = is_sequence_assignment(assignment)
+        stage2_expires_dt = _stage2_expires_dt(stage1_expires_dt) if sequence_mode else stage1_expires_dt
+        if ref_now >= stage2_expires_dt:
             return None
 
         bound_key_id: Optional[int] = None
@@ -352,9 +445,37 @@ def get_first_purchase_discount_offer(
             trial_still_active = bool(key_exp and key_exp > ref_now)
 
         base_amount_cents = int(tariff["price_rub"]) * 100
-        discount_percent = int(assignment.get("discount_percent") or 0)
-        final_amount_cents, discount_cents = compute_discounted_price_cents(base_amount_cents, discount_percent)
-        has_discount = assignment["variant"] == VARIANT_DISCOUNT_10 and discount_percent > 0 and discount_cents > 0
+        claimed_terms = (
+            _resolve_claimed_order_terms(conn, uid, assignment.get("claimed_order_id"))
+            if sequence_mode
+            else None
+        )
+        if sequence_mode:
+            if claimed_terms is not None:
+                discount_percent, final_amount_cents, discount_cents = claimed_terms
+                discount_stage = 2 if discount_percent == STAGE2_DISCOUNT_PERCENT else 1
+                expires_dt = stage1_expires_dt if discount_stage == 1 else stage2_expires_dt
+                has_discount = discount_percent > 0 and discount_cents > 0
+            elif ref_now < stage1_expires_dt:
+                discount_stage = 1
+                discount_percent = DISCOUNT_PERCENT
+                expires_dt = stage1_expires_dt
+                final_amount_cents, discount_cents = compute_discounted_price_cents(base_amount_cents, discount_percent)
+                has_discount = discount_cents > 0
+            else:
+                discount_stage = 2
+                discount_percent = STAGE2_DISCOUNT_PERCENT
+                expires_dt = stage2_expires_dt
+                final_amount_cents, discount_cents = compute_discounted_price_cents(base_amount_cents, discount_percent)
+                has_discount = discount_cents > 0
+        else:
+            discount_stage = 1 if assignment["variant"] == VARIANT_DISCOUNT_10 else 0
+            discount_percent = int(assignment.get("discount_percent") or 0)
+            expires_dt = stage1_expires_dt
+            final_amount_cents, discount_cents = compute_discounted_price_cents(base_amount_cents, discount_percent)
+            has_discount = assignment["variant"] == VARIANT_DISCOUNT_10 and discount_percent > 0 and discount_cents > 0
+
+        remaining_seconds = max(0, int((expires_dt - ref_now).total_seconds()))
 
         base_formatted = format_rub_from_cents(base_amount_cents)
         final_formatted = format_rub_from_cents(final_amount_cents)
@@ -364,13 +485,13 @@ def get_first_purchase_discount_offer(
         if has_discount:
             if trial_still_active:
                 subtext = (
-                    f"Скидка {discount_percent}% вместо {base_formatted} действует до {expires_msk}. "
-                    "Оставшиеся дни триала сохранятся."
+                    f"Скидка {discount_percent}%: {final_formatted} вместо {base_formatted} "
+                    f"на первый месяц «Стандарта» до {expires_msk}. Оставшиеся дни триала сохранятся."
                 )
             else:
                 subtext = (
-                    f"Скидка {discount_percent}% вместо {base_formatted} на первый месяц «Стандарта» "
-                    f"действует до {expires_msk}."
+                    f"Скидка {discount_percent}%: {final_formatted} вместо {base_formatted} "
+                    f"на первый месяц «Стандарта» до {expires_msk}."
                 )
         else:
             subtext = (
@@ -382,9 +503,11 @@ def get_first_purchase_discount_offer(
         return {
             "active": True,
             "experiment_key": assignment["experiment_key"],
+            "sequence_mode": sequence_mode,
+            "discount_stage": discount_stage,
             "variant": assignment["variant"],
             "has_discount": has_discount,
-            "offer_code": OFFER_CODE if has_discount else None,
+            "offer_code": (OFFER_CODE_STAGE2 if discount_stage == 2 else OFFER_CODE) if has_discount else None,
             "discount_percent": discount_percent if has_discount else 0,
             "tariff_id": int(tariff["id"]),
             "product_code": "standard",
@@ -400,7 +523,10 @@ def get_first_purchase_discount_offer(
             "expires_at_utc": _format_utc(expires_dt),
             "expires_at_unix": int(expires_dt.timestamp()),
             "expires_at_msk": expires_msk,
-            "remaining_seconds": int(remaining_seconds),
+            "stage1_expires_at_utc": _format_utc(stage1_expires_dt),
+            "stage2_expires_at_utc": _format_utc(stage2_expires_dt) if sequence_mode else None,
+            "stage2_expires_at_msk": format_msk_datetime(stage2_expires_dt) if sequence_mode else None,
+            "remaining_seconds": remaining_seconds,
             "vpn_key_id": bound_key_id,
             "claimed_order_id": assignment.get("claimed_order_id"),
             "claim_pending": bool(assignment.get("claimed_order_id")),
@@ -416,9 +542,10 @@ def claim_discount_offer(
     discount_cents: int,
     renewal_amount_cents: int,
     renewal_period_days: int = 30,
+    expected_discount_percent: Optional[int] = None,
     now: Optional[datetime] = None,
 ) -> bool:
-    """Atomically reserve the single 10% discount checkout for one pending order."""
+    """Atomically reserve the single discount checkout for one pending order."""
     ref_now = _utc_now(now)
     uid = int(user_id)
     now_sql = _format_utc(ref_now)
@@ -428,7 +555,7 @@ def claim_discount_offer(
             conn.execute("BEGIN IMMEDIATE")
         if not _table_exists(conn, "first_purchase_discount_assignments"):
             return False
-        if not is_pilot_enabled(conn):
+        if not is_discount_enabled(conn):
             return False
         if _has_commercial_subscription_payment(conn, uid):
             return False
@@ -444,8 +571,20 @@ def claim_discount_offer(
         if row["claimed_order_id"] is not None or row["redeemed_order_id"] is not None:
             return False
 
-        expires_dt = _parse_utc(row["expires_at"])
-        if not expires_dt or ref_now >= expires_dt:
+        stage1_expires_dt = _parse_utc(row["expires_at"])
+        if not stage1_expires_dt:
+            return False
+        sequence_mode = is_sequence_assignment(dict(row))
+        effective_end_dt = _stage2_expires_dt(stage1_expires_dt) if sequence_mode else stage1_expires_dt
+        if ref_now >= effective_end_dt:
+            return False
+
+        active_percent = (
+            (DISCOUNT_PERCENT if ref_now < stage1_expires_dt else STAGE2_DISCOUNT_PERCENT)
+            if sequence_mode
+            else int(row["discount_percent"] or 0)
+        )
+        if expected_discount_percent is not None and int(expected_discount_percent) != active_percent:
             return False
 
         cur = conn.execute("""
@@ -519,12 +658,18 @@ def get_claimed_discount_orders_for_reconciliation(*, limit: int = 5) -> list[di
     with get_db() as conn:
         if not _table_exists(conn, "first_purchase_discount_assignments"):
             return []
-        rows = conn.execute("""
+        rows = conn.execute(f"""
             SELECT p.*
             FROM first_purchase_discount_assignments a
             JOIN payments p ON p.order_id = a.claimed_order_id AND p.user_id = a.user_id
             WHERE a.redeemed_order_id IS NULL
-              AND a.expires_at > CURRENT_TIMESTAMP
+              AND (
+                  a.expires_at > CURRENT_TIMESTAMP
+                  OR (
+                      a.experiment_key = ?
+                      AND datetime(a.expires_at, '+{STAGE2_WINDOW_HOURS} hours') > CURRENT_TIMESTAMP
+                  )
+              )
               AND p.offer_code = ?
               AND p.status = 'pending'
               AND p.paid_at IS NULL
@@ -532,7 +677,7 @@ def get_claimed_discount_orders_for_reconciliation(*, limit: int = 5) -> list[di
               AND COALESCE(p.yookassa_payment_id, '') != ''
             ORDER BY RANDOM()
             LIMIT ?
-        """, (OFFER_CODE, safe_limit)).fetchall()
+        """, (SEQUENCE_EXPERIMENT_KEY, OFFER_CODE, safe_limit)).fetchall()
         return [dict(row) for row in rows]
 
 
@@ -642,7 +787,7 @@ def acquire_unconfirmed_discount_order_for_retry(
             conn.execute("BEGIN IMMEDIATE")
         if not _table_exists(conn, "first_purchase_discount_assignments"):
             return "claimed", None
-        if not is_pilot_enabled(conn):
+        if not is_discount_enabled(conn):
             return "claimed", None
         if _has_commercial_subscription_payment(conn, uid):
             return "claimed", None
@@ -660,7 +805,10 @@ def acquire_unconfirmed_discount_order_for_retry(
             return "claimed", None
 
         expires_dt = _parse_utc(assignment["expires_at"])
-        if not expires_dt or ref_now >= expires_dt:
+        if not expires_dt:
+            return "claimed", None
+        effective_end_dt = _stage2_expires_dt(expires_dt) if is_sequence_assignment(dict(assignment)) else expires_dt
+        if ref_now >= effective_end_dt:
             return "claimed", None
 
         order_row = conn.execute(
@@ -744,7 +892,7 @@ def scan_and_assign_discount_pilot_users(*, now: Optional[datetime] = None) -> i
     with get_db() as conn:
         if not _table_exists(conn, "first_purchase_discount_assignments"):
             return 0
-        if not is_pilot_enrollment_enabled(conn):
+        if not is_any_enrollment_enabled(conn):
             return 0
         candidates = conn.execute("""
             SELECT DISTINCT u.id
@@ -811,22 +959,28 @@ def claim_due_discount_reminders(*, now: Optional[datetime] = None, limit: int =
             if has_blocked
             else ""
         )
+        user_cols = _users_table_columns(conn)
+        active_clause = "AND COALESCE(u.is_active, 1) != 0" if "is_active" in user_cols else ""
+        notify_clause = "AND COALESCE(u.notify_expiry, 1) != 0" if "notify_expiry" in user_cols else ""
         rows = conn.execute(f"""
             SELECT a.user_id, a.discount_percent, a.expires_at, u.telegram_id
             FROM first_purchase_discount_assignments a
             JOIN users u ON u.id = a.user_id
-            WHERE a.variant = 'discount_10'
+            WHERE a.experiment_key = ?
+              AND a.variant = 'discount_10'
               AND a.discount_percent = 10
               AND a.claimed_order_id IS NULL
               AND a.redeemed_order_id IS NULL
               AND a.reminder_attempt_at IS NULL
               AND a.reminder_sent_at IS NULL
               AND COALESCE(u.is_banned, 0) = 0
+              {active_clause}
+              {notify_clause}
               AND u.telegram_id IS NOT NULL
               AND u.telegram_id > 0
               {blocked_clause}
             ORDER BY a.expires_at ASC, a.user_id ASC
-        """).fetchall()
+        """, (EXPERIMENT_KEY,)).fetchall()
 
         base_amount_cents = int(tariff["price_rub"]) * 100
         claimed: list[dict[str, Any]] = []
@@ -876,7 +1030,7 @@ def claim_due_discount_reminders(*, now: Optional[datetime] = None, limit: int =
 
 
 def mark_discount_reminder_sent(user_id: int, *, now: Optional[datetime] = None) -> bool:
-    """Mark a claimed reminder as successfully delivered to Telegram."""
+    """Mark a claimed reminder or stage-2 offer as successfully delivered to Telegram."""
     ref_now = _utc_now(now)
     now_sql = _format_utc(ref_now)
     with get_db() as conn:
@@ -889,6 +1043,242 @@ def mark_discount_reminder_sent(user_id: int, *, now: Optional[datetime] = None)
             WHERE user_id = ? AND reminder_sent_at IS NULL
         """, (now_sql, now_sql, int(user_id)))
         return cur.rowcount == 1
+
+
+def claim_due_stage2_discount_offers(*, now: Optional[datetime] = None, limit: int = 25) -> list[dict[str, Any]]:
+    """Atomically claim at most one stage-2 (-20%, 48h) Telegram message per sequence user."""
+    ref_now = _utc_now(now)
+    now_sql = _format_utc(ref_now)
+    safe_limit = max(1, min(int(limit), 100))
+
+    with get_db() as conn:
+        if not _table_exists(conn, "first_purchase_discount_assignments"):
+            return []
+        if not is_discount_enabled(conn):
+            return []
+        tariff = _get_standard_monthly_tariff(conn)
+        if not tariff:
+            return []
+
+        if not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
+
+        has_blocked = _table_exists(conn, "lifecycle_delivery_blocked")
+        blocked_clause = (
+            "AND NOT EXISTS (SELECT 1 FROM lifecycle_delivery_blocked b "
+            "WHERE b.user_id = u.id AND b.telegram_id = u.telegram_id)"
+            if has_blocked
+            else ""
+        )
+        user_cols = _users_table_columns(conn)
+        active_clause = "AND COALESCE(u.is_active, 1) != 0" if "is_active" in user_cols else ""
+        notify_clause = "AND COALESCE(u.notify_expiry, 1) != 0" if "notify_expiry" in user_cols else ""
+
+        rows = conn.execute(f"""
+            SELECT a.user_id, a.expires_at, a.vpn_key_id, u.telegram_id
+            FROM first_purchase_discount_assignments a
+            JOIN users u ON u.id = a.user_id
+            WHERE a.experiment_key = ?
+              AND a.variant = 'discount_10'
+              AND a.claimed_order_id IS NULL
+              AND a.redeemed_order_id IS NULL
+              AND a.reminder_attempt_at IS NULL
+              AND a.reminder_sent_at IS NULL
+              AND COALESCE(u.is_banned, 0) = 0
+              {active_clause}
+              {notify_clause}
+              AND u.telegram_id IS NOT NULL
+              AND u.telegram_id > 0
+              {blocked_clause}
+            ORDER BY a.expires_at ASC, a.user_id ASC
+        """, (SEQUENCE_EXPERIMENT_KEY,)).fetchall()
+
+        base_amount_cents = int(tariff["price_rub"]) * 100
+        claimed: list[dict[str, Any]] = []
+        for row in rows:
+            if len(claimed) >= safe_limit:
+                break
+            uid = int(row["user_id"])
+            stage1_expires_dt = _parse_utc(row["expires_at"])
+            if not stage1_expires_dt:
+                continue
+            stage2_expires_dt = _stage2_expires_dt(stage1_expires_dt)
+            if ref_now < stage1_expires_dt or ref_now >= stage2_expires_dt:
+                continue
+            if _has_active_friend_subscription(conn, uid):
+                continue
+            if _has_commercial_subscription_payment(conn, uid):
+                continue
+
+            cur = conn.execute("""
+                UPDATE first_purchase_discount_assignments
+                SET reminder_attempt_at = ?,
+                    updated_at = ?
+                WHERE user_id = ?
+                  AND experiment_key = ?
+                  AND reminder_attempt_at IS NULL
+                  AND reminder_sent_at IS NULL
+                  AND redeemed_order_id IS NULL
+                  AND claimed_order_id IS NULL
+            """, (now_sql, now_sql, uid, SEQUENCE_EXPERIMENT_KEY))
+            if cur.rowcount != 1:
+                continue
+
+            final_cents, discount_cents = compute_discounted_price_cents(base_amount_cents, STAGE2_DISCOUNT_PERCENT)
+            claimed.append({
+                "user_id": uid,
+                "telegram_id": int(row["telegram_id"]),
+                "vpn_key_id": int(row["vpn_key_id"]) if row["vpn_key_id"] is not None else None,
+                "discount_stage": 2,
+                "discount_percent": STAGE2_DISCOUNT_PERCENT,
+                "base_amount_cents": base_amount_cents,
+                "discount_cents": discount_cents,
+                "final_amount_cents": final_cents,
+                "base_price_formatted": format_rub_from_cents(base_amount_cents),
+                "final_price_formatted": format_rub_from_cents(final_cents),
+                "expires_at_utc": _format_utc(stage2_expires_dt),
+                "expires_at_msk": format_msk_datetime(stage2_expires_dt),
+            })
+        return claimed
+
+
+def claim_stage1_discount_notification(user_id: int, vpn_key_id: int) -> bool:
+    """Reserve the initial message before delivery so worker retries cannot duplicate it."""
+    uid = int(user_id)
+    with get_db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("""
+            SELECT a.expires_at, u.telegram_id FROM first_purchase_discount_assignments a
+            JOIN users u ON u.id = a.user_id
+            WHERE a.user_id = ? AND a.vpn_key_id = ? AND a.experiment_key = ?
+              AND a.claimed_order_id IS NULL AND a.redeemed_order_id IS NULL
+              AND COALESCE(u.is_banned, 0) = 0 AND COALESCE(u.notify_expiry, 1) != 0
+        """, (uid, int(vpn_key_id), SEQUENCE_EXPERIMENT_KEY)).fetchone()
+        if not row or _has_commercial_subscription_payment(conn, uid):
+            return False
+        deadline = _parse_utc(row["expires_at"])
+        if not deadline or _utc_now() >= deadline:
+            return False
+        if _table_exists(conn, "lifecycle_delivery_blocked") and conn.execute("""
+            SELECT 1 FROM lifecycle_delivery_blocked WHERE user_id = ? AND telegram_id = ?
+        """, (uid, row["telegram_id"])).fetchone():
+            return False
+        cur = conn.execute("""
+            INSERT OR IGNORE INTO lifecycle_events (user_id, event_key)
+            VALUES (?, 'first_purchase_sequence_stage1_attempt')
+        """, (uid,))
+        return cur.rowcount == 1
+
+
+def is_user_in_discount_sequence(user_id: int) -> bool:
+    """Return True if the user is assigned to the unified 10% -> 20% discount sequence."""
+    assignment = get_user_assignment(user_id)
+    return is_sequence_assignment(assignment)
+
+
+def should_suppress_service_expiry_notification(
+    user_id: int,
+    vpn_key_id: int,
+    stage: str,
+    *,
+    now: Optional[datetime] = None,
+) -> bool:
+    """Suppress service expiring_3d/expired notices for sequence trialists without affecting paid users."""
+    if stage not in {"expiring_3d", "expired"}:
+        return False
+    ref_now = _utc_now(now)
+    uid = int(user_id)
+    kid = int(vpn_key_id)
+
+    with get_db() as conn:
+        if not _table_exists(conn, "first_purchase_discount_assignments"):
+            return False
+        if not is_discount_enabled(conn):
+            return False
+        if _has_commercial_subscription_payment(conn, uid):
+            return False
+
+        row = conn.execute(
+            """
+            SELECT experiment_key, vpn_key_id, redeemed_order_id
+            FROM first_purchase_discount_assignments
+            WHERE user_id = ?
+            """,
+            (uid,),
+        ).fetchone()
+        if row is not None:
+            if row["redeemed_order_id"] is not None:
+                return False
+            if str(row["experiment_key"] or "") != SEQUENCE_EXPERIMENT_KEY:
+                return False
+            bound_key_id = row["vpn_key_id"]
+            if bound_key_id is not None and int(bound_key_id) != kid:
+                return False
+            return True
+
+        if stage != "expiring_3d" or not is_sequence_enrollment_enabled(conn):
+            return False
+        user_row = conn.execute(
+            """
+            SELECT id, is_banned, used_trial, normal_used_bytes, lte_used_bytes
+            FROM users
+            WHERE id = ?
+            """,
+            (uid,),
+        ).fetchone()
+        if not user_row or user_row["is_banned"]:
+            return False
+        user = dict(user_row)
+        if _has_active_friend_subscription(conn, uid):
+            return False
+        if not _get_standard_monthly_tariff(conn):
+            return False
+        key_rows = conn.execute(
+            """
+            SELECT id, tariff_id, expires_at, traffic_used, connect_notified, last_online_at, panel_disabled_at
+            FROM vpn_keys
+            WHERE user_id = ?
+            ORDER BY expires_at DESC, id DESC
+            """,
+            (uid,),
+        ).fetchall()
+        keys = [dict(r) for r in key_rows]
+        trial_key = _resolve_trial_key(conn, user, keys)
+        if not trial_key or int(trial_key["id"]) != kid:
+            return False
+        if trial_key["panel_disabled_at"]:
+            return False
+        if not _trial_key_has_confirmed_traffic(user, trial_key, len(keys)):
+            return False
+        exp_dt = _parse_utc(trial_key["expires_at"])
+        return bool(exp_dt and exp_dt > ref_now)
+
+
+def should_suppress_expired_notification_for_key(vpn_key_id: int) -> bool:
+    """Suppress service 'expired' notification for an unredeemed sequence trial key."""
+    kid = int(vpn_key_id)
+    with get_db() as conn:
+        if not _table_exists(conn, "first_purchase_discount_assignments"):
+            return False
+        if not is_discount_enabled(conn):
+            return False
+        row = conn.execute(
+            """
+            SELECT a.user_id
+            FROM first_purchase_discount_assignments a
+            JOIN vpn_keys vk ON vk.user_id = a.user_id AND vk.id = ?
+            WHERE a.experiment_key = ?
+              AND a.redeemed_order_id IS NULL
+              AND (a.vpn_key_id IS NULL OR a.vpn_key_id = ?)
+            LIMIT 1
+            """,
+            (kid, SEQUENCE_EXPERIMENT_KEY, kid),
+        ).fetchone()
+        if not row:
+            return False
+        if _has_commercial_subscription_payment(conn, int(row["user_id"])):
+            return False
+        return True
 
 
 def _empty_bucket() -> dict[str, Any]:
@@ -925,8 +1315,9 @@ def get_first_purchase_discount_metrics(
     *,
     window_days: int = 14,
     now: Optional[datetime] = None,
+    experiment_key: Optional[str] = None,
 ) -> dict[str, Any]:
-    """Compute completed 14-day metrics across all assigned users and by A/B group."""
+    """Compute completed 14-day metrics across assigned users (optionally filtered by experiment_key)."""
     ref_now = _utc_now(now)
     safe_window = max(1, int(window_days))
     cutoff = ref_now - timedelta(days=safe_window)
@@ -939,11 +1330,19 @@ def get_first_purchase_discount_metrics(
 
     with get_db() as conn:
         if _table_exists(conn, "first_purchase_discount_assignments"):
-            rows = conn.execute("""
-                SELECT user_id, variant, assigned_at, reminder_sent_at
-                FROM first_purchase_discount_assignments
-                ORDER BY assigned_at ASC, user_id ASC
-            """).fetchall()
+            if experiment_key:
+                rows = conn.execute("""
+                    SELECT user_id, variant, assigned_at, reminder_sent_at
+                    FROM first_purchase_discount_assignments
+                    WHERE experiment_key = ?
+                    ORDER BY assigned_at ASC, user_id ASC
+                """, (str(experiment_key),)).fetchall()
+            else:
+                rows = conn.execute("""
+                    SELECT user_id, variant, assigned_at, reminder_sent_at
+                    FROM first_purchase_discount_assignments
+                    ORDER BY assigned_at ASC, user_id ASC
+                """).fetchall()
 
             for row in rows:
                 variant = str(row["variant"])
@@ -992,7 +1391,7 @@ def get_first_purchase_discount_metrics(
                                 bucket["discounted_first_paid_users"] += 1
 
     return {
-        "experiment_key": EXPERIMENT_KEY,
+        "experiment_key": experiment_key or EXPERIMENT_KEY,
         "window_days": safe_window,
         "evaluated_at_utc": _format_utc(ref_now),
         "evaluated_at_msk": format_msk_datetime(ref_now),
@@ -1011,35 +1410,52 @@ __all__ = [
     "EXPERIMENT_KEY",
     "MSK",
     "OFFER_CODE",
+    "OFFER_CODE_STAGE2",
     "OFFER_ENTRY_REMINDER",
+    "OFFER_ENTRY_STAGE2",
     "OFFER_WINDOW_HOURS",
     "PROVIDER_INIT_RETRYING",
     "PROVIDER_INIT_UNCONFIRMED",
     "REMINDER_LEAD_HOURS",
+    "SEQUENCE_EXPERIMENT_KEY",
     "SETTING_ENABLED",
     "SETTING_ENROLL_NEW",
     "SETTING_REMINDER_ENABLED",
+    "SETTING_SEQUENCE_ENABLED",
+    "STAGE2_DISCOUNT_PERCENT",
+    "STAGE2_WINDOW_HOURS",
     "VARIANT_CONTROL",
     "VARIANT_DISCOUNT_10",
     "acquire_unconfirmed_discount_order_for_retry",
     "assign_variant_for_user",
     "claim_discount_offer",
     "claim_due_discount_reminders",
+    "claim_due_stage2_discount_offers",
     "clear_discount_order_unconfirmed",
     "compute_discounted_price_cents",
     "create_schema",
     "format_msk_datetime",
     "format_rub_from_cents",
+    "get_claimed_discount_orders_for_reconciliation",
     "get_first_purchase_discount_metrics",
     "get_first_purchase_discount_offer",
     "get_user_assignment",
+    "is_any_enrollment_enabled",
+    "is_discount_enabled",
     "is_pilot_enabled",
     "is_pilot_enrollment_enabled",
     "is_pilot_reminder_enabled",
+    "is_sequence_assignment",
+    "is_sequence_enabled",
+    "is_sequence_enrollment_enabled",
     "is_standard_monthly_tariff",
+    "is_user_in_discount_sequence",
     "mark_discount_order_redeemed",
     "mark_discount_order_unconfirmed",
     "mark_discount_reminder_sent",
+    "reconcile_canceled_discount_order",
     "release_discount_claim",
     "scan_and_assign_discount_pilot_users",
+    "should_suppress_expired_notification_for_key",
+    "should_suppress_service_expiry_notification",
 ]

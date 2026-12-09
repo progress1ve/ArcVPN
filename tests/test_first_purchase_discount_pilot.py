@@ -21,6 +21,7 @@ if "config" not in sys.modules:
     _cfg.DATABASE_PATH = ":memory:"
     _cfg.RETRY_CONFIG = {"max_retries": 1, "base_delay": 0.01, "max_delay": 0.05}
     _cfg.ADMIN_IDS = []
+    _cfg.DEFAULT_LIMIT_IP = 3
     _cfg.BOT_TOKEN = "0:test"
     _cfg.SMTP_HOST = ""
     _cfg.SMTP_FROM = ""
@@ -111,7 +112,13 @@ def _insert_connected_trial_user(
     return tg_id, kid
 
 
-def _set_pilot_flags(*, enabled: str = "0", enroll_new: str = "0", reminder: str = "0") -> None:
+def _set_pilot_flags(
+    *,
+    enabled: str = "0",
+    enroll_new: str = "0",
+    reminder: str = "0",
+    sequence: str = "0",
+) -> None:
     with db_conn.get_db() as conn:
         conn.execute(
             "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
@@ -124,6 +131,10 @@ def _set_pilot_flags(*, enabled: str = "0", enroll_new: str = "0", reminder: str
         conn.execute(
             "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
             (discount_pilot.SETTING_REMINDER_ENABLED, reminder),
+        )
+        conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+            (discount_pilot.SETTING_SEQUENCE_ENABLED, sequence),
         )
 
 
@@ -152,6 +163,8 @@ def test_default_off_no_assignments_no_price_change_and_stage1_intact(monkeypatc
     assert discount_pilot.is_pilot_enabled() is False
     assert discount_pilot.is_pilot_enrollment_enabled() is False
     assert discount_pilot.is_pilot_reminder_enabled() is False
+    assert discount_pilot.is_sequence_enabled() is False
+    assert discount_pilot.is_discount_enabled() is False
 
     now = datetime.now(timezone.utc)
     uid = _pick_user_id(discount_pilot.VARIANT_DISCOUNT_10, start=10)
@@ -1114,3 +1127,478 @@ def test_scheduler_releases_confirmed_cancellation_without_webhook(monkeypatch, 
                          (new_order_id,))
         assert not discount_pilot.reconcile_canceled_discount_order(uid, new_order_id, "pilot-poll-provider-card")
         assert discount_pilot.get_user_assignment(uid)["claimed_order_id"] == new_order_id
+
+
+def test_sequence_no_ab_exact_72h_48h_windows_and_legacy_isolation(monkeypatch, tmp_path):
+    _, std_1m_id, _, trial_tid = _setup_migrated_db(monkeypatch, tmp_path, "seq_windows.sqlite3")
+    t0 = datetime(2026, 12, 10, 9, 30, 0, tzinfo=timezone.utc)
+
+    # First enroll one legacy A/B discount_10 user and one legacy control user before enabling sequence.
+    _set_pilot_flags(enabled="1", enroll_new="1", reminder="0", sequence="0")
+    uid_leg_disc = _pick_user_id(discount_pilot.VARIANT_DISCOUNT_10, start=700)
+    uid_leg_ctrl = _pick_user_id(discount_pilot.VARIANT_CONTROL, start=700)
+    _insert_connected_trial_user(uid_leg_disc, trial_tid=trial_tid, expires_at=t0 + timedelta(hours=24))
+    _insert_connected_trial_user(uid_leg_ctrl, trial_tid=trial_tid, expires_at=t0 + timedelta(hours=24))
+    assert discount_pilot.get_first_purchase_discount_offer(uid_leg_disc, now=t0, allow_assign=True)["has_discount"] is True
+    assert discount_pilot.get_first_purchase_discount_offer(uid_leg_ctrl, now=t0, allow_assign=True)["has_discount"] is False
+
+    # Enable unified sequence mode (both users regardless of hash get identical 10% -> 20% sequence).
+    _set_pilot_flags(enabled="1", enroll_new="1", reminder="0", sequence="1")
+    uid_seq_a = _pick_user_id(discount_pilot.VARIANT_CONTROL, start=750)
+    uid_seq_b = _pick_user_id(discount_pilot.VARIANT_DISCOUNT_10, start=750)
+    _insert_connected_trial_user(uid_seq_a, trial_tid=trial_tid, expires_at=t0 + timedelta(hours=30))
+    _insert_connected_trial_user(uid_seq_b, trial_tid=trial_tid, expires_at=t0 + timedelta(hours=30))
+
+    assert discount_pilot.compute_discounted_price_cents(14500, 10) == (13050, 1450)
+    assert discount_pilot.compute_discounted_price_cents(14500, 20) == (11600, 2900)
+    assert discount_pilot.format_rub_from_cents(13050) == "130,50 ₽"
+    assert discount_pilot.format_rub_from_cents(11600) == "116 ₽"
+
+    for uid in (uid_seq_a, uid_seq_b):
+        stage1 = discount_pilot.get_first_purchase_discount_offer(uid, now=t0, allow_assign=True)
+        assert stage1 is not None
+        assert stage1["experiment_key"] == discount_pilot.SEQUENCE_EXPERIMENT_KEY
+        assert stage1["sequence_mode"] is True
+        assert stage1["discount_stage"] == 1
+        assert stage1["discount_percent"] == 10
+        assert stage1["final_amount_cents"] == 13050
+        assert stage1["discount_cents"] == 1450
+        assert stage1["final_price_formatted"] == "130,50 ₽"
+        assert stage1["expires_at_utc"] == "2026-12-13 09:30:00"
+        assert stage1["expires_at_msk"] == "13.12.2026 в 12:30 МСК"
+        assert "130,50 ₽" in stage1["subtext"]
+        assert "13.12.2026 в 12:30 МСК" in stage1["subtext"]
+
+        # Exact boundary: 72h - 1s is still stage 1 (-10%, 13050).
+        just_before_72h = discount_pilot.get_first_purchase_discount_offer(
+            uid, now=t0 + timedelta(hours=72) - timedelta(seconds=1)
+        )
+        assert just_before_72h is not None
+        assert just_before_72h["discount_stage"] == 1
+        assert just_before_72h["discount_percent"] == 10
+        assert just_before_72h["final_amount_cents"] == 13050
+
+        # Exact boundary: at 72h transitions directly to stage 2 (-20%, 11600) for 48h (no 15% step).
+        at_72h = discount_pilot.get_first_purchase_discount_offer(uid, now=t0 + timedelta(hours=72))
+        assert at_72h is not None
+        assert at_72h["discount_stage"] == 2
+        assert at_72h["discount_percent"] == 20
+        assert at_72h["final_amount_cents"] == 11600
+        assert at_72h["discount_cents"] == 2900
+        assert at_72h["final_price_formatted"] == "116 ₽"
+        assert at_72h["button_text"] == "Продлить на месяц за 116 ₽"
+        assert at_72h["expires_at_utc"] == "2026-12-15 09:30:00"
+        assert at_72h["expires_at_msk"] == "15.12.2026 в 12:30 МСК"
+        assert "116 ₽" in at_72h["subtext"]
+        assert "15.12.2026 в 12:30 МСК" in at_72h["subtext"]
+
+        # Exact boundary: 120h - 1s is still stage 2 (-20%, 11600).
+        just_before_120h = discount_pilot.get_first_purchase_discount_offer(
+            uid, now=t0 + timedelta(hours=120) - timedelta(seconds=1)
+        )
+        assert just_before_120h is not None
+        assert just_before_120h["discount_stage"] == 2
+        assert just_before_120h["final_amount_cents"] == 11600
+
+        # Exact boundary: at 120h expired -> None.
+        assert discount_pilot.get_first_purchase_discount_offer(uid, now=t0 + timedelta(hours=120)) is None
+
+    # Legacy assignments stay on legacy 72h contract and NEVER escalate to 20%.
+    assert discount_pilot.get_first_purchase_discount_offer(uid_leg_disc, now=t0 + timedelta(hours=71))["discount_percent"] == 10
+    assert discount_pilot.get_first_purchase_discount_offer(uid_leg_disc, now=t0 + timedelta(hours=72)) is None
+    assert discount_pilot.get_first_purchase_discount_offer(uid_leg_ctrl, now=t0 + timedelta(hours=71))["has_discount"] is False
+    assert discount_pilot.get_first_purchase_discount_offer(uid_leg_ctrl, now=t0 + timedelta(hours=72)) is None
+
+    # Drain mode (enroll_new='0' while pilot='1', sequence='1') blocks new users while keeping existing sequence active.
+    _set_pilot_flags(enabled="1", enroll_new="0", reminder="0", sequence="1")
+    uid_new = 799
+    _insert_connected_trial_user(uid_new, trial_tid=trial_tid, expires_at=t0 + timedelta(hours=20))
+    assert discount_pilot.get_first_purchase_discount_offer(uid_new, now=t0 + timedelta(hours=1), allow_assign=True) is None
+    assert discount_pilot.get_first_purchase_discount_offer(uid_seq_a, now=t0 + timedelta(hours=80))["final_amount_cents"] == 11600
+
+
+def test_sequence_checkout_exact_prices_stale_cta_guard_and_active_13050_order_boundary(monkeypatch, tmp_path):
+    _, std_1m_id, _, trial_tid = _setup_migrated_db(monkeypatch, tmp_path, "seq_checkout.sqlite3")
+    _set_pilot_flags(enabled="1", enroll_new="1", reminder="0", sequence="1")
+    import subscription_api as api
+    from database import requests as db_requests
+
+    now = datetime.now(timezone.utc)
+    uid = _pick_user_id(discount_pilot.VARIANT_CONTROL, start=800)  # control hash still gets sequence!
+    tg_id, kid = _insert_connected_trial_user(uid, trial_tid=trial_tid, expires_at=now + timedelta(hours=20))
+    monkeypatch.setattr(api, "_webapp_telegram_id", lambda: tg_id)
+
+    yk_counter = {"n": 0}
+    yk_state: dict[str, dict] = {}
+    yk_amounts: list[Decimal | int] = []
+
+    async def fake_create_yk(**kw):
+        yk_counter["n"] += 1
+        pid = f"yk-seq-{yk_counter['n']}"
+        yk_amounts.append(kw["amount_rub"])
+        yk_state[pid] = {
+            "id": pid,
+            "status": "pending",
+            "amount": {"value": f"{Decimal(str(kw['amount_rub'])):.2f}", "currency": "RUB"},
+        }
+        return {"yookassa_payment_id": pid, "qr_url": f"https://yk.test/{pid}", "status": "pending"}
+
+    async def fake_yk_details(payment_id):
+        return yk_state[payment_id]
+
+    _stub_external_boundaries(monkeypatch, api, yk_create=fake_create_yk, yk_details=fake_yk_details)
+    client = api.app.test_client()
+
+    # 1) Enroll via /api/account -> stage 1 (-10%, 13050).
+    acc1 = client.get("/api/account").get_json()
+    off1 = acc1["first_purchase_discount_offer"]
+    assert off1["discount_stage"] == 1
+    assert off1["discount_percent"] == 10
+    assert off1["final_amount_cents"] == 13050
+
+    # Malformed explicit percent/amount -> 400
+    for bad_field in ({"discount_offer_percent": "ten"}, {"discount_offer_amount_cents": -100}):
+        bad_resp = client.post("/api/payments/sbp", json={
+            "tariff_id": std_1m_id,
+            "discount_offer_code": discount_pilot.OFFER_CODE,
+            **bad_field,
+        })
+        assert bad_resp.status_code == 400
+        assert bad_resp.get_json()["error"] == "invalid_payment_request"
+
+    # Mismatched explicit stage-2 CTA while in stage 1 -> 409 (no silent 13050 order)
+    wrong_stage1 = client.post("/api/payments/sbp", json={
+        "tariff_id": std_1m_id,
+        "discount_offer_code": discount_pilot.OFFER_CODE,
+        "discount_offer_percent": 20,
+        "discount_offer_amount_cents": 11600,
+        "discount_offer_tariff_id": std_1m_id,
+        "discount_offer_vpn_key_id": kid,
+    })
+    assert wrong_stage1.status_code == 409
+    assert wrong_stage1.get_json()["error"] == "offer_not_available"
+
+    # 2) Create active stage-1 order at exact 13050 kop (130,50 RUB).
+    r1 = client.post("/api/payments/sbp", json={
+        "tariff_id": std_1m_id,
+        "discount_offer_code": discount_pilot.OFFER_CODE,
+        "discount_offer_percent": 10,
+        "discount_offer_amount_cents": 13050,
+        "discount_offer_tariff_id": std_1m_id,
+        "discount_offer_vpn_key_id": kid,
+    })
+    assert r1.status_code == 200
+    order_1 = r1.get_json()["order_id"]
+    assert r1.get_json()["amount_cents"] == 13050
+    assert yk_amounts[-1] == Decimal("130.50")
+
+    # 3) Move expires_at 10 minutes into the past -> clock crossed 72h boundary while order_1 (13050) is STILL active!
+    past_stage1_end = (now - timedelta(minutes=10)).strftime("%Y-%m-%d %H:%M:%S")
+    with db_conn.get_db() as conn:
+        conn.execute(
+            "UPDATE first_purchase_discount_assignments SET expires_at = ? WHERE user_id = ?",
+            (past_stage1_end, uid),
+        )
+        pid_1 = conn.execute("SELECT yookassa_payment_id FROM payments WHERE order_id = ?", (order_1,)).fetchone()[0]
+    assert pid_1 in yk_state
+
+    # Active 130,50 order across 72h boundary: /api/account preserves claimed 13050 terms.
+    acc_crossing = client.get("/api/account").get_json()["first_purchase_discount_offer"]
+    assert acc_crossing["claim_pending"] is True
+    assert acc_crossing["claimed_order_id"] == order_1
+    assert acc_crossing["final_amount_cents"] == 13050
+    assert acc_crossing["discount_percent"] == 10
+
+    # Must NOT create a new order or mutate order_1's amount when trying stage-2 CTA OR ordinary checkout.
+    r_try_20 = client.post("/api/payments/sbp", json={
+        "tariff_id": std_1m_id,
+        "discount_offer_code": discount_pilot.OFFER_CODE,
+        "discount_offer_percent": 20,
+        "discount_offer_amount_cents": 11600,
+    })
+    assert r_try_20.status_code == 409
+
+    r_try_ord = client.post("/api/payments/sbp", json={"tariff_id": std_1m_id})
+    assert r_try_ord.status_code == 409
+
+    # Telegram stage 2 MUST NOT be sent while order_1 is reserved!
+    sent_tg = []
+    monkeypatch.setattr(scheduler, "notification_allowed", lambda tg, kind: True)
+    monkeypatch.setattr(scheduler, "send_to_user", AsyncMock(side_effect=lambda *a, **kw: sent_tg.append(a) or True))
+    assert asyncio.run(scheduler.send_first_purchase_discount_stage2_offers(AsyncMock(), now=now)) == 0
+    assert sent_tg == []
+
+    with db_conn.get_db() as conn:
+        rows_after = conn.execute("SELECT order_id, amount_cents, status FROM payments WHERE user_id = ?", (uid,)).fetchall()
+        assert len(rows_after) == 1
+        assert rows_after[0]["order_id"] == order_1
+        assert rows_after[0]["amount_cents"] == 13050
+        assert rows_after[0]["status"] == "pending"
+
+    # 4) Scheduled reconciliation still picks up order_1 AFTER stage-1 expires_at (within stage-2 48h window) and frees it on cancel.
+    monkeypatch.setattr(db_requests, "get_reconcilable_yookassa_orders", lambda **_: [])
+    monkeypatch.setattr(billing, "check_yookassa_payment_status", AsyncMock(return_value="canceled"))
+    asyncio.run(scheduler.reconcile_yookassa_payments(None))
+    assert discount_pilot.get_user_assignment(uid)["claimed_order_id"] is None
+
+    # 5) Now cleanly in stage 2 (-20%, 11600).
+    acc2 = client.get("/api/account").get_json()["first_purchase_discount_offer"]
+    assert acc2["discount_stage"] == 2
+    assert acc2["discount_percent"] == 20
+    assert acc2["final_amount_cents"] == 11600
+    assert acc2["final_price_formatted"] == "116 ₽"
+
+    # Stale stage-1 CTA (10% / 13050) MUST be rejected with 409 (never silently create a 11600 order!).
+    stale_10 = client.post("/api/payments/sbp", json={
+        "tariff_id": std_1m_id,
+        "discount_offer_code": discount_pilot.OFFER_CODE,
+        "discount_offer_percent": 10,
+        "discount_offer_amount_cents": 13050,
+        "discount_offer_tariff_id": std_1m_id,
+        "discount_offer_vpn_key_id": kid,
+    })
+    assert stale_10.status_code == 409
+    assert stale_10.get_json()["error"] == "offer_not_available"
+
+    # Valid stage-2 CTA succeeds at exact 11600 kop (116 RUB) with regular 14500 renewal.
+    r2 = client.post("/api/payments/card", json={
+        "tariff_id": std_1m_id,
+        "auto_renew": True,
+        "discount_offer_code": discount_pilot.OFFER_CODE,
+        "discount_offer_percent": 20,
+        "discount_offer_amount_cents": 11600,
+        "discount_offer_tariff_id": std_1m_id,
+        "discount_offer_vpn_key_id": kid,
+    })
+    assert r2.status_code == 200
+    b2 = r2.get_json()
+    order_2 = b2["order_id"]
+    assert b2["amount_cents"] == 11600
+    assert b2["amount_rub"] == 116
+    assert b2["discount_cents"] == 2900
+    assert b2["discount_percent"] == 20
+    assert yk_amounts[-1] == 116
+
+    with db_conn.get_db() as conn:
+        p2 = dict(conn.execute("SELECT * FROM payments WHERE order_id = ?", (order_2,)).fetchone())
+        assert p2["amount_cents"] == 11600
+        assert p2["discount_cents"] == 2900
+        assert p2["renewal_amount_cents"] == 14500
+        assert p2["vpn_key_id"] == kid
+        pid_2 = p2["yookassa_payment_id"]
+
+    # Confirm stage-2 payment -> billing seals redeemed_order_id, saves 14500 recurring, stops all further offers!
+    yk_state[pid_2] = {
+        "id": pid_2,
+        "status": "succeeded",
+        "amount": {"value": "116.00", "currency": "RUB"},
+        "payment_method": {"saved": True, "id": "pm-seq-20", "type": "bank_card", "card": {"last4": "9999"}},
+    }
+    st_ok = client.get(f"/api/payments/sbp/{order_2}")
+    assert st_ok.status_code == 200
+    assert st_ok.get_json()["applied"] is True
+
+    assert discount_pilot.get_user_assignment(uid)["redeemed_order_id"] == order_2
+    assert client.get("/api/account").get_json()["first_purchase_discount_offer"] is None
+    with db_conn.get_db() as conn:
+        rec = dict(conn.execute("SELECT * FROM recurring_payment_methods WHERE user_id = ? AND active = 1", (uid,)).fetchone())
+        assert rec["amount_cents"] == 14500
+
+    # Next purchase after redemption is regular 14500; stale stage-2 CTA gets 409.
+    assert client.post("/api/payments/sbp", json={
+        "tariff_id": std_1m_id,
+        "discount_offer_code": discount_pilot.OFFER_CODE,
+        "discount_offer_percent": 20,
+        "discount_offer_amount_cents": 11600,
+    }).status_code == 409
+    next_ord = client.post("/api/payments/sbp", json={"tariff_id": std_1m_id})
+    assert next_ord.status_code == 200
+    assert next_ord.get_json()["amount_cents"] == 14500
+    assert next_ord.get_json()["discount_cents"] == 0
+
+
+def test_sequence_delivery_max_two_messages_suppression_paid_preserved_and_stop_after_purchase(monkeypatch, tmp_path):
+    _, std_1m_id, std_3m_id, trial_tid = _setup_migrated_db(monkeypatch, tmp_path, "seq_delivery.sqlite3")
+    _set_pilot_flags(enabled="1", enroll_new="1", reminder="1", sequence="1")
+    import bot.services.notifications as notifications
+    import database.db_trial_winback as winback
+
+    t0 = datetime.now(timezone.utc)
+    # 1) Connected sequence trialist (even ID so legacy winback would have targeted them too!)
+    uid_seq = 902
+    tg_seq, kid_seq = _insert_connected_trial_user(uid_seq, trial_tid=trial_tid, expires_at=t0 + timedelta(hours=65))
+    # 2) Connected sequence trialist who pays after stage 1 -> must NOT receive stage 2
+    uid_buyer = 904
+    tg_buyer, kid_buyer = _insert_connected_trial_user(uid_buyer, trial_tid=trial_tid, expires_at=t0 + timedelta(hours=20))
+    # 3) Connected sequence trialist with notifications OFF / bot blocked
+    uid_muted = 906
+    tg_muted, kid_muted = _insert_connected_trial_user(uid_muted, trial_tid=trial_tid, expires_at=t0 + timedelta(hours=20))
+    uid_blocked = 908
+    tg_blocked, kid_blocked = _insert_connected_trial_user(uid_blocked, trial_tid=trial_tid, expires_at=t0 + timedelta(hours=20))
+    # 4) Ordinary paid subscriber -> MUST keep service expiring_3d and expired notifications
+    uid_paid = 910
+    tg_paid = 700910
+    kid_paid = 5910
+    # 5) Legacy user who ALREADY received a 3-month ARCTRIAL20 voucher -> voucher must NOT be revoked!
+    uid_old_voucher = 912
+    tg_old_voucher, kid_old_voucher = _insert_connected_trial_user(
+        uid_old_voucher, trial_tid=trial_tid, expires_at=t0 - timedelta(days=3)
+    )
+
+    with db_conn.get_db() as conn:
+        conn.execute("UPDATE users SET notify_expiry = 0 WHERE id = ?", (uid_muted,))
+        conn.execute("CREATE TABLE IF NOT EXISTS lifecycle_delivery_blocked (user_id INTEGER PRIMARY KEY, telegram_id INTEGER NOT NULL, blocked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+        conn.execute("INSERT INTO lifecycle_delivery_blocked (user_id, telegram_id) VALUES (?, ?)", (uid_blocked, tg_blocked))
+        conn.execute(
+            "INSERT INTO users (id, telegram_id, username, used_trial) VALUES (?, ?, 'paid_u', 1)",
+            (uid_paid, tg_paid),
+        )
+        conn.execute(
+            "INSERT INTO vpn_keys (id, user_id, tariff_id, expires_at, traffic_used, sub_id) VALUES (?, ?, ?, ?, 9999, 'sub-paid-910')",
+            (kid_paid, uid_paid, std_1m_id, (t0 + timedelta(hours=65)).strftime("%Y-%m-%d %H:%M:%S")),
+        )
+        conn.execute(
+            "INSERT INTO payments (user_id, vpn_key_id, tariff_id, order_id, payment_type, amount_cents, period_days, status, paid_at, operation_type) "
+            "VALUES (?, ?, ?, 'paid-svc-1', 'yookassa_qr', 14500, 30, 'paid', ?, 'renew')",
+            (uid_paid, kid_paid, std_1m_id, (t0 - timedelta(days=27)).strftime("%Y-%m-%d %H:%M:%S")),
+        )
+        conn.execute(
+            "INSERT INTO trial_winback_offers (user_id, sent_at) VALUES (?, ?)",
+            (uid_old_voucher, (t0 - timedelta(hours=10)).strftime("%Y-%m-%d %H:%M:%S")),
+        )
+
+    sent_log: list[tuple[int, str, object]] = []
+    notified_keys: set[tuple[int, str]] = set()
+
+    async def fake_send(bot, telegram_id, text, reply_markup=None, photo=None):
+        sent_log.append((int(telegram_id), text, reply_markup))
+        return True
+
+    monkeypatch.setattr(scheduler, "get_setting", lambda k, d=None: "3" if k == "notification_days" else d)
+    monkeypatch.setattr(scheduler, "notification_allowed", lambda tg, kind: int(tg) != tg_muted)
+    monkeypatch.setattr(scheduler, "is_notification_sent_today", lambda kid, stage, days: (int(kid), stage) in notified_keys)
+    monkeypatch.setattr(scheduler, "log_notification_sent", lambda kid, stage: notified_keys.add((int(kid), stage)))
+    monkeypatch.setattr(scheduler, "send_to_user", fake_send)
+    monkeypatch.setattr(notifications, "render_template", lambda key, default, params: (default.replace("%дней%", params.get("%дней%", "")), None))
+    monkeypatch.setenv("WEBAPP_URL", "https://sub.arccnet.space")
+
+    # Step A: At 65h left (expiring_3d): sequence trialist is SUPPRESSED; ordinary paid user RECEIVES expiring_3d!
+    monkeypatch.setattr(scheduler, "get_expiring_keys", lambda days: [
+        {"vpn_key_id": kid_seq, "user_id": uid_seq, "user_telegram_id": tg_seq, "days_left": 3, "custom_name": "Trial"},
+        {"vpn_key_id": kid_paid, "user_id": uid_paid, "user_telegram_id": tg_paid, "days_left": 3, "custom_name": "Paid"},
+    ])
+    asyncio.run(scheduler.check_and_send_expiry_notifications(AsyncMock()))
+    assert [tg for tg, _, _ in sent_log] == [tg_paid]
+
+    # Step B: Move uid_seq into final 20h -> enrolls and receives Promo #1 inside expiring_1d (-10%, 130,50 RUB, MSK).
+    with db_conn.get_db() as conn:
+        conn.execute(
+            "UPDATE vpn_keys SET expires_at = ? WHERE id = ?",
+            ((t0 + timedelta(hours=20)).strftime("%Y-%m-%d %H:%M:%S"), kid_seq),
+        )
+    monkeypatch.setattr(scheduler, "get_expiring_keys", lambda days: [
+        {"vpn_key_id": kid_seq, "user_id": uid_seq, "user_telegram_id": tg_seq, "days_left": 1, "custom_name": "Trial"},
+    ])
+    asyncio.run(scheduler.check_and_send_expiry_notifications(AsyncMock()))
+    seq_msgs = [(text, kb) for tg, text, kb in sent_log if tg == tg_seq]
+    assert len(seq_msgs) == 1
+    assert "130,50 ₽" in seq_msgs[0][0]
+    assert "145 ₽" in seq_msgs[0][0]
+    assert "МСК" in seq_msgs[0][0]
+    assert ".." not in seq_msgs[0][0]
+    btn1 = seq_msgs[0][1].inline_keyboard[0][0]
+    assert btn1.text == "Продлить на месяц за 130,50 ₽"
+    assert "offer_entry=first_purchase_discount_10" in btn1.web_app.url
+
+    # Also enroll buyer, muted, blocked at t0.
+    for uid in (uid_buyer, uid_muted, uid_blocked):
+        assert discount_pilot.get_first_purchase_discount_offer(uid, now=t0, allow_assign=True) is not None
+
+    # Legacy 24h reminder MUST NOT send a second reminder for stage 1 even when trial_price_pilot_reminder_enabled='1'!
+    assert asyncio.run(scheduler.send_first_purchase_discount_reminders(AsyncMock(), now=t0 + timedelta(hours=50))) == 0
+
+    # Step C: Trial expires -> service 'expired' notification is SUPPRESSED for sequence trialist, SENT for paid user!
+    assert asyncio.run(scheduler.notify_expired_subscription(AsyncMock(), kid_seq, tg_seq, "Trial")) is False
+    assert asyncio.run(scheduler.notify_expired_subscription(AsyncMock(), kid_paid, tg_paid, "Paid")) is True
+
+    # Mark uid_buyer as purchased before stage 2 starts.
+    with db_conn.get_db() as conn:
+        conn.execute(
+            "INSERT INTO payments (user_id, vpn_key_id, tariff_id, order_id, payment_type, amount_cents, period_days, status, paid_at, operation_type) "
+            "VALUES (?, ?, ?, 'buyer-paid-1', 'yookassa_qr', 13050, 30, 'paid', ?, 'renew')",
+            (uid_buyer, kid_buyer, std_1m_id, (t0 + timedelta(hours=10)).strftime("%Y-%m-%d %H:%M:%S")),
+        )
+
+    # Step D: Stage 2 before 72h -> 0 sent; inside [72h, 120h) -> sent ONCE to uid_seq only (not buyer, muted, blocked).
+    assert asyncio.run(scheduler.send_first_purchase_discount_stage2_offers(AsyncMock(), now=t0 + timedelta(hours=71))) == 0
+    sent_s2_first = asyncio.run(scheduler.send_first_purchase_discount_stage2_offers(AsyncMock(), now=t0 + timedelta(hours=73)))
+    assert sent_s2_first == 1
+
+    # Repeat call inside 48h window -> 0 duplicates; after 120h -> 0.
+    assert asyncio.run(scheduler.send_first_purchase_discount_stage2_offers(AsyncMock(), now=t0 + timedelta(hours=75))) == 0
+    assert asyncio.run(scheduler.send_first_purchase_discount_stage2_offers(AsyncMock(), now=t0 + timedelta(hours=121))) == 0
+
+    seq_msgs_total = [(text, kb) for tg, text, kb in sent_log if tg == tg_seq]
+    assert len(seq_msgs_total) == 2  # strictly at most 2 promo/expiry messages!
+    assert "116 ₽" in seq_msgs_total[1][0]
+    assert "145 ₽" in seq_msgs_total[1][0]
+    assert "МСК" in seq_msgs_total[1][0]
+    btn2 = seq_msgs_total[1][1].inline_keyboard[0][0]
+    assert btn2.text == "Продлить на месяц за 116 ₽"
+    assert "offer_entry=first_purchase_discount_20" in btn2.web_app.url
+
+    # Buyer, muted, blocked received 0 stage-2 messages.
+    assert [tg for tg, _, _ in sent_log if tg in {tg_buyer, tg_muted, tg_blocked}] == []
+
+    # Step E: Legacy 3-month winback, expired survey, and reminder are suppressed for sequence users,
+    # while day-1 survey remains allowed and old delivered ARCTRIAL20 voucher is NOT revoked.
+    uid_seq_odd = 913
+    tg_seq_odd, kid_seq_odd = _insert_connected_trial_user(uid_seq_odd, trial_tid=trial_tid, expires_at=t0 + timedelta(hours=20))
+    uid_seq_even_offer = 914
+    tg_seq_even_offer, kid_seq_even_offer = _insert_connected_trial_user(
+        uid_seq_even_offer, trial_tid=trial_tid, expires_at=t0 + timedelta(hours=20)
+    )
+    assert discount_pilot.get_first_purchase_discount_offer(uid_seq_odd, now=t0, allow_assign=True) is not None
+    assert discount_pilot.get_first_purchase_discount_offer(uid_seq_even_offer, now=t0, allow_assign=True) is not None
+
+    with db_conn.get_db() as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES ('lifecycle_eligible_after', '2020-01-01 00:00:00')"
+        )
+        for u_id, k_id in ((uid_seq, kid_seq), (uid_seq_odd, kid_seq_odd), (uid_seq_even_offer, kid_seq_even_offer)):
+            conn.execute(
+                "UPDATE users SET created_at = ? WHERE id = ?",
+                ((t0 - timedelta(days=10)).strftime("%Y-%m-%d %H:%M:%S"), u_id),
+            )
+            conn.execute(
+                "UPDATE vpn_keys SET expires_at = ?, last_online_at = ? WHERE id = ?",
+                (
+                    (t0 - timedelta(days=3)).strftime("%Y-%m-%d %H:%M:%S"),
+                    (t0 - timedelta(days=4)).strftime("%Y-%m-%d %H:%M:%S"),
+                    k_id,
+                ),
+            )
+        conn.execute(
+            "UPDATE trial_entitlements SET activated_at = ? WHERE user_id = ?",
+            ((t0 - timedelta(days=2)).strftime("%Y-%m-%d %H:%M:%S"), uid_seq),
+        )
+        # Simulate a pre-existing winback row for uid_seq to verify reminder is suppressed too.
+        conn.execute(
+            "INSERT OR REPLACE INTO trial_winback_offers (user_id, sent_at) VALUES (?, ?)",
+            (uid_seq, (t0 - timedelta(hours=30)).strftime("%Y-%m-%d %H:%M:%S")),
+        )
+
+    fake_bot = AsyncMock()
+    asyncio.run(scheduler._send_lifecycle_batch(fake_bot))
+    # Only the day-1 rating photo was sent to tg_seq; odd survey, even 3m offer, and winback reminder are all suppressed.
+    photo_targets = [call.args[0] for call in fake_bot.send_photo.call_args_list]
+    assert photo_targets.count(tg_seq) == 1
+    assert tg_seq_odd not in photo_targets
+    assert tg_seq_even_offer not in photo_targets
+    assert all(call.args[0] not in {tg_seq, tg_seq_odd, tg_seq_even_offer} for call in fake_bot.send_message.call_args_list)
+
+    # Pre-existing delivered ARCTRIAL20 voucher for non-sequence user stays valid!
+    if std_3m_id is not None:
+        with db_conn.get_db() as conn:
+            t3 = dict(conn.execute("SELECT * FROM tariffs WHERE id = ?", (std_3m_id,)).fetchone())
+        assert winback.offer_discount(uid_old_voucher, t3, custom=False) is True
