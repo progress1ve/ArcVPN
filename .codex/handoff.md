@@ -1,3 +1,7 @@
+# Реферальный экран и код пилотов выложены — 2026-12-09
+
+Runtime 6103af9e на Poland, схема v80, бот и API активны. Скидка и сравнение триала 7/25 готовы технически с выключенными флагами. Кабинет и бот показывают действующую реферальную механику, а кнопка согласия сохраняет кампанию при перезапуске бота. Бонусы +5 и +15 подтверждены в настройках. 44 теста прошли, браузер проверил опубликованную сборку на четырёх размерах. Окно первых 5 участников исходного оффера начинает закрываться 23 декабря около 12:00 МСК. Следующий шаг — замер первой группы, затем по одному включать пилоты цены и длительности. См. .codex/stages/current.md.
+
 # Trial renewal offer live — 2026-12-09
 
 Production runtime 5327790d on Poland, database v78, bot and subscription API active. Eligible connected trial users can open Standard for 145 RUB per 30 days from the cabinet or the existing Telegram expiry message. Public and local checkout acceptance are recorded in .codex/stages/current.md. Production telemetry sees 5 eligible users with no completed 14-day windows as of 2026-12-09. Next: review mature first-purchase conversion and revenue per eligible user. Scoped rollback retains the additive schema and customer data.
