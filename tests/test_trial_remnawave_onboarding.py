@@ -126,12 +126,21 @@ async def _noop():
     return None
 
 
-def test_onboarding_is_two_actions_and_trial_copy_has_no_legacy_server_count():
-    markup = create_onboarding_kb()
-    labels = [button.text for row in markup.inline_keyboard for button in row]
-    assert labels == ["🚀 Подключиться", "Продолжить в боте"]
-    text = trial_welcome_text({"first_name": "Alex"}, {"trial_days": 7, "trial_traffic_gb": 1024})
-    assert "7 дней" in text
+def test_onboarding_opens_device_selection_after_trial_is_ready(monkeypatch):
+    monkeypatch.setenv("WEBAPP_URL", "https://example.test/")
+    markup = create_onboarding_kb(trial_ready=True)
+    buttons = [button for row in markup.inline_keyboard for button in row]
+    assert [button.text for button in buttons] == ["🚀 Подключиться", "Меню бота", "Нужна помощь"]
+    assert buttons[0].web_app.url == "https://example.test/app/?screen=connect"
+    assert buttons[2].callback_data == "bot_help"
+
+    fallback = create_onboarding_kb(trial_ready=False).inline_keyboard[0][0]
+    assert fallback.text == "Открыть кабинет"
+    assert fallback.web_app.url == "https://example.test/app/"
+
+    text = trial_welcome_text({"first_name": "Alex"}, {"trial_days": 25, "trial_traffic_gb": 5})
+    assert "25 дней" in text
+    assert "Для специальных профилей — <b>5 ГБ</b>" in text
     assert "Серверов:" not in text
 
 

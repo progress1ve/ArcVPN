@@ -132,15 +132,16 @@ def build_fallback_home_text(user: dict, primary_key: Optional[Dict[str, Any]]) 
     )
 
 
-def create_onboarding_kb() -> InlineKeyboardMarkup:
-    """Минимальный вход: Mini App и резервный интерфейс в чате."""
+def create_onboarding_kb(*, trial_ready: bool) -> InlineKeyboardMarkup:
+    """Открывает установку VPN для выданного триала или кабинет для проверки подписки."""
     from aiogram.types import WebAppInfo
     import os, config
     webapp_url = os.getenv("WEBAPP_URL", config.SUBSCRIPTION_URL)
     builder = InlineKeyboardBuilder()
+    cabinet_url = f"{webapp_url.rstrip('/')}/app/"
     builder.row(InlineKeyboardButton(
-        text="🚀 Подключиться",
-        web_app=WebAppInfo(url=f"{webapp_url.rstrip('/')}/app/"),
+        text="🚀 Подключиться" if trial_ready else "Открыть кабинет",
+        web_app=WebAppInfo(url=f"{cabinet_url}?screen=connect" if trial_ready else cabinet_url),
         style="primary",
     ))
     builder.row(InlineKeyboardButton(
@@ -389,9 +390,9 @@ async def cmd_start(message: Message, state: FSMContext, command: CommandObject)
     # Создаем клавиатуру с кнопкой пробного периода если нужно
     if is_new:
         text = trial_welcome_text(user, trial_result)
-        kb = create_onboarding_kb()
+        kb = create_onboarding_kb(trial_ready=bool(trial_result))
         # Первое сообщение после согласия и подписки намеренно без картинки:
-        # пользователь сразу видит выданный trial и два понятных действия.
+        # пользователь сразу видит состояние триала и доступные действия.
         welcome_photo = None
     else:
         # Старые main_page_text/photo_file_id больше не управляют пользовательским UI.
@@ -964,7 +965,7 @@ async def check_subscribe_handler(callback: CallbackQuery, state: FSMContext):
         # Проверяем админа
         is_admin = user_id in ADMIN_IDS
         
-        keyboard = create_onboarding_kb()
+        keyboard = create_onboarding_kb(trial_ready=bool(trial_result))
         
         # Получаем правильное приветственное сообщение
         text = trial_welcome_text(user, trial_result)
