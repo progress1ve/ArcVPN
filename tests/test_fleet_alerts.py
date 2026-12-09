@@ -31,7 +31,13 @@ def test_failed_direct_probe_with_incomplete_external_evidence_is_unknown():
 
 
 def test_retired_and_bridge_nodes_are_not_monitored():
-    for name in ("ArcVPN Finland", "ArcVPN Finland LTE", "ArcVPN Albania WCloud", "ArcVPN Moscow Bridge"):
+    for name in (
+        "ArcVPN Finland",
+        "ArcVPN Finland LTE",
+        "ArcVPN Albania WCloud",
+        "ArcVPN Moscow Bridge",
+        "ArcVPN Germany Turtle",
+    ):
         assert not should_monitor({"name": name, "isDisabled": False})
     assert should_monitor({"name": "ArcVPN Germany 1chost", "isDisabled": False})
 

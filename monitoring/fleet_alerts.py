@@ -25,6 +25,7 @@ EXCLUDED_NODE_NAMES = {
     "arcvpn finland lte",
     "arcvpn albania wcloud",
     "arcvpn moscow bridge",
+    "arcvpn germany turtle",
 }
 
 

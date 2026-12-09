@@ -522,7 +522,7 @@ function NodesTab({
 }: NodesTabProps) {
   const { t } = useTranslation();
   const canManage = usePermissionStore((s) => s.hasPermission('nodes:preflight'));
-  const currentHosts = new Set(['87.251.19.197', '88.216.62.135', '136.148.220.228', '45.141.202.248', '217.60.190.2']);
+  const currentHosts = new Set(['87.251.19.197', '88.216.62.135', '136.148.220.228', '45.141.202.248']);
   const visibleNodes = nodes.filter((node) => currentHosts.has(nodeInventoryHost(node.address)));
   const { data: registry } = useQuery({ queryKey: ['arcvpn-node-registry'], queryFn: () => import.meta.env.DEV ? Promise.resolve({ nodes: [] }) : getJson('/api/admin/nodes/registry') });
   const documentedNodes = (registry?.nodes || []) as Array<{ host: string; alias: string; role: string; location?: string; status?: string }>;
@@ -633,7 +633,7 @@ function NodesTab({
               key={node.uuid}
               node={node}
               registryState={documentedNodes.find((server) => server.host === nodeInventoryHost(node.address))?.status}
-              providerName={node.address === '217.60.190.2' ? 'Turtle Ground' : nodeInventoryHost(node.address) === '45.141.202.248' ? 'RoyaleHosting' : node.address === '88.216.62.135' ? 'Cherry Servers' : node.address === '136.148.220.228' ? 'HostUp' : node.address === '87.251.19.197' ? 'One Cent Host' : providerByUuid[node.uuid]}
+              providerName={nodeInventoryHost(node.address) === '45.141.202.248' ? 'RoyaleHosting' : node.address === '88.216.62.135' ? 'Cherry Servers' : node.address === '136.148.220.228' ? 'HostUp' : node.address === '87.251.19.197' ? 'One Cent Host' : providerByUuid[node.uuid]}
               isCdnOrigin={registry?.cdn_origin === nodeInventoryHost(node.address)}
               realtime={realtimeByUuid[node.uuid]}
               onAction={onAction}
