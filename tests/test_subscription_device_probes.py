@@ -103,6 +103,24 @@ def test_gzip_only_on_negotiated_complete_profile(encoding, compressed):
         assert (gzip.decompress(res.data) if compressed else res.data) == content
 
 
+def test_bound_slots_have_separate_refresh_limits_but_share_ip_limit():
+    with route_mocks() as mocks, \
+            patch.object(api, "TOKEN_RATE_LIMITER", api.SlidingWindowRateLimiter(2, 60)), \
+            patch.object(api, "IP_RATE_LIMITER", api.SlidingWindowRateLimiter(3, 60)):
+        mocks["resolve_device_subscription"].return_value = {
+            "sub_id": "same-master", "state": "allowed", "platform": "ios",
+        }
+        client = api.app.test_client()
+        first = "/sub/" + "a" * 32
+        second = "/sub/" + "b" * 32
+        assert client.get(first).status_code == 200
+        assert client.get(first + "?format=json").status_code == 200
+        blocked = client.get(first, headers={"X-Hwid":"another-device"})
+        assert blocked.status_code == 429 and int(blocked.headers["Retry-After"]) > 0
+        assert client.get(second).status_code == 200
+        assert client.get(second).status_code == 429
+
+
 @contextmanager
 def route_mocks(state=None):
     stack = ExitStack()

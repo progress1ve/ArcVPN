@@ -3133,6 +3133,10 @@ def subscription(sub_id: str, path_device_token: str = ''):
             return _subscription_not_available()
 
         default_limit = int(getattr(config, "DEFAULT_LIMIT_IP", 2) or 2)
+        # Use the actual submitted subscription URL before resolving a device
+        # alias to its owner. Query parameters and untrusted HWIDs cannot
+        # multiply the rate budget of a valid URL.
+        refresh_key = hashlib.sha256(sub_id.encode("utf-8")).hexdigest()
         device_alias = resolve_device_subscription(sub_id, default_limit)
         profile_title = PROFILE_TITLE
         if device_alias:
@@ -3155,7 +3159,7 @@ def subscription(sub_id: str, path_device_token: str = ''):
         client_family = _detect_client_family(request.headers.get("User-Agent", ""))
         client_ip = _extract_client_ip()
 
-        token_allowed, token_retry_after = TOKEN_RATE_LIMITER.allow(sub_id)
+        token_allowed, token_retry_after = TOKEN_RATE_LIMITER.allow(refresh_key)
         if not token_allowed:
             logger.warning("Превышен rate limit обновления подписки: %s", masked_sub_id)
             response = Response("Too many refresh requests", status=429, mimetype="text/plain")
