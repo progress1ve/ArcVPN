@@ -12,6 +12,7 @@ from monitoring.royale_owner import OWNER
 DB = Path(__file__).resolve().parents[1] / "database" / "vpn_bot.db"
 PRIMARY = "sub.arccnet.space"
 RESERVE = "cdn-de.arccnet.space"
+ALTERNATE = "arccnet.space"
 MAX_BYTES = 2 * 1024 * 1024
 
 
@@ -35,7 +36,7 @@ def classify(body):
         return "invalid"
     for profile in profiles:
         state = (profile.get("meta") or {}).get("arcvpnAccessState")
-        if state in {"limit", "revoked", "legacy"}:
+        if state in {"limit", "revoked", "legacy", "hwid"}:
             return "access_denied"
     for profile in profiles:
         for outbound in profile.get("outbounds", []):
@@ -45,9 +46,9 @@ def classify(body):
     return "no_peers"
 
 
-def check(primary):
-    host = PRIMARY if primary else RESERVE
-    result = {"probe": "primary_profile" if primary else "reserve_route"}
+def check(primary, *, alternate=False):
+    host = PRIMARY if primary else (ALTERNATE if alternate else RESERVE)
+    result = {"probe": "primary_profile" if primary else ("alternate_route" if alternate else "reserve_route")}
     started = time.monotonic()
     connection = http.client.HTTPSConnection(host, timeout=14 if primary else 6)
     try:
@@ -58,7 +59,8 @@ def check(primary):
         connection.connect()
         result["tls_ms"] = round((time.monotonic() - started) * 1000)
         # Never forward an owner's access link to the CDN or follow redirects.
-        connection.request("GET", "/sub/" + alias + "?format=json", headers={
+        query = "?format=json" if primary else "?hwid=1"
+        connection.request("GET", "/sub/" + alias + query, headers={
             "User-Agent": "ArcVPN-Subscription-Probe/1", "Accept-Encoding": "gzip"
         })
         response = connection.getresponse()
@@ -87,7 +89,7 @@ def check(primary):
 
 
 if __name__ == "__main__":
-    results = [check(True), check(False)]
+    results = [check(True), check(False), check(False, alternate=True)]
     print(json.dumps(results))
     sys.exit(2 if results[0]["outcome"] != "profile_ok" else
-             1 if results[1]["outcome"] != "route_ok" else 0)
+             1 if any(r["outcome"] != "route_ok" for r in results[1:]) else 0)

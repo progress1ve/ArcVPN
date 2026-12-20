@@ -14,18 +14,19 @@ from bot.keyboards.user import main_menu_kb
 from bot.states.user_states import RenameKey, ReplaceKey
 from bot.utils.text import escape_html, safe_edit_or_send
 
+from subscription_urls import ALTERNATE_ORIGIN, shared_subscription_url
+
 logger = logging.getLogger(__name__)
 
 router = Router()
 
 
 def _subscription_urls(sub_id: str) -> tuple[str, str]:
-    """Return the raw subscription URL and the HTTPS Happ import bridge."""
-    import os, config
-    webapp_url = os.getenv("WEBAPP_URL", config.SUBSCRIPTION_URL)
+    """Return the shared subscription URL and the HTTPS import bridge."""
+    import config
 
     base = config.SUBSCRIPTION_URL.rstrip("/")
-    subscription_url = f"{base}/sub/{sub_id}"
+    subscription_url = shared_subscription_url(base, sub_id)
     return subscription_url, f"{base}/import/{sub_id}"
 
 
@@ -33,7 +34,7 @@ def _reserve_subscription_url(sub_id: str) -> str:
     import os
 
     base = os.getenv("SUBSCRIPTION_CDN_RESERVE_URL", "https://cdn-de.arccnet.space")
-    return f"{base.rstrip('/')}/sub/{sub_id}"
+    return shared_subscription_url(base, sub_id)
 
 @router.message(Command('mykeys'))
 async def cmd_mykeys(message: Message, state: FSMContext):
@@ -355,14 +356,15 @@ async def show_subscription_handler(callback: CallbackQuery):
         url=import_url,
         style="primary",
     ))
-    builder.row(InlineKeyboardButton(text="Резервная подписка · CDN", callback_data="show_cdn_subscription"))
+    builder.row(InlineKeyboardButton(text="📲 Импортировать в INCY", url=import_url + "?client=incy"))
+    builder.row(InlineKeyboardButton(text="Резервные ссылки", callback_data="show_cdn_subscription"))
     builder.row(
         InlineKeyboardButton(text="← Назад", callback_data="my_keys"),
         InlineKeyboardButton(text="🏠 На главную", callback_data="start"),
     )
     text = (
         "📲 <b>Подключить VPN</b>\n\n"
-        "Нажмите кнопку ниже — Happ откроется и добавит подписку.\n\n"
+        "Выберите Happ или INCY. Для всех устройств действует одна ссылка.\n\n"
         f'🔗 <b>Ссылка на подписку</b>\n\n'
         f'<code>{escape_html(subscription_url)}</code>\n\n'
         '👆 Нажмите на ссылку, чтобы скопировать.\n\n'
@@ -382,12 +384,15 @@ async def show_cdn_subscription(callback: CallbackQuery):
         await callback.answer('Подписка не найдена', show_alert=True)
         return
     reserve = _reserve_subscription_url(str(primary['sub_id']))
+    alternate = shared_subscription_url(ALTERNATE_ORIGIN, str(primary['sub_id']))
     builder = InlineKeyboardBuilder()
     builder.row(InlineKeyboardButton(text='← Назад', callback_data='show_subscription'))
     await safe_edit_or_send(callback.message,
-        '🔗 <b>Резервная подписка через CDN</b>\n\n'
-        'Если основной адрес не открывается, скопируйте эту ссылку и добавьте в VPN-клиент:\n\n'
+        '🔗 <b>Резервные ссылки</b>\n\n'
+        'Если основной адрес не открывается, попробуйте через CDN\n'
         f'<code>{escape_html(reserve)}</code>\n\n'
+        'Или через другой домен того же сервера\n'
+        f'<code>{escape_html(alternate)}</code>\n\n'
         'Доступ, срок и лимит устройств общие с основной подпиской.', reply_markup=builder.as_markup())
     await callback.answer()
 

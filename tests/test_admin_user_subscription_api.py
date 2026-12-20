@@ -202,6 +202,7 @@ def test_push_key_derives_active_state_and_device_limit(monkeypatch):
 
     client = PushClient()
     future = (datetime.now(timezone.utc) + timedelta(days=10)).isoformat()
+    monkeypatch.setattr("bot.services.remnawave_stats.remnawave_authority_config", lambda: {})
     monkeypatch.setattr(database_requests, "get_vpn_key_by_id", lambda _key_id: remnawave_key(future))
     monkeypatch.setattr(vpn_api, "get_client_from_server_data", lambda _server: client)
 

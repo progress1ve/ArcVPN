@@ -32,6 +32,89 @@ def test_migration_does_not_backfill_old_devices(db):
         assert c.execute('SELECT COUNT(*) FROM device_connection_notifications').fetchone()[0] == 0
 
 
+def test_restore_needs_owner_confirmation_capacity_and_same_revocation(db, monkeypatch):
+    import subscription_api as api
+    from database.db_webapp import (
+        anonymous_import_token, get_restorable_devices, resolve_device_subscription, revoke_user_device,
+    )
+    alias = register_import_device('test-sub', 'device-one', 'ios', '', 'Phone')
+    register_import_device('test-sub', anonymous_import_token('test-sub'), 'unknown', '', 'Anonymous')
+    assert revoke_user_device(123, 1)
+    assert revoke_user_device(123, 2)
+    devices = get_restorable_devices(123)
+    assert len(devices) == 1 and set(devices[0]) == {'id','display_name','platform','revoked_at'}
+    payload = {'confirm': True, 'revoked_at': devices[0]['revoked_at']}
+    client = api.app.test_client()
+    path = '/api/devices/1/restore'
+    monkeypatch.setattr(api, '_webapp_telegram_id', lambda: None)
+    assert client.post(path, json=payload).status_code == 401
+    monkeypatch.setattr(api, '_webapp_telegram_id', lambda: 124)
+    assert client.post(path, json=payload).status_code == 404
+    monkeypatch.setattr(api, '_webapp_telegram_id', lambda: 123)
+    assert client.post(path, json={}).status_code == 409
+    assert client.post(path, json={**payload, 'revoked_at':'stale'}).status_code == 404
+    assert client.post('/api/devices/2/restore', json=payload).status_code == 404
+    with db.get_db() as c:
+        c.execute('UPDATE users SET device_limit=1')
+    register_import_device('test-sub', 'other', 'ios', '', 'Second')
+    assert client.post(path, json=payload).json['error'] == 'device_limit'
+    assert resolve_device_subscription(alias, 1)['state'] == 'revoked'
+    assert revoke_user_device(123, 3)
+    assert client.post(path, json=payload).status_code == 200
+    assert client.post(path, json=payload).status_code == 404
+    assert resolve_device_subscription(alias, 1)['state'] == 'allowed'
+
+
+def test_shared_client_round_trip_with_real_device_store(db, monkeypatch):
+    from types import SimpleNamespace
+    from flask import Response
+    import subscription_api as api
+    from database.db_webapp import revoke_user_device
+    key = 'fixture_shared_subscription'
+    with db.get_db() as c:
+        c.execute('UPDATE users SET device_limit=1')
+        c.execute('UPDATE vpn_keys SET sub_id=?', (key,))
+    monkeypatch.setattr(api, 'get_active_key_by_subscription_id', lambda _: SimpleNamespace(has_available_traffic=True))
+    monkeypatch.setattr(api, '_resolve_subscription_source', lambda *_: SimpleNamespace(
+        prepared='live', source='remnawave', fallback_reason=None))
+    monkeypatch.setattr(api, '_response_from_prepared', lambda prepared, *_: Response(prepared))
+    monkeypatch.setattr(api, '_prepare_device_limit_subscription', lambda _, __, reason: reason)
+    monkeypatch.setattr('bot.services.friend_subscriptions.guest_access_allowed', lambda _: True)
+    client = api.app.test_client()
+    def fetch(agent, hwid='same-client=='):
+        return client.get('/sub/' + key + '?hwid=1', headers={'User-Agent':agent, 'X-Hwid':hwid}).data
+    assert fetch('INCY') == fetch('Happ') == b'live'
+    assert fetch('Happ', 'other-device') == b'limit'
+    with db.get_db() as c:
+        assert c.execute('SELECT count(*) FROM user_devices').fetchone()[0] == 1
+        assert c.execute('SELECT count(*) FROM device_connection_notifications').fetchone()[0] == 1
+    assert revoke_user_device(123, 1)
+    assert fetch('Happ') == fetch('INCY') == b'revoked'
+
+
+def test_reissue_only_by_confirmed_admin_and_only_selected_key(db, monkeypatch):
+    import subscription_api as api
+    monkeypatch.setattr(api, '_admin_authorized', lambda *_: True)
+    monkeypatch.setattr(api, '_admin_telegram_id', lambda: 123)
+    monkeypatch.setattr(api, '_append_admin_audit_best_effort', lambda *args, **kwargs: None)
+    with db.get_db() as c:
+        c.execute("INSERT INTO vpn_keys(id,user_id,tariff_id,sub_id,client_uuid,expires_at) VALUES(2,1,1,'other-sub','other-uuid',datetime('now','+1 day'))")
+    first = register_import_device('test-sub','device-a','ios','','Phone')
+    second = register_import_device('other-sub','device-b','ios','','Phone')
+    path = '/api/admin/users/123/subscription'
+    client = api.app.test_client()
+    action = {'action':'regenerate_url'}
+    assert client.patch(path, json=action).status_code == 409
+    with db.get_db() as c:
+        assert c.execute('SELECT sub_id FROM vpn_keys WHERE id=1').fetchone()[0] == 'test-sub'
+    assert client.patch(path, json={**action,'confirm_reissue':True}).status_code == 200
+    with db.get_db() as c:
+        rows = c.execute('SELECT device_sub_id,is_active FROM user_devices ORDER BY id').fetchall()
+        assert rows[0][0] != first and not rows[0][1]
+        assert rows[1][:] == (second, 1)
+        assert c.execute('SELECT client_uuid FROM vpn_keys WHERE id=1').fetchone()[0] == 'test-uuid'
+
+
 def test_background_cannot_reactivate_and_explicit_reimport_keeps_alias(db):
     from database.db_webapp import revoke_user_device, resolve_device_subscription
     args = ('test-sub', 'same', 'android', 'Phone', 'Phone')

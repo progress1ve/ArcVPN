@@ -83,7 +83,7 @@ def get_or_create_user(telegram_id: int, username: Optional[str] = None) -> tupl
             attempts += 1
         
         cursor = conn.execute(
-            "INSERT INTO users (telegram_id, username, referral_code) VALUES (?, ?, ?)",
+            "INSERT INTO users (telegram_id, username, referral_code, enforce_device_tokens) VALUES (?, ?, ?, 1)",
             (telegram_id, username, referral_code)
         )
         logger.info(f"Новый пользователь: {telegram_id} (@{username}), referral_code: {referral_code}")

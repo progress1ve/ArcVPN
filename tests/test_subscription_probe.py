@@ -3,7 +3,7 @@ import pytest
 from monitoring import subscription_probe as probe
 
 
-@pytest.mark.parametrize("reason", ["legacy", "revoked", "limit"])
+@pytest.mark.parametrize("reason", ["legacy", "revoked", "limit", "hwid"])
 def test_200_notice_is_not_success(reason):
     assert probe.classify(json.dumps([{"meta":{"arcvpnAccessState":reason}}])) == "access_denied"
 

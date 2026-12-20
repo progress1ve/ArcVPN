@@ -156,6 +156,11 @@ async def synchronize(apply: bool, db_path: Path) -> dict:
                     verified = await client.get_user(username)
                     if str((verified or {}).get("vlessUuid")) != str(key["client_uuid"]):
                         raise RuntimeError("UUID verification failed")
+                    # The next timer run retries the current DB state, never the order.
+                    if verified.get("status") != "ACTIVE" or not verified.get("expireAt") or (
+                        iso_expiry(verified["expireAt"]) != payload["expireAt"]
+                    ):
+                        raise RuntimeError("Subscription expiry or status verification failed")
                     result["verified"] += 1
             except Exception as exc:  # continue so one legacy record cannot block all users
                 result["errors"].append({"key_id": key["id"], "error": str(exc)})

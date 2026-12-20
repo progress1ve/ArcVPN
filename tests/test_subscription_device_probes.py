@@ -121,6 +121,57 @@ def test_bound_slots_have_separate_refresh_limits_but_share_ip_limit():
         assert client.get(second).status_code == 429
 
 
+@pytest.mark.parametrize("agent", ["INCY/1", "Happ/2.9"])
+def test_shared_hwid_enforced_even_for_old_accounts(agent):
+    with route_mocks() as mocks:
+        mocks["subscription_requires_device_token"].return_value = False
+        client = api.app.test_client()
+        path = "/sub/probe_subscription_123"
+        headers = {"User-Agent":agent}
+        assert client.get(path, headers=headers).data == b"live"
+        assert client.head(path + "?hwid=1", headers=headers).status_code == 200
+        for invalid in ("", "a", "1234 !invalid", "x"*129):
+            client.get(path + "?hwid=1", headers={**headers, "X-Hwid":invalid})
+            assert mocks["_prepare_device_limit_subscription"].call_args.args[-1] == "hwid"
+        mocks["register_import_device"].assert_not_called()
+        mocks["get_import_device_access_state"].side_effect = [None, "allowed"]
+        response = client.get(path + "?hwid=1", headers={**headers, "X-Hwid":"client-123=="})
+        assert response.data == b"live"
+        assert mocks["register_import_device"].call_args.args[1] == "happ-hwid-v1:client-123=="
+
+
+@pytest.mark.parametrize("state", ["allowed", "revoked"])
+def test_previously_unparsed_hwid_keeps_old_anonymous_slot(state):
+    with route_mocks() as mocks:
+        mocks["get_import_device_access_state"].side_effect = [None, state]
+        result = api.app.test_client().get("/sub/probe_subscription_123",
+                                          headers={"User-Agent":"Happ", "X-Hwid":"client-123=="})
+        assert (result.data == b"live") == (state == "allowed")
+        mocks["register_import_device"].assert_not_called()
+
+
+@pytest.mark.parametrize("suffix", ["/device_token_12345678", "?device=device_token_12345678"])
+@pytest.mark.parametrize("state", ["allowed", "revoked", "limit", None])
+def test_explicit_legacy_tokens_win_over_hwid(suffix, state):
+    with route_mocks(state) as mocks:
+        res = api.app.test_client().get("/sub/probe_subscription_123" + suffix,
+                                       headers={"User-Agent":"INCY", "X-Hwid":"different-device"})
+        assert (res.data == b"live") == (state == "allowed")
+        mocks["register_import_device"].assert_not_called()
+        assert mocks["get_import_device_access_state"].call_args.args[1] == "device_token_12345678"
+
+
+def test_refresh_rate_only_separates_authorized_hwids():
+    with route_mocks() as mocks, patch.object(api, "TOKEN_RATE_LIMITER", api.SlidingWindowRateLimiter(1, 60)):
+        mocks["get_import_device_access_state"].side_effect = ["allowed","allowed","allowed","revoked",None]
+        client = api.app.test_client()
+        def get(name):
+            return client.get("/sub/probe_subscription_123?hwid=1", headers={"X-Hwid": name}).status_code
+        assert [get(name) for name in ("phone-one", "phone-two", "phone-one", "unknown1", "unknown2")] == [
+            200, 200, 429, 200, 429
+        ]
+
+
 @contextmanager
 def route_mocks(state=None):
     stack = ExitStack()

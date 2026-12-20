@@ -80,6 +80,9 @@ from database.requests import (
     get_notification_preferences,
     update_notification_preferences,
     get_user_devices,
+    anonymous_import_token,
+    get_restorable_devices,
+    restore_user_device,
     rename_user_device,
     revoke_user_device,
     register_import_device,
@@ -126,6 +129,7 @@ from bot.services.vpn_api import disable_key_on_panel, get_client_from_server_da
 from bot.services.reserve import get_reserve_client_info
 from bot.services import support_ai
 from monitoring.m3t_routing import load_rules as load_m3t_rules
+from subscription_urls import ALTERNATE_ORIGIN, shared_subscription_url
 from subscription_pages import render_import_page, render_silent_import_page, render_silent_incy_import_page, render_user_agreement
 
 # Конфиг читаем через getattr с дефолтами: устаревший config.py (а он не
@@ -2202,8 +2206,13 @@ def _prepare_device_limit_subscription(
     variants = {
         "revoked": (
             "⛔ Подписка удалена на этом устройстве",
-            "📱 Подключите устройство заново в ArcVPN",
+            "📱 Проверьте раздел «Устройства» в ArcVPN",
             "💬 Если это ошибка — напишите в поддержку",
+        ),
+        "hwid": (
+            "📱 Приложение не передало ID устройства",
+            "⚙️ Включите передачу HWID в Happ или INCY",
+            "🔄 Обновите подписку",
         ),
         "legacy": (
             "🔄 Требуется обновить подключение",
@@ -2212,7 +2221,7 @@ def _prepare_device_limit_subscription(
         ),
         "limit": (
             "⛔ Превышен лимит устройств",
-            "➕ Докупите дополнительное устройство",
+            "📱 Для своего устройства откройте «Ссылки»",
             "⚙️ ArcVPN → Настройки → Устройства",
         ),
     }
@@ -2268,25 +2277,17 @@ def _subscription_temporarily_unavailable() -> Response:
     return Response("Subscription temporarily unavailable", status=503, mimetype="text/plain")
 
 
-def _happ_device_identity() -> Optional[Dict[str, str]]:
-    """Return the stable identity Happ sends while fetching a subscription."""
+def _client_device_identity() -> Optional[Dict[str, str]]:
+    """Use one namespace for both clients, preserving existing stored hashes."""
     hwid = (request.headers.get("X-Hwid") or "").strip()
-    if not hwid or len(hwid) > 128 or not re.fullmatch(r"[A-Za-z0-9._:-]{6,128}", hwid):
+    if not hwid or len(hwid) > 128 or not re.fullmatch(r"[A-Za-z0-9._:-][A-Za-z0-9._:=-]{5,127}", hwid):
         return None
     platform = _clean_text(request.headers.get("X-Device-Os"), 32).lower() or "unknown"
     model = _clean_text(request.headers.get("X-Device-Model"), 96)
-    display_name = model or {
-        "ios": "iPhone / iPad",
-        "android": "Android",
-        "windows": "Windows",
-        "macos": "Mac",
-        "linux": "Linux",
-    }.get(platform, "Устройство Happ")
     return {
         "token": "happ-hwid-v1:" + hwid,
         "platform": platform,
         "model": model,
-        "display_name": display_name,
     }
 
 
@@ -3133,9 +3134,7 @@ def subscription(sub_id: str, path_device_token: str = ''):
             return _subscription_not_available()
 
         default_limit = int(getattr(config, "DEFAULT_LIMIT_IP", 2) or 2)
-        # Use the actual submitted subscription URL before resolving a device
-        # alias to its owner. Query parameters and untrusted HWIDs cannot
-        # multiply the rate budget of a valid URL.
+        # Alias URLs keep their existing independent budgets.
         refresh_key = hashlib.sha256(sub_id.encode("utf-8")).hexdigest()
         device_alias = resolve_device_subscription(sub_id, default_limit)
         profile_title = PROFILE_TITLE
@@ -3158,6 +3157,22 @@ def subscription(sub_id: str, path_device_token: str = ''):
 
         client_family = _detect_client_family(request.headers.get("User-Agent", ""))
         client_ip = _extract_client_ip()
+
+        device_token = (path_device_token or request.args.get("device") or "").strip()
+        shared = request.args.get("hwid") == "1"
+        direct = not device_alias and not device_token and (
+            shared or subscription_requires_device_token(sub_id)
+        )
+        identity = _client_device_identity() if direct else None
+        access_token = identity["token"] if identity else device_token
+        access_state = None
+        if not device_alias and (identity or re.fullmatch(r"[A-Za-z0-9_-]{16,128}", device_token)):
+            access_state = get_import_device_access_state(
+                sub_id, access_token, get_subscription_device_limit(sub_id, default_limit)
+            )
+            # Never grant a new rate budget for an arbitrary header or query.
+            if access_state == "allowed":
+                refresh_key = hashlib.sha256(f"{sub_id}:{access_token}".encode()).hexdigest()
 
         token_allowed, token_retry_after = TOKEN_RATE_LIMITER.allow(refresh_key)
         if not token_allowed:
@@ -3193,7 +3208,6 @@ def subscription(sub_id: str, path_device_token: str = ''):
             logger.info("Подписка недоступна: %s", masked_sub_id)
             return _subscription_not_available()
 
-        device_token = (path_device_token or request.args.get("device") or "").strip()
         if device_alias and device_alias["state"] in {"revoked", "limit"}:
             blocked_title = (
                 f"{PROFILE_TITLE} • УСТРОЙСТВО УДАЛЕНО"
@@ -3206,15 +3220,7 @@ def subscription(sub_id: str, path_device_token: str = ''):
             )
         if device_alias:
             pass
-        elif device_token and re.fullmatch(r"[A-Za-z0-9_-]{16,128}", device_token):
-            access_state = get_import_device_access_state(
-                sub_id,
-                device_token,
-                get_subscription_device_limit(
-                    sub_id,
-                    int(getattr(config, "DEFAULT_LIMIT_IP", 2) or 2),
-                ),
-            )
+        elif device_token:
             if access_state in {"revoked", "limit"}:
                 logger.info("Device access %s for %s", access_state, masked_sub_id)
                 return _response_from_prepared(
@@ -3229,45 +3235,39 @@ def subscription(sub_id: str, path_device_token: str = ''):
                     _prepare_device_limit_subscription(key, output_format, "legacy"),
                     f"{PROFILE_TITLE} • СТАРАЯ ПОДПИСКА",
                 )
-        elif subscription_requires_device_token(sub_id):
+        elif direct:
             if request.method == "HEAD":
                 return _response_from_prepared(
                     _prepare_headers_only_subscription(key, output_format), profile_title
                 )
-            # The public subscription URL is also the recovery path when Telegram/WebApp
-            # is unavailable. Reserve one deterministic managed slot for direct imports
-            # instead of trapping the user in a WebApp-only bootstrap loop.
-            happ_device = _happ_device_identity()
-            # Browsers, link previews and subscription probes are not imports.
-            # Only a recognized VPN client or stable client HWID may allocate
-            # the recovery slot. Bound device URLs were handled above.
-            if client_family == "generic" and not happ_device:
+            # The shared URL never allocates a browser or anonymous slot.
+            # Older bare links keep their original fallback identity.
+            if not identity and (shared or client_family == "generic"):
                 return _response_from_prepared(
-                    _prepare_device_limit_subscription(key, output_format, "legacy"),
+                    _prepare_device_limit_subscription(key, output_format, "hwid" if shared else "legacy"),
                     profile_title,
                 )
-            recovery_token = (
-                happ_device["token"] if happ_device else hashlib.sha256(
-                    f"arcvpn-direct-import-v1:{sub_id}".encode("utf-8")
-                ).hexdigest()
-            )
-            recovery_state = get_import_device_access_state(
-                sub_id,
-                recovery_token,
-                get_subscription_device_limit(sub_id, default_limit),
-            )
+            recovery_token = access_token
+            recovery_state = access_state
+            if not identity or (not shared and "=" in access_token and access_state is None):
+                legacy_token = anonymous_import_token(sub_id)
+                legacy_state = get_import_device_access_state(
+                    sub_id, legacy_token, get_subscription_device_limit(sub_id, default_limit)
+                )
+                if not identity or legacy_state is not None:
+                    recovery_token, recovery_state = legacy_token, legacy_state
             # Only first-time direct imports may take a slot. Existing revoked
-            # clients must use the explicit import flow, even after a slot opens.
+            # clients stay blocked even after a slot opens.
             if recovery_state is None:
                 try:
                     register_import_device(
                         sub_id,
                         recovery_token,
-                        happ_device["platform"] if happ_device else "unknown",
-                        happ_device["model"] if happ_device else "",
-                        "Устройство INCY" if client_family == "incy" else (
-                            "Устройство Happ" if client_family == "happ" or happ_device else "Приложение не определено"
-                        ),
+                        identity["platform"] if identity else "unknown",
+                        identity["model"] if identity else "",
+                        (identity and identity["model"]) or {
+                            "incy": "Устройство INCY", "happ": "Устройство Happ",
+                        }.get(client_family, "Устройство VPN"),
                         client_family,
                         explicit_import=False,
                     )
@@ -3398,7 +3398,7 @@ def import_to_happ(sub_id: str):
         return redirect(subscription_url)
 
     html_page = render_silent_import_page(
-        js_device_registration_url=json.dumps(f"/api/device/import/{sub_id}"),
+        js_subscription_url=json.dumps(shared_subscription_url(SUBSCRIPTION_URL, sub_id)),
         client="incy" if request.args.get("client") == "incy" else "happ",
     )
     response = Response(html_page, mimetype='text/html')
@@ -3956,8 +3956,9 @@ def api_status():
             "lte_cycle_reset_at": entitlements.get("lte_cycle_reset_at"),
             "has_sub": bool(sub_id),
             "import_url": _import_url_for(sub_id),
-            "sub_url": f"{SUBSCRIPTION_URL}/sub/{sub_id}" if sub_id else None,
-            "reserve_sub_url": f"{SUBSCRIPTION_CDN_RESERVE_URL}/sub/{sub_id}" if sub_id else None,
+            "sub_url": shared_subscription_url(SUBSCRIPTION_URL, sub_id) if sub_id else None,
+            "reserve_sub_url": shared_subscription_url(SUBSCRIPTION_CDN_RESERVE_URL, sub_id) if sub_id else None,
+            "alternate_sub_url": shared_subscription_url(ALTERNATE_ORIGIN, sub_id) if sub_id else None,
         })
 
     response = jsonify({
@@ -5031,9 +5032,26 @@ def api_devices():
         "ok": True,
         "online_total": online_total,
         "devices": devices,
+        "restorable": get_restorable_devices(telegram_id),
         **entitlements,
     })
     return _api_no_store(response)
+
+
+@app.post('/api/devices/<int:device_id>/restore')
+def api_restore_device(device_id: int):
+    telegram_id = _webapp_telegram_id()
+    if telegram_id is None:
+        return _api_error("unauthorized", 401)
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or payload.get("confirm") is not True:
+        return _api_error("confirmation_required", 409)
+    try:
+        if not restore_user_device(telegram_id, device_id, payload.get("revoked_at")):
+            return _api_error("device_not_found", 404)
+    except DeviceLimitReached:
+        return _api_error("device_limit", 409)
+    return _api_no_store(jsonify(ok=True, restored=True))
 
 
 @app.get('/api/devices/<int:device_id>/links')
@@ -6715,9 +6733,13 @@ def api_admin_user_subscription(telegram_id: int):
             metadata.update(tariff_id=tariff_id, device_limit=devices, lte_quota_gb=quota)
             synchronize_panel = synchronize_lte = True
         elif action == "regenerate_url":
+            if payload.get("confirm_reissue") is not True:
+                return _api_error("confirmation_required", 409)
             conn.execute("UPDATE vpn_keys SET sub_id=? WHERE id=?", (secrets.token_urlsafe(32), key_id))
-            conn.execute("""UPDATE user_devices SET is_active=0,revoked_at=CURRENT_TIMESTAMP,
-                device_sub_id=lower(hex(randomblob(16))) WHERE user_id=?""", (int(row["user_id"]),))
+            conn.execute("""UPDATE user_devices SET is_active=0,revoked_at=NULL,
+                device_token_hash=lower(hex(randomblob(32))),
+                device_sub_id=lower(hex(randomblob(16))) WHERE user_id=? AND vpn_key_id=?""",
+                (int(row["user_id"]), key_id))
         elif action == "reset_lte_traffic":
             lte = conn.execute("SELECT lte_panel_username FROM users WHERE id=?", (int(row["user_id"]),)).fetchone()
             reset_lte_username = str(lte["lte_panel_username"] or "") if lte else ""

@@ -398,6 +398,8 @@ export const fetchPublicConfig = () => (import.meta.env.DEV
 export const fetchPreferences = () => (import.meta.env.DEV ? mock('preferences') : get('/api/preferences'))
 export const fetchDevices = () => (import.meta.env.DEV ? devWebsiteTrial() ? Promise.resolve({ok:true,devices:[],device_limit:3,online_total:0}) : mock('devices') : get('/api/devices'))
 export const fetchDeviceLinks = deviceId => get(`/api/devices/${encodeURIComponent(deviceId)}/links`)
+export const restoreDevice = device =>
+  mutate(`/api/devices/${encodeURIComponent(device.id)}/restore`, 'POST', { confirm: true, revoked_at: device.revoked_at })
 export const renameDevice = (deviceId, displayName) =>
   (import.meta.env.DEV
     ? Promise.resolve({ ok: true, device_id: deviceId, display_name: displayName })

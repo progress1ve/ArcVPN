@@ -2,7 +2,7 @@ from unittest.mock import patch
 
 import subscription_api as api
 from subscription_api import _happ_add_url, _happ_subscription_target, _normalize_output_format
-from subscription_pages import render_silent_import_page, render_silent_incy_import_page
+from subscription_pages import render_silent_incy_import_page
 
 
 def test_happ_import_url_has_no_external_provider_binding():
@@ -71,21 +71,18 @@ def test_device_scoped_import_url_has_no_provider_id():
     assert "providerid" not in import_url.lower()
 
 
-def test_silent_import_uses_registered_device_subscription_url():
-    page = render_silent_import_page(js_device_registration_url='"/api/device/import/test"')
-    assert "response.status === 409" in page
-    assert "result.import_url" in page
-    assert "fallbackDeeplink" not in page
-    assert "target.searchParams.set('device'" not in page
-
-
-def test_incy_bridge_uses_same_registration_as_happ():
-    path = "/import/master_subscription_123?client=incy"
+def test_same_shared_address_without_browser_registration():
     client = api.app.test_client()
-    page = client.get(path).get_data(as_text=True)
-    assert 'const client = "INCY"' in page
-    assert 'encoder.encryptLink(result.subscription_url' in page
-    assert 'arcvpn_device_token' in page
+    path = "/import/master_subscription_123"
+    with patch.object(api, "register_import_device") as register:
+        for name in ("INCY", "Happ"):
+            page = client.get(path + "?client=" + name.lower()).get_data(as_text=True)
+            assert f'const client = "{name}"' in page
+            assert 'const subscriptionUrl = "https://sub.arccnet.space/sub/master_subscription_123?hwid=1";' in page
+            assert 'encoder.encryptLink(subscriptionUrl' in page
+            assert "'happ://add/' + subscriptionUrl" in page
+            assert 'localStorage' not in page and '/api/device/import' not in page
+        register.assert_not_called()
     response = client.get(path, headers={"User-Agent":"INCY/1"})
     assert response.headers["Location"].endswith("?format=json")
 

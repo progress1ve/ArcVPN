@@ -3,7 +3,7 @@
   import { fade, fly, slide } from 'svelte/transition'
   import { cubicOut } from 'svelte/easing'
   import QRCode from 'qrcode'
-  import { fetchDeviceLinks } from '../lib/api.js'
+  import { fetchDeviceLinks, restoreDevice } from '../lib/api.js'
   import { status, tariffs, referral, loadStatus, loadTariffs, loadReferral } from '../lib/data.js'
   import { tg, getUser, haptic, selectionHaptic, openExternal, openTelegram, openPayment, setNativeBackHandler } from '../lib/telegram.js'
   import { copyText, toastMsg, toast } from '../lib/ui.js'
@@ -80,6 +80,8 @@
   let account = null
   let preferences = { expiry: true, traffic: true, connection: true }
   let registeredDevices = []
+  let restorableDevices = []
+  let restoreNotice = ''
   let deviceOnlineTotal = 0
   let deviceLimit = 2
   let editingDeviceId = null
@@ -229,15 +231,15 @@
   let recurring = { enabled: false, method: null, provider_ready: false }
   let recurringBusy = false
   let recurringConfirm = false
-  const stableDeviceToken = deviceToken()
 
   Promise.allSettled([fetchAccount(), fetchPreferences(), fetchDevices(), fetchRecurringPayment()]).then(([accountResult, preferenceResult, deviceResult, recurringResult]) => {
     if (accountResult.status === 'fulfilled') account = accountResult.value
     if (preferenceResult.status === 'fulfilled') preferences = preferenceResult.value.notifications
     if (deviceResult.status === 'fulfilled') {
       registeredDevices = deviceResult.value.devices || []
+      restorableDevices = deviceResult.value.restorable || []
       deviceOnlineTotal = Number(deviceResult.value.online_total || 0)
-      deviceLimit = Math.max(2, Number(deviceResult.value.device_limit || 2))
+      deviceLimit = Math.max(1, Number(deviceResult.value.device_limit || 2))
     }
     if (recurringResult.status === 'fulfilled') recurring = recurringResult.value
     accountLoading = false
@@ -487,8 +489,9 @@
     try {
       const result = await fetchDevices()
       registeredDevices = result.devices || []
+      restorableDevices = result.restorable || []
       deviceOnlineTotal = Number(result.online_total || 0)
-      deviceLimit = Math.max(2, Number(result.device_limit || 2))
+      deviceLimit = Math.max(1, Number(result.device_limit || 2))
     } catch (_) {
       settingsError = 'Не удалось обновить список устройств'
     }
@@ -807,6 +810,21 @@
     } finally { deviceActionBusy = false }
   }
 
+  async function confirmRestoreDevice(device) {
+    if (deviceActionBusy || !window.confirm(`Восстановить «${device.display_name || device.platform}»? Старая ссылка снова даст доступ и займёт одно место.`)) return
+    deviceActionBusy = true
+    restoreNotice = ''
+    releaseConfirmId = null
+    try {
+      await restoreDevice(device)
+      restoreNotice = 'Доступ восстановлен. Обновите подписку в приложении.'
+      await refreshDevices()
+    } catch (error) {
+      restoreNotice = error.reason === 'device_limit' ? 'Все места заняты.' : 'Не удалось восстановить доступ. Проверьте список устройств.'
+      await refreshDevices()
+    } finally { deviceActionBusy = false }
+  }
+
   async function confirmReleaseDevice(deviceId) {
     linkDevice = null
     if (releaseConfirmId !== deviceId) {
@@ -821,47 +839,13 @@
     try {
       await releaseDevice(deviceId)
       registeredDevices = registeredDevices.filter((item) => item.id !== deviceId)
+      restoreNotice = ''
+      await refreshDevices()
       releaseConfirmId = null
       haptic('success')
     } catch (_) {
       settingsError = 'Не удалось освободить слот устройства.'
     } finally { deviceActionBusy = false }
-  }
-
-  function deviceToken() {
-    const key = 'arcvpn-device-token'
-    let token = localStorage.getItem(key)
-    if (!token) {
-      token = (crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`).replace(/[^A-Za-z0-9_-]/g, '')
-      localStorage.setItem(key, token)
-    }
-    return token
-  }
-
-  async function collectDeviceMetadata() {
-    const ua = navigator.userAgent || ''
-    const uaData = navigator.userAgentData
-    let model = ''
-    let platform = uaData?.platform || navigator.platform || ''
-    if (uaData?.getHighEntropyValues) {
-      try {
-        const details = await uaData.getHighEntropyValues(['model', 'platform', 'platformVersion'])
-        model = details.model || ''
-        platform = details.platform || platform
-      } catch (_) { /* Client Hints can be intentionally unavailable. */ }
-    }
-    const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : ''
-    return {
-      device_token: stableDeviceToken,
-      platform: selectedDevice || platform,
-      model,
-      browser,
-      screen_size: `${screen.width}×${screen.height} · ${window.devicePixelRatio || 1}x`,
-    }
-  }
-
-  function subscriptionId(url) {
-    return String(url || '').match(/\/sub\/([^/?#]+)/)?.[1] || ''
   }
 
   function importToHapp() {
@@ -1782,9 +1766,14 @@
               <div class="connect-reserve">
                 <span>Основная ссылка не открывается?</span>
                 <button on:click={() => copyText(subKey.reserve_sub_url, 'Резервная ссылка скопирована')}>
-                  <ArcIcon name="copy" size={16} weight="bold" /> Скопировать резервную для Happ и INCY
+                  <ArcIcon name="copy" size={16} weight="bold" /> Скопировать ссылку через CDN
                 </button>
-                <small>Добавьте её как отдельную подписку. Обновление пойдёт через CDN.</small>
+                {#if subKey.alternate_sub_url}
+                  <button on:click={() => copyText(subKey.alternate_sub_url, 'Ссылка скопирована')}>
+                    <ArcIcon name="copy" size={16} weight="bold" /> Скопировать ссылку через arccnet.space
+                  </button>
+                {/if}
+                <small>Для Happ и INCY. Все ссылки ведут к одной подписке. Домен arccnet.space использует тот же сервер, что и основная ссылка.</small>
               </div>
             {/if}
           {/if}
@@ -2106,6 +2095,26 @@
               {:else if accountLoading}<p class="empty-state">Загружаем устройства…</p>
               {:else}<p class="empty-state">Пока нет импортированных устройств.</p>{/if}
             </section>
+            {#if restoreNotice}<p role="status" class="subpage-intro">{restoreNotice}</p>{/if}
+            {#if restorableDevices.length}
+              <details class="device-list">
+                <summary>Отключённые устройства ({restorableDevices.length})</summary>
+                {#if registeredDevices.length >= deviceLimit}
+                  <p class="subpage-intro">Для восстановления нужно свободное место.</p>
+                {/if}
+                {#each restorableDevices as device}
+                  <article class="registered-device">
+                    <i><DeviceIcon name={deviceIcon(device.platform)} size={25} /></i>
+                    <span><b>{device.display_name || device.platform || 'Устройство'}</b>
+                      <small>Отключено {new Date(device.revoked_at.replace(' ', 'T') + 'Z').toLocaleString('ru-RU')}</small>
+                    </span>
+                    <div class="device-actions">
+                      <button disabled={deviceActionBusy || registeredDevices.length >= deviceLimit} on:click={() => confirmRestoreDevice(device)}>Восстановить</button>
+                    </div>
+                  </article>
+                {/each}
+              </details>
+            {/if}
             <button class="subpage-primary" on:click={openConnect}><ArcIcon name="download" size={19} weight="bold" />Подключить новое устройство</button>
           {:else if settingsPage === 'notifications'}
             <p class="subpage-intro">Выберите, какие служебные сообщения ArcVPN может отправлять вам в Telegram.</p>
@@ -2431,6 +2440,10 @@
   .device-summary span { color: #c8d2dd; font-size: 11px; font-weight: 700; }
   .device-summary small { color: var(--muted); font-size: 9.5px; }
   .device-list { display: grid; gap: 8px; margin-top: 12px; }
+  details.device-list summary { cursor: pointer; font-size: 13px; padding: 10px 0; color: var(--muted); }
+  details.device-list .device-actions button { min-height: 40px; font-size: 12px; color: #beebff; background: #173857; }
+  details.device-list .device-actions button:disabled { opacity: .6; }
+  details.device-list b { overflow-wrap: anywhere; }
   .registered-device { display: grid; grid-template-columns: 42px minmax(0,1fr); align-items: center; gap: 10px 11px; min-height: 70px; padding: 12px; border-radius: 22px; background: var(--surface); }
   .registered-device > i { width: 42px; height: 42px; display: grid; flex: none; place-items: center; border-radius: 10px; color: #9dd9fb; background: #142538; }
   .registered-device > span { min-width: 0; display: flex; flex: 1; flex-direction: column; }

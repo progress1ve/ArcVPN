@@ -552,8 +552,8 @@ def create_email_user(email: str) -> Dict[str, Any]:
             try:
                 cur = conn.execute(
                     """INSERT INTO users(telegram_id,email,email_verified_at,identity_source,
-                           email_registered_at,referral_code,used_trial)
-                       VALUES(?,?,CURRENT_TIMESTAMP,'email',CURRENT_TIMESTAMP,?,0)""",
+                           email_registered_at,referral_code,used_trial,enforce_device_tokens)
+                       VALUES(?,?,CURRENT_TIMESTAMP,'email',CURRENT_TIMESTAMP,?,0,1)""",
                     (synthetic_id, email.lower(), secrets.token_urlsafe(8)),
                 )
                 conn.execute("DELETE FROM email_registration_codes WHERE email=?", (email.lower(),))
@@ -666,6 +666,58 @@ def get_user_devices(telegram_id: int) -> List[Dict[str, Any]]:
             (telegram_id,),
         ).fetchall()
         return [dict(row) for row in rows]
+
+
+def anonymous_import_token(sub_id: str) -> str:
+    return hashlib.sha256(f"arcvpn-direct-import-v1:{sub_id}".encode()).hexdigest()
+
+
+def _restorable_devices(conn, telegram_id: int, device_id: Optional[int] = None):
+    rows = conn.execute(
+        """SELECT d.id,d.user_id,d.display_name,d.platform,d.revoked_at,d.device_token_hash,
+                  k.sub_id,COALESCE(u.device_limit,2) device_limit
+           FROM user_devices d JOIN users u ON u.id=d.user_id
+           JOIN vpn_keys k ON k.id=d.vpn_key_id AND k.user_id=d.user_id
+           WHERE u.telegram_id=? AND COALESCE(u.is_banned,0)=0 AND d.is_active=0
+             AND d.revoked_at IS NOT NULL AND k.sub_id IS NOT NULL
+             AND datetime(k.expires_at)>datetime('now') AND (? IS NULL OR d.id=?)
+           ORDER BY d.revoked_at DESC,d.id DESC""",
+        (telegram_id, device_id, device_id),
+    )
+    for row in rows:
+        # A legacy anonymous slot is shared. Restoring it could admit other clients.
+        anonymous = hashlib.sha256(anonymous_import_token(row["sub_id"]).encode()).hexdigest()
+        if row["device_token_hash"] != anonymous:
+            yield row
+
+
+def get_restorable_devices(telegram_id: int) -> List[Dict[str, Any]]:
+    with get_db() as conn:
+        return [{k: row[k] for k in ("id", "display_name", "platform", "revoked_at")}
+                for row in _restorable_devices(conn, telegram_id)]
+
+
+def restore_user_device(telegram_id: int, device_id: int, revoked_at: str) -> bool:
+    with get_db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = next(_restorable_devices(conn, telegram_id, device_id), None)
+        if not row or row["revoked_at"] != revoked_at:
+            return False
+        count = conn.execute(
+            "SELECT count(*) FROM user_devices WHERE user_id=? AND COALESCE(is_active,1)=1",
+            (row["user_id"],),
+        ).fetchone()[0]
+        if count >= max(1, int(row["device_limit"])):
+            raise DeviceLimitReached
+        conn.execute(
+            """UPDATE user_devices SET is_active=1,revoked_at=NULL,first_seen_at=CURRENT_TIMESTAMP,
+                   imported_at=CURRENT_TIMESTAMP WHERE id=?""", (device_id,),
+        )
+        conn.execute(
+            """INSERT OR IGNORE INTO device_connection_notifications(user_id,device_id,display_name)
+               VALUES(?,?,?)""", (row["user_id"], device_id, row["display_name"] or "Устройство"),
+        )
+        return True
 
 
 def rename_user_device(telegram_id: int, device_id: int, display_name: str) -> bool:
