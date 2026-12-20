@@ -5032,6 +5032,37 @@ def api_devices():
     return _api_no_store(response)
 
 
+@app.get('/api/devices/<int:device_id>/links')
+def api_device_links(device_id: int):
+    """Return only the signed-in user's existing authorized import alias."""
+    telegram_id = _webapp_telegram_id()
+    if telegram_id is None:
+        return _api_error("unauthorized", 401)
+    with get_db() as conn:
+        row = conn.execute(
+            """SELECT d.device_sub_id, k.sub_id
+               FROM user_devices d JOIN users u ON u.id=d.user_id
+               JOIN vpn_keys k ON k.id=d.vpn_key_id AND k.user_id=d.user_id
+               WHERE d.id=? AND u.telegram_id=? AND COALESCE(d.is_active,1)=1""",
+            (device_id, telegram_id),
+        ).fetchone()
+    if not row or not _is_valid_subscription_id(row["device_sub_id"] or ""):
+        return _api_error("device_not_found", 404)
+    alias = row["device_sub_id"]
+    binding = resolve_device_subscription(alias, int(getattr(config, "DEFAULT_LIMIT_IP", 2) or 2))
+    if not binding or binding["sub_id"] != row["sub_id"] or binding["state"] != "allowed":
+        return _api_error("device_not_found", 404)
+    from bot.services.friend_subscriptions import guest_access_allowed
+    key = get_active_key_by_subscription_id(row["sub_id"])
+    if not key or not key.has_available_traffic or not guest_access_allowed(row["sub_id"]):
+        return _api_error("subscription_not_found", 404)
+    return _api_no_store(jsonify({
+        "ok": True,
+        "primary": f"{SUBSCRIPTION_URL.rstrip('/')}/sub/{alias}?format=json",
+        "reserve": f"{SUBSCRIPTION_CDN_RESERVE_URL}/sub/{alias}?format=json",
+    }))
+
+
 @app.route('/api/devices/<int:device_id>', methods=['PATCH', 'DELETE'])
 def api_manage_device(device_id: int):
     telegram_id = _webapp_telegram_id()

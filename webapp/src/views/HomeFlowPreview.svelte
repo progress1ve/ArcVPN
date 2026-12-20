@@ -3,6 +3,7 @@
   import { fade, fly, slide } from 'svelte/transition'
   import { cubicOut } from 'svelte/easing'
   import QRCode from 'qrcode'
+  import { fetchDeviceLinks } from '../lib/api.js'
   import { status, tariffs, referral, loadStatus, loadTariffs, loadReferral } from '../lib/data.js'
   import { tg, getUser, haptic, selectionHaptic, openExternal, openTelegram, openPayment, setNativeBackHandler } from '../lib/telegram.js'
   import { copyText, toastMsg, toast } from '../lib/ui.js'
@@ -85,6 +86,8 @@
   let deviceNameDraft = ''
   let releaseConfirmId = null
   let deviceActionBusy = false
+  let linkDevice = null
+  $: if (active !== 'settings' || settingsPage !== 'devices') linkDevice = null
   let accountLoading = true
   let settingsError = ''
   let emailInput = ''
@@ -763,7 +766,25 @@
     } finally { paymentBusy = false }
   }
 
+  async function toggleDeviceLinks(id) {
+    releaseConfirmId = null
+    editingDeviceId = null
+    if (linkDevice?.id === id) {
+      linkDevice = null
+      return
+    }
+    const pending = { id, loading: true }
+    linkDevice = pending
+    try {
+      const { primary, reserve } = await fetchDeviceLinks(id)
+      if (linkDevice === pending) linkDevice = { id, primary, reserve }
+    } catch (_) {
+      if (linkDevice === pending) linkDevice = { id, error: true }
+    }
+  }
+
   function startDeviceRename(device) {
+    linkDevice = null
     editingDeviceId = device.id
     deviceNameDraft = device.display_name || device.model || 'Моё устройство'
     releaseConfirmId = null
@@ -787,6 +808,7 @@
   }
 
   async function confirmReleaseDevice(deviceId) {
+    linkDevice = null
     if (releaseConfirmId !== deviceId) {
       releaseConfirmId = deviceId
       editingDeviceId = null
@@ -2041,7 +2063,7 @@
               <button class="setting-row" on:click={() => openSettingsPage('agreement')}><i><ArcIcon name="file" size={21} weight="duotone" /></i><span><b>Соглашение и конфиденциальность</b><small>Редакция от 10 сентября 2026</small></span><ArcIcon name="caret" size={17} weight="bold" /></button>
             </section>
           {:else if settingsPage === 'devices'}
-            <p class="subpage-intro">Устройство появляется сразу после импорта в Happ. Модель определяем автоматически, когда браузер разрешает передать её; иначе показываем платформу и размер экрана.</p>
+            <p class="subpage-intro">Чтобы заново подключить INCY или Happ, выберите «Ссылки» у своего устройства. Дополнительное место не понадобится.</p>
             <div class="device-summary"><strong>{registeredDevices.length}</strong><span>подключено</span><small>из {deviceLimit} доступных слотов</small></div>
             <section class="device-list">
               {#if registeredDevices.length}
@@ -2061,10 +2083,24 @@
                         <button disabled={deviceActionBusy || deviceNameDraft.trim().length < 2} on:click={() => saveDeviceName(device.id)}>Сохранить</button>
                         <button on:click={() => editingDeviceId = null}>Отмена</button>
                       {:else}
+                        <button class="link-toggle" aria-expanded={linkDevice?.id === device.id} disabled={deviceActionBusy} on:click={() => toggleDeviceLinks(device.id)}>Ссылки</button>
                         <button on:click={() => startDeviceRename(device)}>Название</button>
                         <button class:confirm={releaseConfirmId === device.id} disabled={deviceActionBusy} on:click={() => confirmReleaseDevice(device.id)}>{releaseConfirmId === device.id ? 'Подтвердить' : 'Освободить'}</button>
                       {/if}
                     </div>
+                    {#if linkDevice?.id === device.id}
+                      {#if linkDevice.loading}
+                        <p class="link-info" role="status">Получаем ссылки…</p>
+                      {:else if linkDevice.error}
+                        <p class="link-info link-error" role="alert">Ссылки недоступны. Проверьте подписку и обновите список устройств.</p>
+                      {:else}
+                        <div class="device-links">
+                          <p>Скопируйте ссылку и добавьте её в приложение на этом устройстве. Если основная не загружается, попробуйте резервную.</p>
+                          <button on:click={() => copyText(linkDevice.primary, 'Основная ссылка скопирована')}><ArcIcon name="copy" size={16} />Основная</button>
+                          <button on:click={() => copyText(linkDevice.reserve, 'Резервная ссылка скопирована')}><ArcIcon name="copy" size={16} />Резервная</button>
+                        </div>
+                      {/if}
+                    {/if}
                   </article>
                 {/each}
               {:else if accountLoading}<p class="empty-state">Загружаем устройства…</p>
@@ -2406,6 +2442,13 @@
   .device-actions button { min-height: 32px; padding: 0 12px; border-radius: 14px; color: #acd9f3; background: rgba(135,202,240,.07); font-size: 8.5px; font-weight: 750; }
   .device-actions button:last-child { color: #aab9c7; background: rgba(255,255,255,.035); }
   .device-actions button.confirm { color: #ffc0c0; background: rgba(241,125,125,.1); }
+  .device-actions .link-toggle { background:#173857; color:#beebff; }
+  .device-links, .link-info { grid-column:1/-1; }
+  .device-links { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; border-top:1px solid #203044; padding-top:10px; }
+  .device-links p, .link-info { grid-column:1/-1; margin:0; color:#bcccdc; font-size:12px; line-height:1.5; }
+  .device-links button { display:flex; align-items:center; justify-content:center; gap:6px; background:#163451; color:#c7ebff; border-radius:14px; min-height:42px; font-size:12px; font-weight:700; }
+  .device-links button:hover, .device-actions .link-toggle:hover { background:#214766; }
+  .registered-device button:focus-visible { outline:2px solid #9dd9fb; outline-offset:2px; }
   .empty-state { padding: 28px 18px; border-radius: 20px; color: var(--muted); background: var(--surface); font-size: 11px; text-align: center; }
   .subpage-primary { width: 100%; min-height: 52px; display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 12px; border-radius: 17px; color: #07131e; background: linear-gradient(128deg,#b4e5ff,#69bff0); font-size: 12px; font-weight: 800; }
   .preference-list { display: grid; gap: 8px; }
