@@ -1,11 +1,12 @@
 import { defineConfig } from 'vite'
 import { svelte } from '@sveltejs/vite-plugin-svelte'
+import react from '@vitejs/plugin-react'
 
 // Mini App раздаётся Flask-сервисом под /app/, поэтому base = '/app/'.
 // Сборка кладётся в ../webapp_dist (коммитится в репо — на сервере Node не нужен).
 export default defineConfig({
   base: '/app/',
-  plugins: [svelte()],
+  plugins: [svelte(), react({ include: /\.tsx$/ })],
   build: {
     outDir: '../webapp_dist',
     emptyOutDir: false, // Keep chunks used by previously opened cabinets.

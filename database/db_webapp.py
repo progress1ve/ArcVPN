@@ -16,7 +16,8 @@ def _iso_after(minutes: int = 0, days: int = 0) -> str:
 def get_webapp_account(telegram_id: int) -> Optional[Dict[str, Any]]:
     with get_db() as conn:
         row = conn.execute(
-            """SELECT id, telegram_id, username, email, email_verified_at,
+            """SELECT id, telegram_id, username, first_name, date(created_at) AS registered_on,
+                      email, email_verified_at,
                       COALESCE(identity_source, 'telegram') identity_source,
                       email_registered_at, used_trial,
                       COALESCE(notify_expiry, 1) notify_expiry,

@@ -1,0 +1,303 @@
+import { test, expect, button, method, tab, snap, telegram } from './fixture'
+
+test('Для старого заказа используется только актуальная ссылка банка из API', async ({ page, data }) => {
+  await telegram(page)
+  await page.goto('/app')
+  await page.evaluate(() =>
+    localStorage.setItem(
+      'arcvpn-pending-payment',
+      JSON.stringify({
+        orderId: 'local',
+        kind: 'subscription',
+        confirmationUrl: 'https://example.test/obsolete',
+        savedAt: Date.now(),
+      }),
+    ),
+  )
+  await page.reload()
+  await button(page, 'Открыть оплату снова').click()
+  expect(await page.evaluate('tgCalls.includes("https://example.test/verified")')).toBeTruthy()
+  expect(await page.evaluate('tgCalls.includes("https://example.test/obsolete")')).toBeFalsy()
+  data.payment = 'succeeded'
+  await button(page, 'Я оплатил, проверить').click()
+  await expect(page.getByText(/Банк обрабатывает платёж/)).toBeVisible()
+  await expect(button(page, 'Открыть оплату снова')).toHaveCount(0)
+  expect(data.calls.filter((c) => c.method === 'POST')).toHaveLength(0)
+})
+
+test('Недоступная оплата не создаёт заказ и не показывает платное предложение', async ({ page, data }) => {
+  data.catalog.payment_methods = { card: false, sbp: false }
+  Object.assign(data.account, {
+    identity_source: 'email',
+    paid_trial_offer: 'available',
+    trial_offer: { paid_amount_rub: 10, paid_days: 7, renewal_amount_rub: 145, renewal_period_days: 30 },
+  })
+  await page.goto('/app')
+  await button(page, 'Продлить подписку').click()
+  await page.locator('.purchase-confirm').click()
+  await expect(page.getByRole('alert')).toContainText('нет доступных способов')
+  await expect(page.locator('.pay-now')).toHaveCount(0)
+  await expect(page.getByRole('switch')).toHaveCount(0)
+  expect(data.calls.filter((c) => c.path.startsWith('/api/payments/'))).toHaveLength(0)
+})
+
+test('СБП, карта, промокод, недоступное автопродление и возврат из банка', async ({ page, data }) => {
+  data.account.trial_methods = { sbp: false, bank_card: true }
+  await page.goto('/app?screen=tariffs&product=standard&months=3')
+  await page.locator('.purchase-confirm').click()
+  await method(page, 'sbp').click()
+  await expect(page.getByRole('switch')).toHaveCount(0)
+  await button(page, 'Выбрать другой способ').click()
+  await method(page, 'card').click()
+  await expect(page.getByRole('switch')).not.toBeChecked()
+  await page.getByRole('switch').click()
+  await page.getByPlaceholder('Промокод').fill('bad')
+  await button(page, 'Применить').click()
+  await expect(page.getByText('Промокод не найден.')).toBeVisible()
+  await expect(page.locator('.pay-now')).toBeDisabled()
+  await page.getByPlaceholder('Промокод').fill('START10')
+  await button(page, 'Применить').click()
+  await expect(page.locator('.pay-now')).toContainText('360')
+  await page.locator('.pay-now').click()
+  await expect(page.getByRole('dialog')).toHaveAccessibleName('Ожидаем оплату')
+  expect(data.calls.find((c) => c.path.endsWith('/card'))?.data).toMatchObject({
+    tariff_id: 6,
+    devices: 3,
+    lte_gb: 45,
+    promocode: 'START10',
+    auto_renew: true,
+    custom: false,
+    expected_amount_cents: 36000,
+  })
+  await page.reload()
+  await expect(page.getByRole('dialog')).toHaveAccessibleName('Ожидаем оплату')
+  await button(page, 'Вернуться в кабинет').click()
+  await button(page, 'Проверить оплату').click()
+  data.payment = 'succeeded'
+  await page.goto('/app/?payment=sample')
+  await expect(page.getByRole('dialog')).toHaveAccessibleName('Ожидаем оплату')
+  data.applied = true
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await expect(page.getByRole('dialog')).toHaveAccessibleName('Оплата прошла')
+  expect(await page.evaluate(() => localStorage.getItem('arcvpn-pending-payment'))).toBeNull()
+  expect(page.url()).not.toContain('payment=')
+  expect(data.calls.filter((c) => c.path.startsWith('/api/payments/') && c.method === 'POST')).toHaveLength(1)
+  await page.getByRole('dialog').getByRole('button', { name: 'Подключить VPN' }).click()
+  await expect(page.locator('.arc-connect')).toBeVisible()
+})
+
+test('Конструктор, выбор 1–15 устройств и устаревшие ответы котировки', async ({ page, data }) => {
+  await page.goto('/app?screen=custom-tariff&months=6')
+  await expect(button(page, '6 мес.')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('.arc-chips:not(.terms) button')).toHaveCount(9)
+  await button(page, '175 ГБ').click()
+  await page.waitForRequest((r) => r.url().includes('lte_quota_gb=175'))
+  await button(page, '225 ГБ').click()
+  await expect(page.locator('.price-summary')).toContainText('850')
+  await page.waitForTimeout(720)
+  await expect(page.locator('.price-summary')).toContainText('850')
+  await button(page, 'Уменьшить количество устройств').click()
+  await button(page, 'Уменьшить количество устройств').click()
+  await expect(button(page, 'Уменьшить количество устройств')).toBeDisabled()
+  for (let i = 1; i < 15; i++) await button(page, 'Увеличить количество устройств').click()
+  await expect(button(page, 'Увеличить количество устройств')).toBeDisabled()
+  await button(page, '500 ГБ').click()
+  await expect(page.locator('.price-summary')).toContainText(/1\s737/)
+  await page.locator('.purchase-confirm').click()
+  await method(page, 'sbp').click()
+  await page.getByRole('switch').click()
+  await page.locator('.pay-now').click()
+  await expect(page.getByRole('dialog')).toHaveAccessibleName('Ожидаем оплату')
+  expect(data.calls.find((c) => c.path === '/api/payments/sbp')?.data).toMatchObject({
+    tariff_id: 7,
+    custom: true,
+    devices: 15,
+    lte_gb: 500,
+    expected_amount_cents: 173700,
+    auto_renew: true,
+  })
+  data.payment = 'review'
+  await page.reload()
+  await expect(page.getByText('Платёж на проверке')).toBeVisible()
+  await button(page, 'Написать в поддержку').click()
+  await expect(page.locator('.arc-chat')).toBeVisible()
+})
+
+test('Докупка, отдельные цены и отмена без рекуррента', async ({ page, data }) => {
+  data.catalog.addons.device_price_rub = 27
+  data.catalog.addons.lte_prices_rub[15] = 32
+  await page.goto('/app/?screen=addons&addon=devices')
+  await page.getByRole('button', { name: /15 ГБ 32/ }).click()
+  await expect(page.locator('.purchase-confirm')).toContainText('59')
+  await page.locator('.purchase-confirm').click()
+  await expect(page.getByRole('switch')).toHaveCount(0)
+  await expect(page.getByPlaceholder('Промокод')).toHaveCount(0)
+  await method(page, 'card').click()
+  await page.locator('.pay-now').click()
+  await expect(page.getByRole('dialog')).toHaveAccessibleName('Ожидаем оплату')
+  expect(data.calls.find((c) => c.path.endsWith('/card'))?.data).toEqual({
+    addon: { devices: 1, lte_gb: 15 },
+    expected_amount_cents: 5900,
+  })
+  data.payment = 'canceled'
+  await page.goto('/app/?payment=sample&screen=addons')
+  await expect(page.getByText('Платёж отменён')).toBeVisible()
+  await button(page, 'Попробовать снова').click()
+  await expect(page.locator('.purchase-confirm')).toContainText('59')
+})
+
+test('Оплата пробного периода только по согласию и после бесплатного дня', async ({ page, data }) => {
+  data.unauthorized = true
+  await page.goto('/app')
+  await expect(button(page, 'Войти через Telegram')).toBeEnabled()
+  await snap(page, 'login')
+  await page.getByLabel('Email', { exact: true }).fill('alexey@example.test')
+  await button(page, 'Продолжить по email').click()
+  await expect(page.getByLabel('Код из письма')).toBeVisible()
+  await page.reload()
+  await page.getByLabel('Код из письма').fill('123456')
+  await button(page, 'Подтвердить').click()
+  await expect(page.getByText('Бесплатный день активирован')).toBeVisible()
+  expect(data.free).toEqual(1)
+  await page.locator('.offer').click()
+  await expect(page.getByText(/Стандарт · 7 дней/)).toBeVisible()
+  await method(page, 'sbp').click()
+  await expect(page.locator('.pay-now')).toBeDisabled()
+  await page.getByRole('switch').click()
+  await button(page, 'Выбрать другой способ').click()
+  await method(page, 'card').click()
+  await expect(page.locator('.pay-now')).toBeDisabled()
+  await page.getByRole('switch').click()
+  await page.locator('.pay-now').click()
+  await expect(page.getByRole('dialog')).toHaveAccessibleName('Ожидаем оплату')
+  expect(data.calls.find((c) => c.path.endsWith('/email-trial'))?.data).toEqual({
+    method: 'bank_card',
+    renewal_amount_rub: 145,
+  })
+  expect(data.calls.filter((c) => c.path.endsWith('/email/request'))).toHaveLength(1)
+})
+
+test('Вход из бота, серверная скидка, предложение без скидки и обычный тариф', async ({ page, data }) => {
+  data.account.trial_pre_expiry_offer = {
+    eligible: true,
+    tariff_id: 5,
+    offer_code: 'trial_pre_expiry_std_1m',
+    vpn_key_id: 3,
+  }
+  data.account.first_purchase_discount_offer = {
+    active: true,
+    has_discount: true,
+    offer_code: 'first_purchase_discount_10',
+    tariff_id: 5,
+    vpn_key_id: 3,
+    discount_percent: 10,
+    final_amount_cents: 13050,
+    prices_cents: { 5: 13050 },
+  }
+  await page.goto('/app?screen=tariffs&offer_entry=first_purchase_discount_10')
+  await expect(page.locator('.purchase-confirm')).toContainText('130,50')
+  expect(data.calls.find((c) => c.path.endsWith('trial-pre-expiry/event'))?.data).toMatchObject({
+    event: 'clicked',
+    surface: 'telegram',
+  })
+  await page.locator('.purchase-confirm').click()
+  await method(page, 'sbp').click()
+  await page.locator('.pay-now').click()
+  await expect(page.getByText('Ожидаем оплату')).toBeVisible()
+  expect(data.calls.find((c) => c.path.endsWith('/payments/sbp'))?.data).toMatchObject({
+    tariff_id: 5,
+    discount_offer_amount_cents: 13050,
+    discount_offer_percent: 10,
+    discount_offer_tariff_id: 5,
+    discount_offer_vpn_key_id: 3,
+    offer_code: 'trial_pre_expiry_std_1m',
+    offer_vpn_key_id: 3,
+  })
+  await page.evaluate(() => localStorage.clear())
+  data.account.first_purchase_discount_offer = null
+  await page.goto('/app?screen=tariffs&offer_entry=first_purchase_discount_20')
+  await expect(page.getByText('Предложение недоступно')).toBeVisible()
+  await button(page, 'Открыть все тарифы').click()
+  await expect(page.locator('.purchase-confirm')).toBeVisible()
+  await page.goto('/app?offer_entry=trial_pre_expiry_tg')
+  await expect(page.locator('.purchase-confirm')).toContainText('145')
+  await page.goto('/app/?screen=tariffs&product=family&months=12')
+  await expect(button(page, 'Семейный')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('.arc-plan[aria-pressed=true]')).toContainText('12 месяцев')
+})
+
+test('Ранняя скидка на свой тариф и промокод возврата только для своего сценария', async ({ page, data }) => {
+  data.account.first_purchase_discount_offer = {
+    active: true,
+    has_discount: true,
+    early_schedule: true,
+    offer_code: 'first_purchase_discount_15',
+    discount_percent: 15,
+    prices_cents: { 6: 33915 },
+  }
+  await page.goto('/app/?offer_entry=first_purchase_discount_15')
+  await expect(page.locator('.purchase-confirm')).toContainText('339,15')
+  await button(page, 'Создать свой тариф').click()
+  await expect(page.locator('.price-summary')).toContainText('339,15')
+  expect(data.calls.some((c) => c.path === '/api/tariffs/custom-quote')).toBeTruthy()
+  await page.locator('.purchase-confirm').click()
+  await expect(page.getByText('Учтена скидка 15% на первую покупку')).toBeVisible()
+  await button(page, 'Закрыть').click()
+  data.account.first_purchase_discount_offer = null
+  await page.goto('/app/?screen=tariffs&offer=trial_winback')
+  await expect(page.locator('.purchase-confirm')).toContainText('320')
+  await expect(page.locator('.arc-plan[aria-pressed=true]')).toContainText('−20%')
+  await page.locator('.purchase-confirm').click()
+  await method(page, 'sbp').click()
+  await expect(page.locator('.pay-now')).toContainText('320')
+  await expect(page.getByRole('switch')).toHaveCount(0)
+  await page.locator('.pay-now').click()
+  await expect(page.getByText('Ожидаем оплату')).toBeVisible()
+  expect(data.calls.find((c) => c.path.endsWith('/payments/sbp'))?.data).toMatchObject({
+    promocode: 'ARCTRIAL20',
+    auto_renew: false,
+  })
+})
+
+test('Обновлённая цена требует нового подтверждения. Отключённый способ скрыт', async ({ page, data }) => {
+  data.catalog.payment_methods.sbp = false
+  await page.goto('/app/?screen=tariffs')
+  await page.locator('.purchase-confirm').click()
+  await expect(page.locator('.method-option')).toHaveCount(1)
+  await expect(page.locator('.method-option')).toContainText('Банковская карта')
+  await page.locator('.method-option').click()
+  data.priceChanged = true
+  data.catalog.tariffs[5].price_rub = 415
+  await page.locator('.pay-now').click()
+  await expect(page.getByText(/Стоимость изменилась/)).toBeVisible()
+  expect(data.calls.filter((c) => c.path.endsWith('/payments/card'))).toHaveLength(1)
+  await page.locator('.pay-now').click()
+  await expect(page.locator('.pay-now')).toContainText('415')
+  expect(data.calls.filter((c) => c.path.endsWith('/payments/card'))).toHaveLength(1)
+})
+
+test('Прямая ссылка, импорт Happ, восстановление старого заказа и TTL', async ({ page }) => {
+  await telegram(page)
+  await page.goto('/app/#connect')
+  await page.getByRole('button', { name: /Linux/ }).click()
+  await button(page, 'К импорту подписки').click()
+  await button(page, 'Импортировать в Happ').click()
+  expect(await page.evaluate('tgCalls.includes("https://example.test/import")')).toBeTruthy()
+  await page.evaluate(() =>
+    localStorage.setItem(
+      'arcvpn-pending-payment',
+      JSON.stringify({ orderId: 'local', kind: 'subscription', savedAt: Date.now() }),
+    ),
+  )
+  await page.goto('/app')
+  await expect(page.getByText('Ожидаем оплату')).toBeVisible()
+  await page.evaluate(() =>
+    localStorage.setItem(
+      'arcvpn-pending-payment',
+      JSON.stringify({ orderId: 'local', savedAt: Date.now() - 50 * 3600000 }),
+    ),
+  )
+  await page.reload()
+  await expect(tab(page, 'Главная')).toBeVisible()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+})

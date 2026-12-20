@@ -1,0 +1,83 @@
+/* Screen transitions never delay the next action. The dock has its own pointer-driven spring. */
+@media (prefers-reduced-motion: no-preference) {
+  .arc { overflow-x: clip; }
+  .arc-page[data-arrival="next"] { --travel: 28px; animation-name: arc-route; }
+  .arc-page[data-arrival="back"] { --travel: -22px; animation-name: arc-route; }
+  .arc-page[data-arrival="tab"] { animation-name: arc-tab; }
+  .arc-sheet::backdrop { animation: arc-dim .22s ease-out; }
+  .arc-sheet.is-closing::backdrop { animation: arc-dim .17s reverse forwards; }
+
+  .home-status .count span { display: inline-block; animation: arc-value .47s .04s both; }
+  .home-status > p:last-child { animation: arc-arrive .36s .13s both; }
+  .arc-home .home-stats, .profile-metrics { animation: arc-arrive .38s .08s both; }
+  .arc-home .arc-actions, .profile-settings { animation: arc-arrive .36s .13s both; }
+  .home-shortcuts .arc-art, .support-intro .arc-art, .art-phone {
+    transform-origin: 50% 93%;
+    animation: arc-unfold .56s .18s cubic-bezier(.15,.83,.33,1.14) both;
+  }
+  .home-shortcuts .art-support { animation-delay: .24s; }
+  .home-shortcuts .arc-art img { transition: transform .42s var(--spring); transform-origin: center bottom; }
+  .home-shortcuts span svg { transition: transform .31s var(--spring); }
+  .home-shortcuts button:is(:active,:focus-visible) .arc-art img { transform: translateY(-4px) rotate(4deg); }
+  .home-shortcuts button:is(:active,:focus-visible) span svg { transform: translateX(4px); }
+  .arc-actions button:active svg { animation: arc-press .32s ease; }
+  .avatar { animation: arc-scale .43s var(--spring); }
+  .arc-toast { animation: arc-notice .26s var(--spring); }
+  .arc-plan, .app-choice button, .arc-chips button {
+    transition: box-shadow .22s, background-color .24s, transform .28s var(--spring);
+  }
+  .arc-plan svg, .app-choice > button > svg, .result-icon { animation: arc-scale .32s var(--spring); }
+  .price-summary > strong, .payment-summary > strong, .arc-plan strong { animation: arc-value .29s both; }
+  .arc-plan[aria-pressed=true] em { animation: arc-scale .32s var(--spring); }
+  .arc-connect .arc-group, .app-choice, .arc-connect > .arc-art { animation: arc-arrive .35s ease-out; }
+  .arc-steps i { transition: background-color .32s ease; }
+  .bubble { animation: arc-message .29s both; transform-origin: left bottom; }
+  .bubble.outgoing { transform-origin: right bottom; }
+
+  .payment-summary, .method-options, .payment-sheet .pay-now, .payment-sheet .renew-row { animation: arc-arrive .27s ease-out both; }
+  .payment-emblem .payment-mark { animation: arc-emblem .57s cubic-bezier(.2,.8,.2,1.12) both; }
+  .payment-emblem .mark-sbp img { animation: arc-turn 5.3s .8s ease-in-out infinite; }
+  .payment-emblem .banknotes { animation: arc-cash 5.5s ease-in-out infinite; }
+  .payment-emblem .card-art { animation: arc-sway 4.2s ease-in-out infinite; }
+  .method-option .payment-mark { animation: arc-scale .38s var(--spring); }
+  .method-option:last-child .payment-mark { animation-delay: .08s; }
+  .method-option > svg { transition: transform .32s var(--spring); }
+  .method-option:active > svg { transform: translateX(5px); }
+  .payment-sparks i { animation: arc-spark 2.8s .2s ease-in-out infinite; }
+  .payment-sparks i:nth-child(even) { animation-delay: 1.1s; }
+  .payment-sparks i:nth-child(3n) { animation-delay: .6s; }
+}
+
+@media (hover:hover) and (pointer:fine) and (prefers-reduced-motion: no-preference) {
+  .home-shortcuts button:hover span svg, .method-option:hover > svg { transform: translateX(4px); }
+  .home-shortcuts button:hover .arc-art img { transform: translateY(-4px) rotate(3deg); }
+  .method-option:hover { background: #22242a; }
+}
+@keyframes arc-route { from { opacity: .14; transform: translateX(var(--travel)); } }
+@keyframes arc-tab { from { opacity: .23; transform: scale(.991) translateY(5px); } }
+@keyframes arc-dim { from { opacity: 0; } to { opacity: 1; } }
+@keyframes arc-value {
+  from { opacity: 0; transform: translateY(.28em); }
+  65% { opacity: 1; transform: translateY(-.035em); }
+  to { transform: none; }
+}
+@keyframes arc-unfold { from { opacity: 0; transform: translateY(8px) rotate(-6deg) scale(.8); } }
+@keyframes arc-scale { from { transform: scale(.64); opacity: .32; } 72% { transform: scale(1.055); } }
+@keyframes arc-press { 50% { transform: scale(.83) translateY(2px); } }
+@keyframes arc-notice { from { opacity: 0; transform: translate(-50%,8px) scale(.94); } }
+@keyframes arc-message { from { opacity: .08; transform: scale(.96) translateY(6px); } }
+@keyframes arc-emblem { from { transform: perspective(350px) rotateY(-72deg) scale(.68); opacity: 0; } }
+@keyframes arc-turn {
+  0%,56% { transform: perspective(330px) rotateY(0); }
+  87%,100% { transform: perspective(330px) rotateY(360deg); }
+}
+@keyframes arc-cash {
+  0%,100% { transform: perspective(210px) rotateX(47deg) rotateZ(-14deg); }
+  46% { transform: translateY(-3px) perspective(210px) rotateX(36deg) rotateZ(10deg); }
+}
+@keyframes arc-sway { 50% { transform: perspective(300px) translateY(-2px) rotateY(22deg) rotateZ(-5deg); } }
+@keyframes arc-spark {
+  0% { opacity: 0; transform: translateY(8px) scale(.3); }
+  30% { opacity: .78; transform: translateY(0) scale(1); }
+  67%,100% { opacity: 0; transform: translateY(-13px) scale(.34); }
+}

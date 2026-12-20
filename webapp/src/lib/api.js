@@ -53,6 +53,7 @@ async function apiError(res) {
   const err = new Error(payload.error || `HTTP ${res.status}`)
   err.code = res.status
   err.reason = payload.error || ''
+  if (payload.order_id) err.orderId = payload.order_id
   return err
 }
 
@@ -91,6 +92,8 @@ const MOCK = {
   },
   tariffs: {
     ok: true,
+    payment_methods: { sbp: true, card: true },
+    addons: { lte_prices_rub: {5:20,15:35,30:60,45:90,75:175,115:290}, device_price_rub:25, max_devices:15 },
     tariffs: [
       ...[['economy','Эконом',500,0,2,[93,259,499,931]],['standard','Стандарт',1024,45,3,[145,399,759,1469]],['family','Семейный',0,115,8,[345,939,1789,3389]]]
         .flatMap(([product_code,label,traffic_limit_gb,lte_quota_gb,device_limit,prices], familyIndex) => [1,3,6,12].map((period_months,index) => ({ id: familyIndex*4+index+1, name: `${label} · ${period_months} мес.`, product_code, period_months, duration_days: period_months===12?365:period_months*30, price_rub: prices[index], price_stars: 0, traffic_limit_gb, lte_quota_gb, device_limit, lte_cycle_days: 30 }))),
@@ -118,8 +121,11 @@ const MOCK = {
   },
   account: {
     ok: true,
+    trial_methods: { sbp: true, bank_card: true },
     telegram_id: 318471122,
     username: 'arc_user',
+    first_name: 'Алексей',
+    registered_on: '2025-11-08',
     email: null,
     email_verified: false,
     email_available: true,
@@ -130,6 +136,8 @@ const MOCK = {
   },
   devices: {
     ok: true,
+    device_limit: 3,
+    restorable: [],
     online_total: 2,
     devices: [
       { id: 1, platform: 'ios', model: 'iPhone', display_name: 'iPhone', browser: 'Telegram', imported_at: '2026-07-29 12:40:00', last_seen_at: '2026-07-29 12:40:00' },
@@ -325,7 +333,7 @@ async function mockWebsiteStatus() {
 }
 async function mockWebsiteAccount() {
   const result = await mock('account')
-  return devWebsiteTrial() ? { ...result, identity_source:'email', paid_trial_offer:devTrialActive?'applied':'available', free_trial_available:!devTrialFree && !devTrialActive, trial_offer:{renewal_amount_rub:145,renewal_period_days:30}, trial_methods:{sbp:true,bank_card:true} } : result
+  return devWebsiteTrial() ? { ...result, identity_source:'email', paid_trial_offer:devTrialActive?'applied':'available', free_trial_available:!devTrialFree && !devTrialActive, trial_offer:{paid_days:7,paid_amount_rub:10,renewal_amount_rub:145,renewal_period_days:30}, trial_methods:{sbp:true,bank_card:true} } : result
 }
 export const fetchStatus = () => (import.meta.env.DEV
   ? (new URLSearchParams(location.search).get('auth') === 'login' && !devEmailAuthenticated
@@ -390,6 +398,21 @@ export const fetchAdminUsers = ({ q = '', status = 'all', sort = 'new', usage = 
   return get(`/api/admin/users?${params.toString()}`)
 }
 export const fetchTariffs = () => (import.meta.env.DEV ? mock('tariffs') : get('/api/tariffs'))
+export function fetchCustomQuote(months, devices, lte, personalized = false) {
+  if (import.meta.env.DEV) {
+    // Sample for visual previews only. Production always requests the selected configuration.
+    const sample = MOCK.tariffs.tariffs.find(t => t.product_code === 'standard' && t.period_months === months)
+    return Promise.resolve({
+      ok: true, period_months: months, device_limit: devices, lte_quota_gb: lte,
+      price_rub: Number(sample?.price_rub || 0),
+    })
+  }
+  const query = new URLSearchParams({
+    period_months: months, device_limit: devices, lte_quota_gb: lte,
+  })
+  const path = personalized ? '/api/tariffs/custom-quote' : '/api/public/custom-tariff-quote'
+  return get(`${path}?${query}`)
+}
 export const fetchReferral = () => (import.meta.env.DEV ? mock('referral') : get('/api/referral'))
 export const fetchAccount = () => (import.meta.env.DEV ? mockWebsiteAccount() : get('/api/account'))
 export const fetchPublicConfig = () => (import.meta.env.DEV
@@ -397,19 +420,35 @@ export const fetchPublicConfig = () => (import.meta.env.DEV
   : get('/api/public/config'))
 export const fetchPreferences = () => (import.meta.env.DEV ? mock('preferences') : get('/api/preferences'))
 export const fetchDevices = () => (import.meta.env.DEV ? devWebsiteTrial() ? Promise.resolve({ok:true,devices:[],device_limit:3,online_total:0}) : mock('devices') : get('/api/devices'))
-export const restoreDevice = device =>
-  mutate(`/api/devices/${encodeURIComponent(device.id)}/restore`, 'POST', { confirm: true, revoked_at: device.revoked_at })
+export const restoreDevice = device => {
+  if (import.meta.env.DEV) {
+    MOCK.devices.devices.push(device)
+    MOCK.devices.restorable = MOCK.devices.restorable.filter(d => d.id !== device.id)
+    return Promise.resolve({ok: true})
+  }
+  return mutate(`/api/devices/${encodeURIComponent(device.id)}/restore`, 'POST', { confirm: true, revoked_at: device.revoked_at })
+}
 export const renameDevice = (deviceId, displayName) =>
   (import.meta.env.DEV
-    ? Promise.resolve({ ok: true, device_id: deviceId, display_name: displayName })
+    ? Promise.resolve().then(() => {
+        const device = MOCK.devices.devices.find(d => d.id === deviceId)
+        if (device) device.display_name = displayName
+        return {ok: true, device_id: deviceId, display_name: displayName}
+      })
     : mutate(`/api/devices/${encodeURIComponent(deviceId)}`, 'PATCH', { display_name: displayName }))
 export const releaseDevice = (deviceId) =>
   (import.meta.env.DEV
-    ? Promise.resolve({ ok: true, released: true })
+    ? Promise.resolve().then(() => {
+        const device = MOCK.devices.devices.find(d => d.id === deviceId)
+        if (device) MOCK.devices.restorable.push({...device, revoked_at: new Date().toISOString()})
+        MOCK.devices.devices = MOCK.devices.devices.filter(d => d.id !== deviceId)
+        return {ok: true, released: true}
+      })
     : mutate(`/api/devices/${encodeURIComponent(deviceId)}`, 'DELETE'))
 function paymentOfferPayload(offerContext) {
   if (!offerContext) return {}
   return {
+    ...(offerContext.expectedAmountCents != null ? { expected_amount_cents: offerContext.expectedAmountCents } : {}),
     ...(offerContext.offerCode ? { offer_code: offerContext.offerCode, offer_vpn_key_id: offerContext.offerVpnKeyId } : {}),
     ...(offerContext.discountOfferCode ? { discount_offer_code: offerContext.discountOfferCode } : {}),
     ...(offerContext.discountOfferPercent != null ? { discount_offer_percent: offerContext.discountOfferPercent } : {}),
@@ -418,20 +457,30 @@ function paymentOfferPayload(offerContext) {
     ...(offerContext.discountOfferVpnKeyId != null ? { discount_offer_vpn_key_id: offerContext.discountOfferVpnKeyId } : {}),
   }
 }
+/** @param {object | null} offerContext */
 export const createSbpPayment = (tariffId, devices = 2, lteGb = 0, promocode = '', autoRenew = true, custom = false, offerContext = null) =>
   post('/api/payments/sbp', {
     tariff_id: tariffId, devices, lte_gb: lteGb, promocode, auto_renew: autoRenew, custom,
     ...paymentOfferPayload(offerContext),
   })
+/** @param {object | null} offerContext */
 export const createCardPayment = (tariffId, devices = 2, lteGb = 0, promocode = '', autoRenew = true, custom = false, offerContext = null) =>
   post('/api/payments/card', {
     tariff_id: tariffId, devices, lte_gb: lteGb, promocode, auto_renew: autoRenew, custom,
     ...paymentOfferPayload(offerContext),
   })
-export const createAddonPayment = (lteGb = 0, devices = 0, method = 'sbp') =>
-  post(`/api/payments/${method === 'card' ? 'card' : 'sbp'}`, { addon: { lte_gb: lteGb, devices } })
+export const createAddonPayment = (lteGb = 0, devices = 0, method = 'sbp', expectedAmountCents) =>
+  post(`/api/payments/${method === 'card' ? 'card' : 'sbp'}`, {
+    addon: { lte_gb: lteGb, devices }, expected_amount_cents: expectedAmountCents,
+  })
 export const startEmailFreeTrial = () => (import.meta.env.DEV ? Promise.resolve().then(() => {devTrialFree=true;return {ok:true,trial_days:1}}) : post('/api/trials/email-free'))
+/** @param {number | null} renewalAmountRub */
 export const createEmailTrialPayment = (method = 'sbp', renewalAmountRub = null) => (import.meta.env.DEV ? Promise.resolve({ ok:true, order_id:'dev-trial-order', confirmation_url:'', amount_rub:10, status:'pending' }) : post('/api/payments/email-trial', { method, renewal_amount_rub:renewalAmountRub }))
+/**
+ * @param {number | null} devices
+ * @param {number | null} lteGb
+ * @param {number | null} quotedBase
+ */
 export const validatePromocode = async (tariffId, code, devices = null, lteGb = null, custom = false, quotedBase = null) => {
   if (!import.meta.env.DEV) return post('/api/promocodes/validate', { tariff_id: tariffId, code, devices, lte_gb: lteGb, custom })
   const normalized = code.trim().toUpperCase()

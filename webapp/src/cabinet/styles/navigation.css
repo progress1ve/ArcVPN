@@ -1,0 +1,88 @@
+.arc-nav {
+  --rim: 5px;
+  --accent: var(--pearl);
+  position: fixed;
+  z-index: 10;
+  inset: auto calc(12px + var(--safe-right)) calc(14px + var(--safe-bottom)) calc(12px + var(--safe-left));
+  padding: var(--rim);
+  max-width: 446px;
+  margin: auto;
+  border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / 10%);
+  background: rgb(20 21 24 / 78%);
+  -webkit-backdrop-filter: blur(26px) saturate(1.6);
+  backdrop-filter: blur(26px) saturate(1.6);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 9%),0 12px 32px rgb(0 0 0 / 46%),0 2px 6px rgb(0 0 0 / 18%);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.nav-track {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(4,minmax(0,1fr));
+  height: 54px;
+}
+.arc-nav .nav-track button {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+  color: #a2a6b0;
+  border-radius: 999px;
+  touch-action: none;
+}
+.arc-nav .nav-track button.hot { color: #06111b; }
+.arc-nav button:focus-visible { outline-offset: -2px; }
+.arc-nav button > * { pointer-events: none; }
+.arc-nav button.hot svg { animation: arc-pop .38s var(--spring); }
+.arc-nav .nav-lens {
+  position: absolute;
+  pointer-events: none;
+  width: 25%;
+  height: 100%;
+  border-radius: 999px;
+  transform: translate3d(var(--drag,calc(100% * var(--slot))),0,0);
+  transition: transform .43s cubic-bezier(.2,.92,.28,1.16),background-color .22s,box-shadow .24s;
+  background: var(--accent);
+  box-shadow: inset 0 1px 1px #ffffff40, inset 0 -1px 1px #cddfff14, 0 3px 8px #0002;
+}
+.arc-nav.is-lifted .nav-lens {
+  background: linear-gradient(135deg,#c8edff,#77ccfd);
+  -webkit-backdrop-filter: blur(4px) brightness(1.32);
+  backdrop-filter: blur(4px) brightness(1.32);
+  transform: translate3d(var(--drag),0,0) scale(1.12,1.18);
+  transition: transform 50ms linear,background-color .16s,box-shadow .16s;
+  box-shadow: inset 0 2px 2px #ffffff42,inset 0 -1px 1px #ffffff30, 0 8px 26px #0006;
+}
+@keyframes arc-pop {
+  0% { transform: scale(.9); }
+  55% { transform: scale(1.11); }
+  100% { transform: scale(1); }
+}
+@media (max-width: 355px) {
+  .arc-nav { left: calc(6px + var(--safe-left)); right: calc(6px + var(--safe-right)); --rim: 3px; }
+}
+@media (min-width: 900px) {
+  .arc-nav {
+    inset: var(--safe-top) auto var(--safe-bottom) calc(var(--safe-left) + clamp(20px,4.25vw,80px));
+    width: 78px;
+    height: max-content;
+    --rim: 6px;
+  }
+  .nav-track { grid-template-columns: 1fr; grid-template-rows: repeat(4,minmax(0,1fr)); height: clamp(216px,37dvh,288px); }
+  .arc-nav .nav-track button { gap: 7px; }
+  .arc-nav .nav-lens { height: 25%; width: 100%; transform: translate3d(0,var(--drag,calc(100% * var(--slot))),0); }
+  .arc-nav.is-lifted .nav-lens { transform: translate3d(0,var(--drag),0) scale(1.12); }
+  .arc-nav button:not(.hot):hover { color: white; }
+}
+@media (max-height: 440px) and (max-width:899px) {
+  .arc-nav { bottom: calc(6px + var(--safe-bottom)); }
+  .nav-track { height: 48px; }
+}
+@supports not ((backdrop-filter: blur(2px)) or (-webkit-backdrop-filter: blur(2px))) {
+  .arc-nav { background: #171b24; }
+}

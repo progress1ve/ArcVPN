@@ -1,5 +1,13 @@
 # AI_CONTEXT.md — рабочая память проекта ArcVPN
 
+## Кабинет ArcVPN и Mini App · 20.12.2026
+
+Владелец утвердил переход пользовательского `/app` на React и TypeScript. Вход через `webapp/src/main.js` и `webapp/src/cabinet/index.tsx`, интерфейс в `webapp/src/cabinet/`. Публичный лендинг `/` остаётся на Svelte. `HomeFlowPreview.svelte` хранит старые сценарии. Общий Vite сохраняет `base: '/app/'`, `emptyOutDir: false`, опубликованные чанки и `assets/import-incy-v1.js`. При сборке обновлять `webapp_dist/`.
+
+На главной используются капсулы, голубая основная кнопка и оптимизированные копии фирменных изображений из `assets/arc-flow`. Карточки и шторки матовые. Эффект стекла ограничен навигацией, четыре кнопки имеют доступные имена и поддерживают перетаскивание. Шрифты SF Pro на Apple, локальный Inter на остальных системах. Иконки Phosphor. Учитывать четыре безопасные области Telegram, BackButton и режим уменьшения движения.
+
+В профиле оставить срок подписки, копирование ID, дату регистрации при наличии и группы настроек. Поле `registered_on` приходит из даты создания пользователя. Не показывать секреты или значения из тестовых данных. Безлимитный основной трафик отделён от квоты обхода. Кабинет использует серверные цены, проверяет персональные котировки по `/api/tariffs/custom-quote` и передаёт ожидаемую сумму в копейках. Выбор СБП или карты открывает отдельное подтверждение. Автопродление выключено при выборе способа. Статус заказа и ссылку для возврата после перезагрузки получать через API текущего пользователя.
+
 ## 2026-12-20 · Совместимость подписок
 
 Уточнение владельца после выпуска. В кабинете, боте и QR показывается только основная общая ссылка. На экране «Устройства» копирование размещено один раз над списком, отдельные адреса не выдаются. Ранее импортированные ссылки сохраняются для обновления. Проверка резервного CDN использует только синтетические данные и различает недоступность сети и потерю параметров при передаче.
@@ -10,7 +18,7 @@
 
 2026-11-06. Общий профиль «🇳🇱 Нидерланды» использует RoyaleHosting `nl.arccnet.space:443`, после «Ютуб без рекламы» перед отдельной Швецией. Автовыбор использует leastPing для LT/NL, с CDN-резервом только при действующем LTE-доступе. В обычной Литве правило YouTube живёт в клиентском JSON и выбирает нидерландский Reality напрямую. В нидерландском выходе нет RU-моста. Публичные идентификаторы и независимые LTE-квоты сохранены. Рендерер `monitoring/royale_owner.py`, ход переноса CDN в `.codex/stages/current.md`. CDN `cdn-de.arccnet.space` теперь идёт на Royale HTTP80 с Host `origin.arccnet.space`. Литва сохранена как точка отката. Подтверждённый источник для админки и операторских проверок определяется `monitoring/cdn_origin.py`.
 
-## Customer WebApp safe-area and typography contract (2026-10-25)
+## Previous Svelte WebApp contract (2026-10-25, superseded by the React cabinet)
 
 Page/task/dialog titles centered with equal control gutters. Telegram device insets and content-control insets add; browser env and Telegram device inset use max to avoid counting the same notch twice. Handle all four edges and live/fullscreen updates; missing content inset is zero. Autorenew indicator is a non-shrinking30px circle; keyboard activation must not bubble into backdrop dismissal. Owner's final font choice: native Apple system SF Pro on iOS only, existing Manrope on other devices; preserve Manrope ArcVPN wordmark/day counter. No SF font files distributed, no landing/admin font change. Source: customer Svelte HomeFlowPreview, lib/telegram.js and shared app.css. Browser fixture evidence is not real Telegram/iPhone testing.
 
@@ -91,7 +99,7 @@ Page/task/dialog titles centered with equal control gutters. Telegram device ins
   may retain a legacy server ID. `push_key_to_panel` must accept zero and use the
   configured Remnawave authority when credentials are available.
 
-## Login and pricing visual contract (2026-09-12)
+## Legacy Svelte login and current landing pricing (2026-09-12)
 
 - The unauthenticated cabinet screen relies on the shared deep-navy aurora;
   `login-screen` must not add full-cover `::before`/`::after` layers.
@@ -703,7 +711,7 @@ CDN resource-id: `bc8rbymkgjkroz3gf3ru`
 
 ## 11. TELEGRAM MINI APP
 
-**Стек:** Svelte 4 + Vite 5. Только мобильные.
+**Стек:** React + TypeScript для кабинета и Mini App, Svelte 4 для лендинга, общий Vite 5. Мобильная и десктопная компоновка.
 
 | Что | Где |
 |-----|-----|

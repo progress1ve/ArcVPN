@@ -21,13 +21,13 @@ function syncSafeArea() {
   }
 }
 
-export function initTelegram() {
+export function initTelegram(color = '#02050b') {
   if (!tg) return
   tg.ready()
   tg.expand()
-  tg.setHeaderColor?.('#02050b')
-  tg.setBackgroundColor?.('#02050b')
-  tg.setBottomBarColor?.('#02050b')
+  tg.setHeaderColor?.(color)
+  tg.setBackgroundColor?.(color)
+  tg.setBottomBarColor?.(color)
   syncSafeArea()
   tg.onEvent?.('safeAreaChanged', syncSafeArea)
   tg.onEvent?.('contentSafeAreaChanged', syncSafeArea)
@@ -84,6 +84,7 @@ export function openPayment(url) {
 
 let activeBackHandler = null
 
+/** @param {(() => void) | null} handler */
 export function setNativeBackHandler(handler = null) {
   if (!tg?.BackButton) return
   if (activeBackHandler) tg.BackButton.offClick(activeBackHandler)

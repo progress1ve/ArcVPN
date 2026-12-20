@@ -1,6 +1,9 @@
 # ArcVPN project index
 
 - Bot runtime: `bot/`
+- Customer cabinet and Telegram Mini App at `/app` use React + TypeScript. `webapp/src/main.js` selects the entry. `webapp/src/cabinet/index.tsx` mounts `Cabinet.tsx`. See `screens/`, `components/`, `hooks/`, `lib/` and `styles/` for the live cabinet. Shared transport and Telegram integration are in `webapp/src/lib/api.js` and `telegram.js`.
+- The public landing stays on Svelte in `webapp/src/Root.svelte` and `webapp/src/views/LandingPage.svelte`. `HomeFlowPreview.svelte` is the earlier cabinet. Vite builds `webapp_dist/` without removing previous hashed assets. Keep `assets/import-incy-v1.js` stable.
+- Customer test coverage lives in `webapp/tests/` and `tests/test_cabinet_checkout.py`. Check with `npm run typecheck`, `npm run build` and `npm test` from `webapp/`. Playwright exercises the built entry against intercepted API fixtures. `ARC_CABINET_CHROME=chrome` selects installed Chrome.
 - Admin web/API: `subscription_api.py`, `admin_webapp/src/arcvpn/ArcAdminRoot.tsx` (current dedicated React admin); `webapp/src/views/AdminConsole.svelte` remains legacy Svelte.
 - Partner cabinet/accounting: `partner_api.py`, `database/db_partners.py`, `admin_webapp/src/arcvpn/ArcPartnerCabinet.tsx`, `admin_webapp/src/arcvpn/ArcPartners.tsx`; operator guide `docs/operations/partner-cabinet.md`.
 - Subscription delivery: `subscription_api.py`

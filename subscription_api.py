@@ -3667,7 +3667,13 @@ def api_public_subscription_catalog():
 
 
 @app.route('/api/public/custom-tariff-quote')
+@app.route('/api/tariffs/custom-quote')
 def api_public_custom_tariff_quote():
+    private = request.path == "/api/tariffs/custom-quote"
+    if private:
+        telegram_id = _webapp_telegram_id()
+        if telegram_id is None:
+            return _api_error("unauthorized", 401)
     try:
         period = int(request.args.get("period_months", "3"))
         devices = int(request.args.get("device_limit", "3"))
@@ -3684,6 +3690,17 @@ def api_public_custom_tariff_quote():
         quote = _custom_tariff_quote(selected, devices, lte_gb, catalog)
     except ValueError as exc:
         return _api_error(str(exc), 400)
+    if private:
+        from database.db_first_purchase_discount import get_first_purchase_discount_offer
+        user_id = get_user_internal_id(telegram_id)
+        if not user_id:
+            return _api_error("user_not_found", 404)
+        offer = get_first_purchase_discount_offer(user_id, allow_assign=False, surface="webapp")
+        discount = _cabinet_discount_price(offer, selected, quote)
+        return _api_no_store(jsonify({
+            "ok": True, **quote, "discount_amount_cents": discount,
+            "discount_percent": offer["discount_percent"] if discount is not None else 0,
+        }))
     return _cache_public_json({"ok": True, **quote}, max_age=30)
 
 
@@ -3875,7 +3892,7 @@ def _parse_optional_positive_int(raw: Any) -> tuple[bool, Optional[int]]:
         return True, None
     if isinstance(raw, int) and not isinstance(raw, bool):
         return (raw > 0), (raw if raw > 0 else None)
-    if isinstance(raw, str) and re.fullmatch(r"\d+", raw.strip()):
+    if isinstance(raw, str) and re.fullmatch(r"\d{1,20}", raw.strip()):
         parsed = int(raw.strip())
         return (parsed > 0), (parsed if parsed > 0 else None)
     return False, None
@@ -4024,9 +4041,32 @@ def _custom_tariff_quote(
     }
 
 
+def _cabinet_discount_price(offer, tariff, custom_quote=None):
+    """Return the final price in kopecks, including any locked first order."""
+    from database.db_first_purchase_discount import (
+        compute_discounted_price_cents, is_public_commercial_tariff,
+    )
+    if not offer or not offer.get("has_discount") or not is_public_commercial_tariff(tariff):
+        return None
+    if not offer.get("early_schedule"):
+        if custom_quote is None and offer.get("tariff_id") == tariff["id"]:
+            return offer.get("final_amount_cents")
+        return None
+    if offer.get("claim_pending") or offer.get("claimed_order_id"):
+        if (offer.get("claimed_tariff_id") != tariff["id"]
+                or bool(offer.get("claimed_is_custom")) != (custom_quote is not None)):
+            return None
+        if custom_quote and (offer.get("claimed_devices") != custom_quote["device_limit"]
+                             or offer.get("claimed_lte_gb") != custom_quote["lte_quota_gb"]):
+            return None
+        return offer.get("final_amount_cents")
+    base = int((custom_quote or tariff)["price_rub"]) * 100
+    return compute_discounted_price_cents(base, offer["discount_percent"])[0]
+
+
 @app.route('/api/tariffs')
 def api_tariffs():
-    """Список тарифов для покупки (покупка идёт в боте)."""
+    """Каталог, цены докупки и доступность способов оплаты в кабинете."""
     telegram_id = _webapp_telegram_id()
     if telegram_id is None:
         return _api_error("unauthorized", 401)
@@ -4050,7 +4090,17 @@ def api_tariffs():
             "lte_cycle_days": int(t.get("lte_cycle_days") or 30),
         })
 
-    response = jsonify({"ok": True, "tariffs": tariffs})
+    from database.db_settings import get_yookassa_credentials
+    ready = all(str(value or "").strip() for value in get_yookassa_credentials())
+    response = jsonify({
+        "ok": True, "tariffs": tariffs,
+        "addons": {
+            "lte_prices_rub": BYPASS_ADDON_PRICES_RUB,
+            "device_price_rub": DEVICE_ADDON_PRICE_RUB,
+            "max_devices": max(CUSTOM_DEVICE_CHOICES),
+        },
+        "payment_methods": {"sbp": ready, "card": ready},
+    })
     return _api_no_store(response)
 
 
@@ -4078,6 +4128,11 @@ def api_create_sbp_payment():
     if telegram_id is None:
         return _api_error("unauthorized", 401)
     payload = request.get_json(silent=True) or {}
+    if not isinstance(payload, dict):
+        return _api_error("invalid_payment_request", 400)
+    valid_amount, expected_cents = _parse_optional_positive_int(payload.get("expected_amount_cents"))
+    if not valid_amount:
+        return _api_error("invalid_payment_request", 400)
     method_type = "bank_card" if request.path.endswith("/card") else "sbp"
     recurring_requested = bool(payload.get("auto_renew", False))
     recurring_setting = "yookassa_recurring_enabled" if method_type == "bank_card" else "yookassa_sbp_recurring_enabled"
@@ -4118,6 +4173,8 @@ def api_create_sbp_payment():
         if (not user_id or not key_id or lte_gb < 0 or device_units < 0
                 or (lte_gb and not lte_price) or not devices_valid or price_rub <= 0):
             return _api_error("invalid_addon", 400)
+        if expected_cents is not None and expected_cents != price_rub * 100:
+            return _api_error("price_changed", 409)
         order = prepare_payment_order(
             user_id=user_id, tariff_id=None,
             payment_type="yookassa_card" if method_type == "bank_card" else "yookassa_qr",
@@ -4458,6 +4515,9 @@ def api_create_sbp_payment():
                     apply_first_purchase_discount = True
                     discount_cents = int(candidate_discount["discount_cents"])
                     total_cents = int(candidate_discount["final_amount_cents"])
+
+    if expected_cents is not None and expected_cents != total_cents:
+        return _api_error("price_changed", 409)
 
     if pre_expiry_offer:
         key_id = int(pre_expiry_offer["vpn_key_id"])
@@ -4819,6 +4879,9 @@ def api_sbp_payment_status(order_id: str):
             "fulfillment_status": fulfillment_status,
             "review_required": status == "succeeded" and fulfillment_status == "manual_review",
             "offer_code": order.get("offer_code"),
+            # Only the verified owner can resume the provider's current checkout.
+            "confirmation_url": ((payment_details.get("confirmation") or {}).get("confirmation_url")
+                                 if status == "pending" else None),
         }))
     except Exception:
         logger.exception("Не удалось проверить СБП-платёж %s", order_id)
@@ -4927,10 +4990,20 @@ def api_account():
         )
     except Exception:
         logger.warning("First-purchase discount evaluation failed for account=%s", account.get("id"), exc_info=True)
+    if discount_pilot_offer and discount_pilot_offer.get("has_discount"):
+        discount_pilot_offer = {
+            **discount_pilot_offer,
+            "prices_cents": {
+                str(plan["id"]): price for plan in get_all_tariffs()
+                if (price := _cabinet_discount_price(discount_pilot_offer, plan)) is not None
+            },
+        }
     response = jsonify({
         "ok": True,
         "telegram_id": telegram_id,
         "username": account.get("username"),
+        "first_name": account.get("first_name"),
+        "registered_on": account.get("registered_on"),
         "email": account.get("email"),
         "email_verified": bool(account.get("email_verified_at")),
         "email_available": bool(SMTP_HOST and SMTP_FROM),
@@ -8661,7 +8734,7 @@ def sitemap_xml():
 @app.route('/app/<path:path>')
 def webapp(path: str = ""):
     """
-    Раздаёт собранный Svelte SPA из webapp_dist/.
+    Раздаёт сборку Vite из webapp_dist/ для кабинета React и лендинга Svelte.
 
     Любой неизвестный путь возвращает index.html — клиентский роутинг разрулит
     его сам. send_from_directory защищает от path traversal.

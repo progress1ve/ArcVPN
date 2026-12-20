@@ -4,6 +4,18 @@ from pathlib import Path
 SOURCE = Path("webapp/src/views/HomeFlowPreview.svelte")
 
 
+def test_react_cabinet_keeps_import_on_the_same_user_gesture():
+    source = Path("webapp/src/cabinet/screens/ConnectScreen.tsx").read_text(encoding="utf-8")
+    handler = source.split("function importApp()", 1)[1].split("return <section", 1)[0]
+    assert "new URL(subKey.import_url, location.origin)" in handler
+    assert "bridge.searchParams.set('client', 'incy')" in handler
+    assert "openExternal(bridge.href)" in handler
+    assert "await " not in handler
+    assert "onClick={importApp}" in source
+    assert "Поддерживается" in source
+    assert "intent://" not in source
+
+
 def test_incy_import_keeps_custom_scheme_navigation_inside_user_click():
     source = SOURCE.read_text(encoding="utf-8")
 

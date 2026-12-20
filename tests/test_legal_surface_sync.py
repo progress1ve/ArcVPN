@@ -4,6 +4,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def test_react_cabinet_shares_canonical_documents_between_profile_and_checkout():
+    cabinet = ROOT / "webapp/src/cabinet"
+    controls = (cabinet / "components/Controls.tsx").read_text(encoding="utf-8")
+    settings = (cabinet / "screens/SettingsScreen.tsx").read_text(encoding="utf-8")
+    checkout = (cabinet / "components/PaymentMethodSheet.tsx").read_text(encoding="utf-8")
+    assert 'href="/legal/user-agreement"' in controls
+    assert 'href="/legal/user-agreement#privacy"' in controls
+    assert "Редакция от 10 сентября 2026" in settings and "<Legal" in settings
+    assert "<Legal payment" in checkout
+
+
 def test_webapp_uses_current_canonical_legal_document():
     source = (ROOT / "webapp/src/views/HomeFlowPreview.svelte").read_text(encoding="utf-8")
 
