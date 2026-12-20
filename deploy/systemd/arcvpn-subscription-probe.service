@@ -1,0 +1,12 @@
+[Unit]
+Description=ArcVPN subscription JSON and reserve route checks
+After=network-online.target arcvpn-subscription.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/root/ArcVPN
+ExecStart=/root/ArcVPN/venv/bin/python -B -m monitoring.subscription_probe
+TimeoutStartSec=40s
+ProtectSystem=strict
+NoNewPrivileges=true
+PrivateTmp=true

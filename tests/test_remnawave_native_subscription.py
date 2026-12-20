@@ -139,7 +139,9 @@ def test_temporary_location_aliases_reuse_physical_endpoints_in_exact_order():
     ]
 
 
-def test_real_sweden_replaces_alias_and_is_a_main_peer(monkeypatch):
+def test_physical_peers_before_production_alias_mapping(monkeypatch):
+    # Test the input balancer separately from the published NL alias policy.
+    monkeypatch.setattr("monitoring.restored_peers.apply", lambda profiles: profiles)
     monkeypatch.setattr(api, "_catalog_overrides", lambda: {})
     monkeypatch.setattr(api, "FINLAND_BRIDGE_READY", True)
     links = "\n".join([
@@ -154,6 +156,21 @@ def test_real_sweden_replaces_alias_and_is_a_main_peer(monkeypatch):
     mains = [o for o in auto['outbounds'] if o['tag'].startswith('proxy-main-')]
     assert {o['settings']['vnext'][0]['address'] for o in mains} == {'se.arccnet.space', 'ee.arccnet.space'}
     assert auto['routing']['balancers'][0]['strategy']['settings']['expected'] == 2
+
+
+def test_published_aliases_match_actual_royale_endpoint(monkeypatch):
+    monkeypatch.setattr(api, "_catalog_overrides", lambda: {})
+    monkeypatch.setattr("monitoring.royale_owner.delivery_state", lambda uid: {
+        "enabled": True, "global_enabled": True, "public_key":"fixture", "short_id":"fixture"
+    })
+    links = "\n".join([
+        "vless://test@se.arccnet.space:443?security=reality#Швеция%20%231",
+        "vless://test@ee.arccnet.space:443?security=reality#Эстония%20%231",
+    ])
+    profiles = json.loads(api._build_happ_json_subscription(_key(), links))
+    for country in ("🇳🇱 Нидерланды", "🇸🇪 Швеция", "🇩🇪 Германия"):
+        profile = next(p for p in profiles if p['remarks'] == country)
+        assert profile['outbounds'][0]['settings']['vnext'][0]['address'] == "nl.arccnet.space"
 
 
 def test_weighted_flags_and_last_finland_alias_preserve_physical_peers(monkeypatch):
@@ -252,7 +269,7 @@ def test_native_subscription_url_validation(url, expected):
 
 
 def test_native_failure_keeps_legacy_fallback_available(monkeypatch):
-    def fake_run(coroutine):
+    def fake_run(coroutine, timeout=None):
         coroutine.close()
         return []
 
@@ -298,6 +315,16 @@ def test_source_resolver_isolates_and_counts_legacy_fallback(monkeypatch):
     assert metrics.snapshot()["fallback_reasons"] == {"native_unavailable": 1}
 
 
+def test_sources_share_one_wait_budget(monkeypatch):
+    clock = iter([100.0, 108.0])
+    monkeypatch.setattr(api.time, 'monotonic', lambda: next(clock))
+    with patch.object(api, '_prepare_native_remnawave_subscription', return_value=None) as native, \
+            patch.object(api, '_prepare_legacy_subscription_fallback', return_value=None) as legacy:
+        assert api._resolve_subscription_source(_key(), 'json') is None
+    assert native.call_args.args[-1] == 8
+    assert legacy.call_args.args[-1] == 4
+
+
 def test_subscription_source_health_contains_only_aggregate_state(monkeypatch):
     metrics = api.SubscriptionSourceMetrics()
     metrics.record("remnawave")
@@ -320,7 +347,7 @@ def test_subscription_source_health_contains_only_aggregate_state(monkeypatch):
 
 def test_native_links_keep_arcvpn_happ_wrapper(monkeypatch):
     native_link = "vless://11111111-1111-4111-8111-111111111111@example.com:443?security=reality#DE"
-    def fake_run(coroutine):
+    def fake_run(coroutine, timeout=None):
         coroutine.close()
         return [native_link]
 

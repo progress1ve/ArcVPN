@@ -72,16 +72,32 @@ def test_device_scoped_import_url_has_no_provider_id():
 
 
 def test_silent_import_uses_registered_device_subscription_url():
-    page = render_silent_import_page(
-        js_subscription_url='"https://sub.arccnet.space/sub/master?format=plain"',
-        js_device_registration_url='"https://sub.arccnet.space/api/device/import/master"',
-    )
+    page = render_silent_import_page(js_device_registration_url='"/api/device/import/test"')
+    assert "response.status === 409" in page
+    assert "result.import_url" in page
+    assert "fallbackDeeplink" not in page
+    assert "target.searchParams.set('device'" not in page
 
-    assert "await register()" in page
-    assert "result?.import_url?.startsWith('happ://add/')" in page
-    assert "target.searchParams.set('device', deviceToken())" in page
-    assert "target.pathname = `/sub/" not in page
-    assert "xhr.open('POST', registrationUrl, false)" not in page
+
+def test_incy_bridge_uses_same_registration_as_happ():
+    path = "/import/master_subscription_123?client=incy"
+    client = api.app.test_client()
+    page = client.get(path).get_data(as_text=True)
+    assert 'const client = "INCY"' in page
+    assert 'encoder.encryptLink(result.subscription_url' in page
+    assert 'arcvpn_device_token' in page
+    response = client.get(path, headers={"User-Agent":"INCY/1"})
+    assert response.headers["Location"].endswith("?format=json")
+
+
+def test_no_slot_does_not_issue_broken_link():
+    with patch("subscription_api.register_import_device", side_effect=api.DeviceLimitReached):
+        response = api.app.test_client().post(
+            "/api/device/import/master_subscription_123",
+            json={"device_token":"device_token_1234567890"},
+        )
+    assert response.status_code == 409
+    assert response.json == {"ok":False, "error":"device_limit"}
 
 
 def test_incy_import_bridge_is_black_and_opens_fragment_payload():

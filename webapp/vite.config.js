@@ -8,7 +8,15 @@ export default defineConfig({
   plugins: [svelte()],
   build: {
     outDir: '../webapp_dist',
-    emptyOutDir: true,
+    emptyOutDir: false, // Keep chunks used by previously opened cabinets.
+    rollupOptions: {
+      input: { index: 'index.html', 'import-incy': 'src/lib/import-incy.js' },
+      preserveEntrySignatures: 'exports-only',
+      output: {
+        entryFileNames: chunk => chunk.name === 'import-incy'
+          ? 'assets/import-incy-v1.js' : 'assets/[name]-[hash].js',
+      },
+    },
     target: 'es2018',
   },
 })

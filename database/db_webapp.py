@@ -60,6 +60,10 @@ def update_notification_preferences(telegram_id: int, values: Dict[str, bool]) -
         return cur.rowcount > 0
 
 
+class DeviceLimitReached(Exception):
+    """The subscription has no free slot for this import."""
+
+
 def register_import_device(
     sub_id: str,
     device_token: str,
@@ -68,19 +72,38 @@ def register_import_device(
     display_name: str,
     browser: str = "",
     screen_size: str = "",
+    *,
+    explicit_import: bool = True,
 ) -> Optional[str]:
     token_hash = hashlib.sha256(device_token.encode("utf-8")).hexdigest()
     with get_db() as conn:
+        # Serialize admission and registration, including concurrent browser and
+        # direct-client imports. A background refresh must never undo a revoke.
+        conn.execute("BEGIN IMMEDIATE")
         owner = conn.execute(
-            "SELECT id, user_id FROM vpn_keys WHERE sub_id = ?",
+            """SELECT k.id,k.user_id,COALESCE(u.device_limit,2) device_limit
+               FROM vpn_keys k JOIN users u ON u.id=k.user_id
+               WHERE k.sub_id=? AND datetime(k.expires_at)>datetime('now')""",
             (sub_id,),
         ).fetchone()
         if not owner:
-            return False
+            return None
         existing = conn.execute(
-            "SELECT device_sub_id,is_active FROM user_devices WHERE user_id = ? AND device_token_hash = ?",
+            """SELECT id, device_sub_id, COALESCE(is_active,1) is_active
+               FROM user_devices WHERE user_id = ? AND device_token_hash = ?""",
             (owner["user_id"], token_hash),
         ).fetchone()
+        if existing and not explicit_import:
+            return existing["device_sub_id"] if existing["is_active"] else None
+        slots = conn.execute(
+            """SELECT id FROM user_devices WHERE user_id=? AND COALESCE(is_active,1)=1
+               ORDER BY COALESCE(first_seen_at,imported_at),id LIMIT ?""",
+            (owner["user_id"], max(1, int(owner["device_limit"]))),
+        ).fetchall()
+        if len(slots) >= max(1, int(owner["device_limit"])) and (
+            not existing or existing["id"] not in {slot["id"] for slot in slots}
+        ):
+            raise DeviceLimitReached
         device_sub_id = (str(existing["device_sub_id"] or "") if existing else "") or secrets.token_urlsafe(24)
         conn.execute(
             """INSERT INTO user_devices
@@ -91,7 +114,8 @@ def register_import_device(
                    vpn_key_id = excluded.vpn_key_id,
                    platform = excluded.platform,
                    model = excluded.model,
-                   display_name = excluded.display_name,
+                   display_name = CASE WHEN user_devices.is_active=1
+                                       THEN user_devices.display_name ELSE excluded.display_name END,
                    browser = excluded.browser,
                    screen_size = excluded.screen_size,
                    first_seen_at = CASE
@@ -113,45 +137,6 @@ def register_import_device(
             conn.execute("""INSERT OR IGNORE INTO device_connection_notifications(user_id,device_id,display_name)
                 VALUES(?,?,?)""", (owner["user_id"], device["id"], display_name or model or platform or "Новое устройство"))
         return device_sub_id
-
-
-def adopt_import_device_identity(
-    sub_id: str,
-    device_token: str,
-    platform: str,
-    model: str,
-) -> bool:
-    """Move one unambiguous legacy WebApp slot to Happ's stable HWID."""
-    if not model or not platform or platform == "unknown":
-        return False
-    token_hash = hashlib.sha256(device_token.encode("utf-8")).hexdigest()
-    with get_db() as conn:
-        owner = conn.execute(
-            "SELECT user_id FROM vpn_keys WHERE sub_id = ?", (sub_id,)
-        ).fetchone()
-        if not owner:
-            return False
-        if conn.execute(
-            "SELECT 1 FROM user_devices WHERE user_id=? AND device_token_hash=?",
-            (owner["user_id"], token_hash),
-        ).fetchone():
-            return True
-        candidates = conn.execute(
-            """SELECT id FROM user_devices
-               WHERE user_id=? AND lower(COALESCE(platform,''))=lower(?)
-                 AND lower(COALESCE(model,''))=lower(?)
-               ORDER BY COALESCE(last_seen_at, imported_at) DESC""",
-            (owner["user_id"], platform, model),
-        ).fetchall()
-        if len(candidates) != 1:
-            return False
-        conn.execute(
-            """UPDATE user_devices SET device_token_hash=?, is_active=1,
-                      revoked_at=NULL, last_seen_at=CURRENT_TIMESTAMP,
-                      imported_at=CURRENT_TIMESTAMP WHERE id=?""",
-            (token_hash, candidates[0]["id"]),
-        )
-        return True
 
 
 def resolve_device_subscription(device_sub_id: str, limit: int) -> Optional[Dict[str, str]]:

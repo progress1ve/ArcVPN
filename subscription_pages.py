@@ -31,79 +31,107 @@ def render_silent_incy_import_page() -> str:
 </script></body></html>"""
 
 
-def render_silent_import_page(
-    js_subscription_url: str,
-    js_device_registration_url: str,
-    js_server_device_token: str = "null",
-) -> str:
-    """Blank HTTPS bridge that registers the browser and immediately opens Happ."""
+def render_silent_import_page(js_device_registration_url: str, client: str = "happ") -> str:
+    """Register on one HTTPS origin, then open a device-bound subscription."""
+    name = "INCY" if client == "incy" else "Happ"
     return f"""<!doctype html>
 <html lang="ru">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <title></title>
-  <style>html,body{{width:100%;height:100%;margin:0;background:#02060c;overflow:hidden}}</style>
+  <title>Подключение {name} · ArcVPN</title>
+  <style>
+    * {{box-sizing:border-box}}
+    body {{margin:0;background:#02060c;color:#f5f9ff;font:16px/1.5 system-ui,sans-serif;
+           display:grid;place-items:center;min-height:100vh;min-height:100dvh;padding:24px}}
+    main {{width:min(100%,380px);text-align:center;overflow-wrap:anywhere}}
+    b {{color:#8ed8ff;font-size:15px}} h1 {{font-size:24px;line-height:1.2;margin:16px 0 12px}}
+    p {{color:#b4c3d6;margin:0 0 24px}}
+    button {{width:100%;padding:14px;border:none;border-radius:16px;font:inherit;
+             font-weight:650;color:#06121d;background:#8ed8ff;cursor:pointer}}
+    button:hover {{background:#b4e6ff}} button:active {{background:#70c5ff}}
+    button:focus-visible {{outline:3px solid white;outline-offset:4px}}
+  </style>
 </head>
-<body aria-label="Открытие Happ">
+<body><main>
+  <b>ArcVPN</b>
+  <div role="status" aria-live="polite">
+    <h1 id="title">Подключаем {name}</h1>
+    <p id="message">Проверяем доступ для этого устройства…</p>
+  </div>
+  <button type="button" id="action" hidden>Повторить</button>
+</main>
 <script>
-  const subscriptionUrl = {js_subscription_url};
   const registrationUrl = {js_device_registration_url};
-  const serverDeviceToken = {js_server_device_token};
+  const client = "{name}";
+  const action = document.getElementById('action');
+  function show(title, message, label, callback) {{
+    document.getElementById('title').textContent = title;
+    document.getElementById('message').textContent = message;
+    action.textContent = label;
+    action.onclick = callback;
+    action.hidden = false;
+  }}
   function deviceToken() {{
-    if (serverDeviceToken) {{
-      localStorage.setItem('arcvpn_device_token', serverDeviceToken);
-      return serverDeviceToken;
-    }}
     let token = localStorage.getItem('arcvpn_device_token');
-    if (!token) {{
-      const bytes = new Uint8Array(24);
-      crypto.getRandomValues(bytes);
-      token = btoa(String.fromCharCode(...bytes)).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 48);
+    if (!/^[A-Za-z0-9_-]{{20,128}}$/.test(token || '')) {{
+      const bytes = crypto.getRandomValues(new Uint8Array(24));
+      token = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
       localStorage.setItem('arcvpn_device_token', token);
     }}
     return token;
   }}
-  async function register() {{
-    let model = '';
-    let platform = navigator.userAgentData?.platform || navigator.platform || '';
-    let browser = navigator.userAgentData?.brands?.map(item => item.brand).join(', ') || '';
-    const payload = {{
-      device_token: deviceToken(), platform, model, browser,
-      screen_size: `${{screen.width}}x${{screen.height}}`,
-    }};
-    const response = await fetch(registrationUrl, {{
-      method: 'POST',
-      headers: {{'Content-Type': 'application/json'}},
-      body: JSON.stringify(payload),
-      credentials: 'omit',
-      cache: 'no-store',
-    }});
-    if (!response.ok) throw new Error(`registration failed: ${{response.status}}`);
-    return response.json();
-  }}
-  function fallbackDeeplink() {{
-    const target = new URL(subscriptionUrl);
-    target.searchParams.set('device', deviceToken());
-    return `happ://add/${{target.toString()}}`;
-  }}
-  let opening = false;
-  const openHapp = async () => {{
-    if (opening) return;
-    opening = true;
-    let target = fallbackDeeplink();
+  let busy = false;
+  async function connect() {{
+    if (busy) return;
+    busy = true;
+    action.hidden = true;
+    document.getElementById('title').textContent = 'Подключаем ' + client;
+    document.getElementById('message').textContent = 'Проверяем доступ для этого устройства…';
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
     try {{
-      const result = await register();
-      if (result?.import_url?.startsWith('happ://add/')) target = result.import_url;
-    }} catch (_) {{}}
-    window.location.replace(target);
-  }};
-  document.addEventListener('click', openHapp);
-  setTimeout(openHapp, 40);
-</script>
-</body>
-</html>"""
+      const token = navigator.locks
+        ? await navigator.locks.request('arcvpn_device_token', deviceToken)
+        : deviceToken();
+      const encoder = client === 'INCY' ? await import('/app/assets/import-incy-v1.js') : null;
+      const response = await fetch(registrationUrl, {{
+        method:'POST', headers:{{'Content-Type':'application/json'}},
+        credentials:'omit', cache:'no-store', signal:controller.signal,
+        body: JSON.stringify({{
+          device_token:token, platform:navigator.userAgentData?.platform || navigator.platform || '',
+          browser:navigator.userAgentData?.brands?.map(item => item.brand).join(', ') || '',
+          screen_size:`${{screen.width}}x${{screen.height}}`
+        }})
+      }});
+      if (response.status === 409) {{
+        show('Все места заняты', 'В кабинете ArcVPN откройте «Устройства». Отключите только то устройство, которым больше не пользуетесь, и вернитесь сюда.', 'Проверить снова', connect);
+        return;
+      }}
+      if (response.status === 404) {{
+        show('Подписка недоступна', 'Проверьте срок действия и ссылку в кабинете ArcVPN.', 'Проверить снова', connect);
+        return;
+      }}
+      if (!response.ok) throw new Error();
+      const result = await response.json();
+      if (!result.ok || !result.subscription_url?.startsWith('https://') ||
+          !result.import_url?.startsWith('happ://add/')) throw new Error();
+      const target = encoder ? encoder.encryptLink(result.subscription_url, {{name:'ArcVPN'}}) : result.import_url;
+      const open = () => window.location.replace(target);
+      show('Открываем ' + client, 'Если приложение не открылось, нажмите кнопку ниже.', 'Открыть ' + client, open);
+      open();
+    }} catch (error) {{
+      show('Не удалось подключить устройство',
+        error.name === 'SecurityError' ? 'Разрешите хранение данных сайта в браузере и повторите попытку.'
+          : 'Проверьте соединение и повторите попытку.', 'Повторить', connect);
+    }} finally {{
+      clearTimeout(timer);
+      busy = false;
+    }}
+  }}
+  connect();
+</script></body></html>"""
 
 
 def render_import_page(

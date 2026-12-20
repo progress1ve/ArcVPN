@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the ArcVPN subscription every five minutes
+
+[Timer]
+OnBootSec=90s
+OnUnitActiveSec=5min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

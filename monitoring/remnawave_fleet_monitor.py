@@ -8,8 +8,13 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "monitoring"))
 from deep_node_diagnostics import run  # noqa: E402
+from monitoring.cdn_origin import ROYALE, ROYALE_PUBLIC  # noqa: E402
+
+FLEET_HOSTS = {'87.251.19.197', '136.148.220.228', '95.182.120.237', '88.216.62.135',
+               ROYALE, ROYALE_PUBLIC}
 
 
 def load_env(path: Path) -> dict[str, str]:
@@ -38,7 +43,7 @@ def tcp_ports(node: dict) -> list[int]:
             continue
         # These bridge listeners admit only their peer nodes, not the public
         # control-plane probe. Their rejection is not a customer-port outage.
-        if node.get('address') in {'87.251.19.197','136.148.220.228','95.182.120.237','88.216.62.135'} and port in {2443,2444,10443}:
+        if node.get('address') in FLEET_HOSTS and port in {2443,2444,10443}:
             continue
         if 1 <= port <= 65535:
             result.append(port)
@@ -62,7 +67,7 @@ def main() -> int:
         if node.get("isDisabled"):
             continue
         host = str(node.get("address") or "").strip()
-        if host not in {'87.251.19.197','136.148.220.228','95.182.120.237','88.216.62.135'}:
+        if host not in FLEET_HOSTS:
             continue
         ports = tcp_ports(node)
         diagnostic = run(host, ports) if ports else {

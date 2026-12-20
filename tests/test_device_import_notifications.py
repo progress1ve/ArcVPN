@@ -31,6 +31,40 @@ def test_migration_does_not_backfill_old_devices(db):
         c.execute("INSERT INTO user_devices(user_id,vpn_key_id,device_token_hash,display_name) VALUES(1,1,'old','Old')")
         assert c.execute('SELECT COUNT(*) FROM device_connection_notifications').fetchone()[0] == 0
 
+
+def test_background_cannot_reactivate_and_explicit_reimport_keeps_alias(db):
+    from database.db_webapp import revoke_user_device, resolve_device_subscription
+    args = ('test-sub', 'same', 'android', 'Phone', 'Phone')
+    alias = register_import_device(*args)
+    with db.get_db() as c:
+        device_id = c.execute("SELECT id FROM user_devices").fetchone()[0]
+    assert revoke_user_device(123, device_id)
+    assert register_import_device(*args, explicit_import=False) is None
+    assert resolve_device_subscription(alias, 2)["state"] == "revoked"
+    assert register_import_device(*args, explicit_import=True) == alias
+    assert resolve_device_subscription(alias, 2)["state"] == "allowed"
+
+
+def test_concurrent_last_slot_and_idempotent_reimport(db):
+    from concurrent.futures import ThreadPoolExecutor
+    from database.db_webapp import DeviceLimitReached
+    args = ('test-sub', 'same', 'android', '', 'Phone')
+    alias = register_import_device(*args)
+
+    def attempt(n):
+        try:
+            return bool(register_import_device('test-sub', str(n), 'android', '', 'Phone',
+                                               explicit_import=bool(n % 2)))
+        except DeviceLimitReached:
+            return False
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        assert sum(pool.map(attempt, range(10))) == 1
+    assert register_import_device(*args) == alias
+    with db.get_db() as c:
+        assert c.execute('SELECT COUNT(*) FROM user_devices').fetchone()[0] == 2
+        assert c.execute('SELECT COUNT(*) FROM device_connection_notifications').fetchone()[0] == 2
+
 @pytest.mark.parametrize('allowed,delivered,expected', [(True,True,'sent'), (False,True,'skipped'), (True,False,'failed')])
 def test_delivery_preferences_dedup_and_retry(db, monkeypatch, allowed, delivered, expected):
     register_import_device('test-sub', 'new-token', 'android', '', 'Phone <test>')

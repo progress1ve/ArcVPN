@@ -10,6 +10,7 @@ import asyncio
 import base64
 import copy
 import concurrent.futures
+import gzip
 import hashlib
 import hmac
 import html
@@ -37,7 +38,8 @@ from fractions import Fraction
 from typing import Any, Coroutine, Deque, Dict, Iterable, Optional
 
 import aiohttp
-from flask import Flask, Response, jsonify, redirect, request, send_from_directory
+from werkzeug.serving import WSGIRequestHandler
+from flask import Flask, Response, g, has_request_context, jsonify, redirect, request, send_from_directory
 
 from bot.services.panels.base import VPNAPIError
 from bot.services.panels.xui import XUIClient
@@ -47,7 +49,7 @@ from bot.utils.telegram_webapp import get_telegram_id
 import config
 from database.connection import DB_PATH, get_db
 from database.db_autoselect import choose_autoselect_country
-from database.db_webapp import adopt_import_device_identity, get_lte_identity, get_user_entitlements
+from database.db_webapp import DeviceLimitReached, get_lte_identity, get_user_entitlements
 from database.db_servers import get_server_by_id
 from database.db_admin_audit import append_admin_audit, list_admin_audit
 from database.db_admin_roles import (
@@ -85,7 +87,6 @@ from database.requests import (
     get_import_device_access_state,
     resolve_device_subscription,
     subscription_requires_device_token,
-    subscription_device_slots_full,
     get_user_entitlements,
     get_subscription_device_limit,
     set_payment_requested_entitlements,
@@ -667,6 +668,45 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 app = Flask(__name__)
+
+
+class PrivateRequestHandler(WSGIRequestHandler):
+    """Keep bearer URLs, query strings and device identifiers out of access logs."""
+
+    def log_request(self, code="-", size="-"):
+        # nginx records response timings and byte counts. Never log the raw URL.
+        self.log("info", "%s status=%s", self.command, code)
+
+
+@app.before_request
+def _time_subscription():
+    if request.endpoint in {"subscription", "subscription_clean"}:
+        g.subscription_started = time.monotonic()
+
+
+@app.after_request
+def _record_subscription(response):
+    start = getattr(g, "subscription_started", None)
+    if start is not None:
+        outcome = getattr(g, "subscription_outcome", None)
+        if not outcome:
+            outcome = "headers" if request.method == "HEAD" else "unavailable"
+        if (request.method == "GET" and response.status_code == 200
+                and outcome in {"remnawave", "legacy"} and response.is_json
+                and (response.content_length or 0) >= 8192
+                and "Content-Encoding" not in response.headers):
+            response.vary.add("Accept-Encoding")
+            accepted = request.accept_encodings
+            if accepted["gzip"] > 0 and accepted["gzip"] >= accepted["identity"]:
+                response.set_data(gzip.compress(response.get_data(), compresslevel=4, mtime=0))
+                response.headers["Content-Encoding"] = "gzip"
+        logger.info(
+            "subscription_result client=%s outcome=%s status=%d bytes=%d elapsed_ms=%d",
+            _detect_client_family(request.user_agent.string), outcome,
+            response.status_code, response.content_length or 0,
+            round((time.monotonic() - start) * 1000),
+        )
+    return response
 
 SERVER_CACHE_TTL_SECONDS = 300
 CLIENT_CONFIG_CACHE_TTL_SECONDS = 180
@@ -2157,6 +2197,8 @@ def _prepare_device_limit_subscription(
     reason: str = "limit",
 ) -> PreparedSubscription:
     """A visible three-row profile explaining why this device is blocked."""
+    if has_request_context():
+        g.subscription_outcome = "device_" + reason
     variants = {
         "revoked": (
             "⛔ Подписка удалена на этом устройстве",
@@ -2857,11 +2899,15 @@ async def _fetch_native_identity_links(subscription_url: str, client_uuid: str) 
                 cached_body = await response.text()
                 if len(cached_body) > 1024 * 1024:
                     raise VPNAPIError("native subscription is too large")
-        REMNAWAVE_NATIVE_BODY_CACHE.set(body_cache_key, cached_body)
+        fresh = True
+    else:
+        fresh = False
     links = [_normalize_native_share_link(link) for link in _decode_native_subscription_links(cached_body)]
     if not _native_links_match_key(links, client_uuid):
         logger.warning("Native Remnawave credentials mismatch; using the stable ArcVPN fallback")
         return []
+    if fresh:
+        REMNAWAVE_NATIVE_BODY_CACHE.set(body_cache_key, cached_body)
     links = [_normalize_customer_profile_label(link) for link in links]
     return links
 
@@ -2908,10 +2954,11 @@ def _is_lte_subscription_link(link: str) -> bool:
 def _prepare_native_remnawave_subscription(
     key: ActiveKeyRecord,
     output_format: str,
+    timeout: float = 8.0,
 ) -> Optional[PreparedSubscription]:
     """Use Remnawave as authority, while failing open to the legacy generator."""
     try:
-        links = ASYNC_EXECUTOR.run(_native_remnawave_links(key))
+        links = ASYNC_EXECUTOR.run(_native_remnawave_links(key), timeout=timeout)
     except Exception as exc:
         logger.warning("Native Remnawave subscription unavailable; using fallback: %s", type(exc).__name__)
         return None
@@ -2923,9 +2970,10 @@ def _prepare_native_remnawave_subscription(
 def _prepare_legacy_subscription_fallback(
     key: ActiveKeyRecord,
     output_format: str,
+    timeout: float = ASYNC_EXECUTOR_RESULT_TIMEOUT_SECONDS,
 ) -> Optional[PreparedSubscription]:
     """Compatibility adapter kept separate from the Remnawave-authoritative path."""
-    links = ASYNC_EXECUTOR.run(_generate_links_for_keys([key]))
+    links = ASYNC_EXECUTOR.run(_generate_links_for_keys([key]), timeout=timeout)
     selected = _select_links(links, output_format)
     if not selected:
         return None
@@ -2938,8 +2986,9 @@ def _resolve_subscription_source(
 ) -> Optional[SubscriptionSourceResolution]:
     """Prefer Remnawave share links and fail open through one explicit adapter."""
     fallback_reason: Optional[str] = None
+    deadline = time.monotonic() + ASYNC_EXECUTOR_RESULT_TIMEOUT_SECONDS
     try:
-        prepared = _prepare_native_remnawave_subscription(key, output_format)
+        prepared = _prepare_native_remnawave_subscription(key, output_format, 8.0)
     except Exception as exc:
         fallback_reason = f"native_{type(exc).__name__.lower()}"
         logger.warning("Native subscription adapter failed: %s", type(exc).__name__)
@@ -2954,7 +3003,10 @@ def _resolve_subscription_source(
             "native_disabled" if not _native_subscription_enabled()
             else "native_unavailable"
         )
-    prepared = _prepare_legacy_subscription_fallback(key, output_format)
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return None
+    prepared = _prepare_legacy_subscription_fallback(key, output_format, remaining)
     if prepared is None:
         return None
     SUBSCRIPTION_SOURCE_METRICS.record("legacy", fallback_reason)
@@ -3049,13 +3101,13 @@ def _build_reserve_response(sub_id: str, output_format: str, is_head: bool) -> O
     links = ASYNC_EXECUTOR.run(_generate_links_for_keys([reserve_key]))
     link = _select_links(links, output_format)
     if not link:
-        logger.warning("Резервный конфиг недоступен для %s (нет ссылки)", _mask_token(sub_id))
+        logger.warning("Резервный конфиг недоступен (нет ссылки)")
         return None
 
     prepared = _prepare_subscription(
         reserve_key, link, output_format, routing_link_override=RESERVE_ROUTING_LINK
     )
-    logger.info("Выдан резервный доступ для %s, format=%s", _mask_token(sub_id), output_format)
+    logger.info("Выдан резервный доступ, format=%s", output_format)
     return _response_from_prepared(prepared)
 
 
@@ -3074,7 +3126,7 @@ def subscription(sub_id: str, path_device_token: str = ''):
     Returns:
         VPN ключ в формате vless:// (plain text или base64)
     """
-    masked_sub_id = _mask_token(sub_id)
+    masked_sub_id = "[private]"
     try:
         if not _is_valid_subscription_id(sub_id):
             logger.warning("Отклонен subscription-запрос с некорректным ID: %s", masked_sub_id)
@@ -3132,6 +3184,7 @@ def subscription(sub_id: str, path_device_token: str = ''):
                 sub_id, output_format, request.method == "HEAD"
             )
             if reserve_response is not None:
+                g.subscription_outcome = "reserve"
                 return reserve_response
             logger.info("Подписка недоступна: %s", masked_sub_id)
             return _subscription_not_available()
@@ -3199,42 +3252,27 @@ def subscription(sub_id: str, path_device_token: str = ''):
                 recovery_token,
                 get_subscription_device_limit(sub_id, default_limit),
             )
-            if recovery_state is None and happ_device and adopt_import_device_identity(
-                sub_id,
-                recovery_token,
-                happ_device["platform"],
-                happ_device["model"],
-            ):
-                recovery_state = get_import_device_access_state(
-                    sub_id,
-                    recovery_token,
-                    get_subscription_device_limit(sub_id, default_limit),
-                )
-            # Removing a profile in Happ and importing the same public URL is a
-            # deliberate reconnect action. A revoked deterministic direct-import
-            # slot may therefore be reactivated when a subscription slot is free;
-            # otherwise users get trapped behind the stale "device removed" rows.
-            can_reactivate_same_device = recovery_state == "revoked" and not subscription_device_slots_full(sub_id)
-            can_register_new_device = recovery_state is None and not subscription_device_slots_full(sub_id)
-            if can_reactivate_same_device or can_register_new_device:
-                import_platform = happ_device["platform"] if happ_device else "unknown"
-                import_model = happ_device["model"] if happ_device else ""
-                register_import_device(
-                    sub_id,
-                    recovery_token,
-                    import_platform,
-                    import_model,
-                    "Устройство INCY" if client_family == "incy" else (
-                        "Устройство Happ" if client_family == "happ" or happ_device else "Приложение не определено"
-                    ),
-                    client_family,
-                    "",
-                )
-                recovery_state = get_import_device_access_state(
-                    sub_id,
-                    recovery_token,
-                    get_subscription_device_limit(sub_id, default_limit),
-                )
+            # Only first-time direct imports may take a slot. Existing revoked
+            # clients must use the explicit import flow, even after a slot opens.
+            if recovery_state is None:
+                try:
+                    register_import_device(
+                        sub_id,
+                        recovery_token,
+                        happ_device["platform"] if happ_device else "unknown",
+                        happ_device["model"] if happ_device else "",
+                        "Устройство INCY" if client_family == "incy" else (
+                            "Устройство Happ" if client_family == "happ" or happ_device else "Приложение не определено"
+                        ),
+                        client_family,
+                        explicit_import=False,
+                    )
+                except DeviceLimitReached:
+                    recovery_state = "limit"
+                else:
+                    recovery_state = get_import_device_access_state(
+                        sub_id, recovery_token, get_subscription_device_limit(sub_id, default_limit),
+                    )
 
             if recovery_state != "allowed":
                 reason = "revoked" if recovery_state == "revoked" else "limit"
@@ -3263,6 +3301,7 @@ def subscription(sub_id: str, path_device_token: str = ''):
         if resolution is None:
             logger.warning("Не удалось сгенерировать ссылку для %s", masked_sub_id)
             return _subscription_temporarily_unavailable()
+        g.subscription_outcome = resolution.source
         prepared = resolution.prepared
         logger.info(
             "Подписка выдана: %s, client=%s, format=%s, source=%s, fallback_reason=%s",
@@ -3350,24 +3389,13 @@ def import_to_happ(sub_id: str):
     client_family = _detect_client_family(request.headers.get("User-Agent", ""))
 
     if client_family != "generic":
-        output_format = "json" if client_family == "happ" else "plain" if client_family == "hiddify" else "base64"
+        output_format = _normalize_output_format("", client_family)
         subscription_url = f"{SUBSCRIPTION_URL}/sub/{sub_id}?format={output_format}"
         return redirect(subscription_url)
 
-    subscription_url = _happ_subscription_target(
-        f"{SUBSCRIPTION_URL}/sub/{sub_id}?format=json"
-    )
-    safe_subscription_url = html.escape(subscription_url, quote=True)
-    js_subscription_url = json.dumps(subscription_url)
-
-    # Правильный формат Happ deeplink: happ://add/{URL}
-    happ_deeplink = _happ_add_url(subscription_url)
-    safe_happ_deeplink = html.escape(happ_deeplink, quote=True)
-
-    # HTML страница с новым дизайном на основе референса
     html_page = render_silent_import_page(
-        js_subscription_url=js_subscription_url,
-        js_device_registration_url=json.dumps(f"{SUBSCRIPTION_URL}/api/device/import/{sub_id}"),
+        js_device_registration_url=json.dumps(f"/api/device/import/{sub_id}"),
+        client="incy" if request.args.get("client") == "incy" else "happ",
     )
     response = Response(html_page, mimetype='text/html')
     response.headers["Cache-Control"] = "private, no-store, no-cache, must-revalidate"
@@ -5103,15 +5131,20 @@ def api_register_import_device(sub_id: str):
         payload, request.headers.get("User-Agent", "")
     )
     screen_size = _clean_text(payload.get("screen_size"), 30)
-    device_sub_id = register_import_device(
-        sub_id, device_token, platform, model, display_name, browser, screen_size
-    )
+    try:
+        device_sub_id = register_import_device(
+            sub_id, device_token, platform, model, display_name, browser, screen_size,
+            explicit_import=True,
+        )
+    except DeviceLimitReached:
+        return _api_error("device_limit", 409)
     if not device_sub_id:
         return _api_error("subscription_not_found", 404)
     return _api_no_store(jsonify({
         "ok": True,
         "device_name": display_name,
         "device_sub_id": device_sub_id,
+        "subscription_url": f"{SUBSCRIPTION_URL.rstrip('/')}/sub/{device_sub_id}?format=json",
         "import_url": _happ_add_url(
             f"{SUBSCRIPTION_URL}/sub/{device_sub_id}?format=json"
         ),
@@ -8708,4 +8741,5 @@ if __name__ == '__main__':
     # threaded=True — обрабатываем запросы параллельно (кэши и AsyncExecutor
     # потокобезопасны). Для продакшена предпочтителен gunicorn с потоками,
     # например: gunicorn -w 1 --threads 8 -b 127.0.0.1:8080 subscription_api:app
-    app.run(host='127.0.0.1', port=8080, debug=False, threaded=True)
+    app.run(host='127.0.0.1', port=8080, debug=False, threaded=True,
+            request_handler=PrivateRequestHandler)

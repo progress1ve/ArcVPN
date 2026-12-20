@@ -3,7 +3,6 @@
   import { fade, fly, slide } from 'svelte/transition'
   import { cubicOut } from 'svelte/easing'
   import QRCode from 'qrcode'
-  import { encryptLink as encryptIncyLink } from '@incy/link-encoder/sync'
   import { status, tariffs, referral, loadStatus, loadTariffs, loadReferral } from '../lib/data.js'
   import { tg, getUser, haptic, selectionHaptic, openExternal, openTelegram, openPayment, setNativeBackHandler } from '../lib/telegram.js'
   import { copyText, toastMsg, toast } from '../lib/ui.js'
@@ -1283,26 +1282,16 @@
     if (url) openExternal(url)
   }
 
-  function incyBridgeUrl(incyUrl) {
-    const payload = String(incyUrl || '').replace(/^incy:\/\/crypt1\//i, '')
-    const origin = new URL(subKey.sub_url).origin
-    return `${origin}/import/incy#${encodeURIComponent(payload)}`
-  }
-
   function importSelectedApp() {
-    if (!subKey) return
-    if (selectedConnectApp === 'happ' && subKey.import_url) {
+    if (!subKey?.import_url) return
+    if (selectedConnectApp === 'happ') {
       importToHapp()
       return
     }
-    try {
-      // Keep encryption synchronous: iOS/Safari rejects a custom-scheme
-      // navigation after an awaited promise because the original tap is lost.
-      const incyUrl = encryptIncyLink(subKey.sub_url, { name: 'ArcVPN' })
-      openExternal(incyBridgeUrl(incyUrl))
-    } catch (_) {
-      copyText(subKey.sub_url, 'Ссылка подписки скопирована')
-    }
+    // Keep navigation synchronous on iOS. Both clients register on the same origin.
+    const bridge = new URL(subKey.import_url)
+    bridge.searchParams.set('client', 'incy')
+    openExternal(bridge.href)
   }
 
   async function loadSupportMessages() {

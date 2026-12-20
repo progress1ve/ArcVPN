@@ -18,7 +18,6 @@ def test_unbound_probe_never_creates_or_restores_slot(agent, state):
         assert response.status_code == 200
         assert response.data == b"legacy"
         mocks["register_import_device"].assert_not_called()
-        mocks["adopt_import_device_identity"].assert_not_called()
         mocks["get_import_device_access_state"].assert_not_called()
 
 
@@ -62,6 +61,48 @@ def test_generic_with_stable_hwid_preserves_client_recovery():
         mocks["register_import_device"].assert_called_once()
 
 
+@pytest.mark.parametrize("agent", ["Happ/2.9", "INCY/1.0"])
+@pytest.mark.parametrize("state", ["revoked", "limit", "allowed"])
+def test_background_refresh_never_re_registers(agent, state):
+    with route_mocks(state=state) as mocks:
+        response = api.app.test_client().get(
+            "/sub/probe_subscription_123", headers={"User-Agent":agent, "X-Hwid":"same-device"}
+        )
+        mocks["register_import_device"].assert_not_called()
+        if state == "allowed":
+            assert response.data == b"live"
+        else:
+            assert mocks["_prepare_device_limit_subscription"].call_args.args[-1] == state
+            mocks["_resolve_subscription_source"].assert_not_called()
+
+
+def test_no_free_slots_returns_notice_not_internal_error():
+    with route_mocks() as mocks:
+        mocks["register_import_device"].side_effect = api.DeviceLimitReached
+        response = api.app.test_client().get(
+            "/sub/probe_subscription_123", headers={"User-Agent":"INCY"}
+        )
+        assert response.status_code == 200
+        assert mocks["register_import_device"].call_args.kwargs["explicit_import"] is False
+        assert mocks["_prepare_device_limit_subscription"].call_args.args[-1] == "limit"
+
+
+@pytest.mark.parametrize("encoding,compressed", [("", False), ("gzip", True),
+                                               ("br, gzip;q=0", False), ("identity", False)])
+def test_gzip_only_on_negotiated_complete_profile(encoding, compressed):
+    import gzip
+    content = b'["' + b'x' * 32768 + b'"]'
+    with route_mocks(state="allowed") as mocks:
+        mocks["_response_from_prepared"].side_effect = lambda *_: Response(content, mimetype="application/json")
+        res = api.app.test_client().get("/sub/probe_subscription_123", headers={
+            "User-Agent": "INCY", "Accept-Encoding": encoding,
+        })
+        assert ("gzip" == res.headers.get("Content-Encoding")) is compressed
+        assert "Accept-Encoding" in res.vary
+        assert res.content_length == len(res.data)
+        assert (gzip.decompress(res.data) if compressed else res.data) == content
+
+
 @contextmanager
 def route_mocks(state=None):
     stack = ExitStack()
@@ -71,9 +112,7 @@ def route_mocks(state=None):
         "subscription_requires_device_token": True,
         "get_subscription_device_limit": 3,
         "get_import_device_access_state": state,
-        "subscription_device_slots_full": False,
         "register_import_device": "test-device-alias",
-        "adopt_import_device_identity": False,
         "_prepare_device_limit_subscription": "legacy",
         "_prepare_headers_only_subscription": "headers",
         "_resolve_subscription_source": SimpleNamespace(
@@ -84,7 +123,9 @@ def route_mocks(state=None):
              for name, value in values.items()}
     stack.enter_context(patch.object(api.TOKEN_RATE_LIMITER, "allow", return_value=(True, 0)))
     stack.enter_context(patch.object(api.IP_RATE_LIMITER, "allow", return_value=(True, 0)))
-    stack.enter_context(patch.object(api, "_response_from_prepared",
-                                     side_effect=lambda prepared, *args: Response(prepared)))
+    mocks["_response_from_prepared"] = stack.enter_context(patch.object(
+        api, "_response_from_prepared", side_effect=lambda prepared, *args: Response(prepared)
+    ))
+    stack.enter_context(patch("bot.services.friend_subscriptions.guest_access_allowed", return_value=True))
     with stack:
         yield mocks

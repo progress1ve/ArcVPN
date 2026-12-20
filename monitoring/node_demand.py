@@ -2,7 +2,9 @@
 import math
 from datetime import datetime
 
-HOSTS = {'87.251.19.197', '136.148.220.228'}
+from monitoring.cdn_origin import ROYALE, ROYALE_PUBLIC
+
+HOSTS = {'87.251.19.197', '136.148.220.228', ROYALE, ROYALE_PUBLIC}
 
 def schema(conn):
     conn.execute('''CREATE TABLE IF NOT EXISTS node_demand_samples(
