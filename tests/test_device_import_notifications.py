@@ -128,41 +128,22 @@ def test_background_cannot_reactivate_and_explicit_reimport_keeps_alias(db):
     assert resolve_device_subscription(alias, 2)["state"] == "allowed"
 
 
-def test_recovery_links_require_active_owned_slot_and_do_not_register(db, monkeypatch):
+def test_retired_device_links_do_not_break_existing_imports(db, monkeypatch):
     import subscription_api as api
-    from types import SimpleNamespace
-    from database.db_webapp import revoke_user_device
+    from database.db_webapp import resolve_device_subscription
 
     client = api.app.test_client()
     alias = register_import_device('test-sub', 'same', 'android', '', 'Phone')
-    with db.get_db() as c:
-        device_id = c.execute("SELECT id FROM user_devices").fetchone()[0]
-    path = f"/api/devices/{device_id}/links"
-    monkeypatch.setattr(api, "_webapp_telegram_id", lambda: None)
+    path = '/api/devices/1/links'
+    monkeypatch.setattr(api, '_webapp_telegram_id', lambda: None)
     assert client.get(path).status_code == 401
-    monkeypatch.setattr(api, "_webapp_telegram_id", lambda: 124)
-    assert client.get(path).status_code == 404
-    monkeypatch.setattr(api, "_webapp_telegram_id", lambda: 123)
-    monkeypatch.setattr(api, "get_active_key_by_subscription_id", lambda _: None)
-    assert client.get(path).status_code == 404
-    monkeypatch.setattr(api, "get_active_key_by_subscription_id",
-                        lambda _: SimpleNamespace(has_available_traffic=True))
-    with db.get_db() as c:
-        c.execute('UPDATE users SET device_limit=1')
+    monkeypatch.setattr(api, '_webapp_telegram_id', lambda: 123)
     response = client.get(path)
-    assert response.status_code == 200 and 'no-store' in response.headers['Cache-Control']
-    assert response.json['primary'].endswith('/sub/' + alias + '?format=json')
-    assert response.json['reserve'].endswith('/sub/' + alias + '?format=json')
-    assert b'test-sub' not in response.data
+    assert response.status_code == 410 and 'no-store' in response.headers['Cache-Control']
+    assert alias.encode() not in response.data
+    assert resolve_device_subscription(alias, 1)['state'] == 'allowed'
     with db.get_db() as c:
         assert c.execute("SELECT COUNT(*) FROM user_devices").fetchone()[0] == 1
-        assert c.execute("SELECT COUNT(*) FROM device_connection_notifications").fetchone()[0] == 1
-    with monkeypatch.context() as limited:
-        limited.setattr(api, "resolve_device_subscription",
-                        lambda *_: {"state":"limit", "sub_id":"test-sub"})
-        assert client.get(path).status_code == 404
-    assert revoke_user_device(123, device_id)
-    assert client.get(path).status_code == 404
 
 
 def test_concurrent_last_slot_and_idempotent_reimport(db):

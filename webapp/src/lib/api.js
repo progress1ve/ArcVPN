@@ -397,7 +397,6 @@ export const fetchPublicConfig = () => (import.meta.env.DEV
   : get('/api/public/config'))
 export const fetchPreferences = () => (import.meta.env.DEV ? mock('preferences') : get('/api/preferences'))
 export const fetchDevices = () => (import.meta.env.DEV ? devWebsiteTrial() ? Promise.resolve({ok:true,devices:[],device_limit:3,online_total:0}) : mock('devices') : get('/api/devices'))
-export const fetchDeviceLinks = deviceId => get(`/api/devices/${encodeURIComponent(deviceId)}/links`)
 export const restoreDevice = device =>
   mutate(`/api/devices/${encodeURIComponent(device.id)}/restore`, 'POST', { confirm: true, revoked_at: device.revoked_at })
 export const renameDevice = (deviceId, displayName) =>
@@ -408,10 +407,6 @@ export const releaseDevice = (deviceId) =>
   (import.meta.env.DEV
     ? Promise.resolve({ ok: true, released: true })
     : mutate(`/api/devices/${encodeURIComponent(deviceId)}`, 'DELETE'))
-export const registerImportDevice = (subId, device) =>
-  (import.meta.env.DEV
-    ? Promise.resolve({ ok: true, device_name: device?.model || device?.platform || 'Устройство' })
-    : post(`/api/device/import/${encodeURIComponent(subId)}`, device, { keepalive: true }))
 function paymentOfferPayload(offerContext) {
   if (!offerContext) return {}
   return {

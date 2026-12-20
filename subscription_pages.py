@@ -89,7 +89,7 @@ def render_silent_import_page(js_subscription_url: str, client: str = "happ") ->
         target = encoder.encryptLink(subscriptionUrl, {{name:'ArcVPN'}});
       }}
       const open = () => window.location.replace(target);
-      show('Открываем ' + client, 'Если приложение не открылось, нажмите кнопку ниже. Если все места заняты, откройте «Устройства» → «Ссылки» в кабинете ArcVPN.', 'Открыть ' + client, open);
+      show('Открываем ' + client, 'Если приложение не открылось, нажмите кнопку ниже. Если все места заняты, проверьте список устройств в кабинете ArcVPN.', 'Открыть ' + client, open);
       open();
     }} catch {{
       show('Не удалось открыть приложение', 'Проверьте соединение и повторите попытку.',

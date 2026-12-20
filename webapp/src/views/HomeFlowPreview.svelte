@@ -3,7 +3,7 @@
   import { fade, fly, slide } from 'svelte/transition'
   import { cubicOut } from 'svelte/easing'
   import QRCode from 'qrcode'
-  import { fetchDeviceLinks, restoreDevice } from '../lib/api.js'
+  import { restoreDevice } from '../lib/api.js'
   import { status, tariffs, referral, loadStatus, loadTariffs, loadReferral } from '../lib/data.js'
   import { tg, getUser, haptic, selectionHaptic, openExternal, openTelegram, openPayment, setNativeBackHandler } from '../lib/telegram.js'
   import { copyText, toastMsg, toast } from '../lib/ui.js'
@@ -88,8 +88,6 @@
   let deviceNameDraft = ''
   let releaseConfirmId = null
   let deviceActionBusy = false
-  let linkDevice = null
-  $: if (active !== 'settings' || settingsPage !== 'devices') linkDevice = null
   let accountLoading = true
   let settingsError = ''
   let emailInput = ''
@@ -769,25 +767,7 @@
     } finally { paymentBusy = false }
   }
 
-  async function toggleDeviceLinks(id) {
-    releaseConfirmId = null
-    editingDeviceId = null
-    if (linkDevice?.id === id) {
-      linkDevice = null
-      return
-    }
-    const pending = { id, loading: true }
-    linkDevice = pending
-    try {
-      const { primary, reserve } = await fetchDeviceLinks(id)
-      if (linkDevice === pending) linkDevice = { id, primary, reserve }
-    } catch (_) {
-      if (linkDevice === pending) linkDevice = { id, error: true }
-    }
-  }
-
   function startDeviceRename(device) {
-    linkDevice = null
     editingDeviceId = device.id
     deviceNameDraft = device.display_name || device.model || 'Моё устройство'
     releaseConfirmId = null
@@ -826,7 +806,6 @@
   }
 
   async function confirmReleaseDevice(deviceId) {
-    linkDevice = null
     if (releaseConfirmId !== deviceId) {
       releaseConfirmId = deviceId
       editingDeviceId = null
@@ -1754,7 +1733,7 @@
             <button class="system-back" class:telegram-mobile-hidden={isTelegramWebApp} aria-label="Назад" on:click={handleNativeBack}><ArcIcon name="back" size={20} weight="bold" /></button>
             <div>
               <h1>{connectStage === 'device' ? 'Выберите устройство' : connectStage === 'app' ? 'Какое приложение?' : 'Добавьте ArcVPN'}</h1>
-              <p>{connectStage === 'device' ? 'Ссылка уже готова — осталось выбрать платформу.' : connectStage === 'app' ? 'Выберите приложение, которое подходит под ваши задачи.' : `Завершите настройку в ${currentConnectApp.label}.`}</p>
+              <p>{connectStage === 'device' ? 'Одна ссылка для всех устройств в Happ и INCY.' : connectStage === 'app' ? 'Выберите приложение, которое подходит под ваши задачи.' : `Завершите настройку в ${currentConnectApp.label}.`}</p>
             </div>
           </header>
 
@@ -1762,20 +1741,6 @@
             <button class="connect-sub-link" on:click={() => copyText(subKey.sub_url, 'Ссылка подписки скопирована')}>
               <span>{subKey.sub_url}</span><ArcIcon name="copy" size={20} weight="bold" />
             </button>
-            {#if subKey.reserve_sub_url}
-              <div class="connect-reserve">
-                <span>Основная ссылка не открывается?</span>
-                <button on:click={() => copyText(subKey.reserve_sub_url, 'Резервная ссылка скопирована')}>
-                  <ArcIcon name="copy" size={16} weight="bold" /> Скопировать ссылку через CDN
-                </button>
-                {#if subKey.alternate_sub_url}
-                  <button on:click={() => copyText(subKey.alternate_sub_url, 'Ссылка скопирована')}>
-                    <ArcIcon name="copy" size={16} weight="bold" /> Скопировать ссылку через arccnet.space
-                  </button>
-                {/if}
-                <small>Для Happ и INCY. Все ссылки ведут к одной подписке. Домен arccnet.space использует тот же сервер, что и основная ссылка.</small>
-              </div>
-            {/if}
           {/if}
 
           {#if connectStage === 'device'}
@@ -2052,7 +2017,12 @@
               <button class="setting-row" on:click={() => openSettingsPage('agreement')}><i><ArcIcon name="file" size={21} weight="duotone" /></i><span><b>Соглашение и конфиденциальность</b><small>Редакция от 10 сентября 2026</small></span><ArcIcon name="caret" size={17} weight="bold" /></button>
             </section>
           {:else if settingsPage === 'devices'}
-            <p class="subpage-intro">Чтобы заново подключить INCY или Happ, выберите «Ссылки» у своего устройства. Дополнительное место не понадобится.</p>
+            {#if subKey?.sub_url}
+              <p class="subpage-intro">Одна ссылка для всех устройств в Happ и INCY. Уже подключённые устройства обновляются по прежним ссылкам.</p>
+              <button class="connect-sub-link shared-link" on:click={() => copyText(subKey.sub_url, 'Ссылка подписки скопирована')}>
+                <span>Скопировать ссылку подписки</span><ArcIcon name="copy" size={20} weight="bold" />
+              </button>
+            {/if}
             <div class="device-summary"><strong>{registeredDevices.length}</strong><span>подключено</span><small>из {deviceLimit} доступных слотов</small></div>
             <section class="device-list">
               {#if registeredDevices.length}
@@ -2072,24 +2042,10 @@
                         <button disabled={deviceActionBusy || deviceNameDraft.trim().length < 2} on:click={() => saveDeviceName(device.id)}>Сохранить</button>
                         <button on:click={() => editingDeviceId = null}>Отмена</button>
                       {:else}
-                        <button class="link-toggle" aria-expanded={linkDevice?.id === device.id} disabled={deviceActionBusy} on:click={() => toggleDeviceLinks(device.id)}>Ссылки</button>
                         <button on:click={() => startDeviceRename(device)}>Название</button>
                         <button class:confirm={releaseConfirmId === device.id} disabled={deviceActionBusy} on:click={() => confirmReleaseDevice(device.id)}>{releaseConfirmId === device.id ? 'Подтвердить' : 'Освободить'}</button>
                       {/if}
                     </div>
-                    {#if linkDevice?.id === device.id}
-                      {#if linkDevice.loading}
-                        <p class="link-info" role="status">Получаем ссылки…</p>
-                      {:else if linkDevice.error}
-                        <p class="link-info link-error" role="alert">Ссылки недоступны. Проверьте подписку и обновите список устройств.</p>
-                      {:else}
-                        <div class="device-links">
-                          <p>Скопируйте ссылку и добавьте её в приложение на этом устройстве. Если основная не загружается, попробуйте резервную.</p>
-                          <button on:click={() => copyText(linkDevice.primary, 'Основная ссылка скопирована')}><ArcIcon name="copy" size={16} />Основная</button>
-                          <button on:click={() => copyText(linkDevice.reserve, 'Резервная ссылка скопирована')}><ArcIcon name="copy" size={16} />Резервная</button>
-                        </div>
-                      {/if}
-                    {/if}
                   </article>
                 {/each}
               {:else if accountLoading}<p class="empty-state">Загружаем устройства…</p>
@@ -2452,15 +2408,9 @@
   .device-name-input { width: 100%; height: 34px; padding: 0 11px; border-radius: 12px; outline: none; color: var(--text); background: rgba(146,211,248,.08); font: inherit; font-size: 11px; }
   .device-name-input:focus { box-shadow: 0 0 0 2px rgba(145,215,251,.18); }
   .device-actions { grid-column: 2; display: flex; flex-wrap: wrap; gap: 6px; }
-  .device-actions button { min-height: 32px; padding: 0 12px; border-radius: 14px; color: #acd9f3; background: rgba(135,202,240,.07); font-size: 8.5px; font-weight: 750; }
+  .device-actions button { min-height: 38px; padding: 0 12px; border-radius: 14px; color: #acd9f3; background: rgba(135,202,240,.07); font-size: 11px; font-weight: 750; }
   .device-actions button:last-child { color: #aab9c7; background: rgba(255,255,255,.035); }
   .device-actions button.confirm { color: #ffc0c0; background: rgba(241,125,125,.1); }
-  .device-actions .link-toggle { background:#173857; color:#beebff; }
-  .device-links, .link-info { grid-column:1/-1; }
-  .device-links { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; border-top:1px solid #203044; padding-top:10px; }
-  .device-links p, .link-info { grid-column:1/-1; margin:0; color:#bcccdc; font-size:12px; line-height:1.5; }
-  .device-links button { display:flex; align-items:center; justify-content:center; gap:6px; background:#163451; color:#c7ebff; border-radius:14px; min-height:42px; font-size:12px; font-weight:700; }
-  .device-links button:hover, .device-actions .link-toggle:hover { background:#214766; }
   .registered-device button:focus-visible { outline:2px solid #9dd9fb; outline-offset:2px; }
   .empty-state { padding: 28px 18px; border-radius: 20px; color: var(--muted); background: var(--surface); font-size: 11px; text-align: center; }
   .subpage-primary { width: 100%; min-height: 52px; display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 12px; border-radius: 17px; color: #07131e; background: linear-gradient(128deg,#b4e5ff,#69bff0); font-size: 12px; font-weight: 800; }
@@ -3151,11 +3101,10 @@
   .connect-page-head p { margin: 7px 0 0; color: var(--muted); font-size: 11px; line-height: 1.45; }
   .connect-sub-link { width: 100%; min-height: 62px; display: flex; align-items: center; justify-content: space-between; gap: 15px; margin-top: 24px; padding: 0 18px; border: 1px solid var(--hairline); border-radius: 20px; color: #5dc7f2; background: linear-gradient(135deg,rgba(17,49,59,.86),rgba(12,26,34,.9)); }
   .connect-sub-link span { overflow: hidden; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
-  .connect-reserve { display: grid; gap: 7px; margin-top: 10px; padding: 0 4px; }
-  .connect-reserve > span { color: var(--muted); font-size: 11px; font-weight: 700; }
-  .connect-reserve button { width: fit-content; display: inline-flex; align-items: center; gap: 7px; color: #8ecaf0; font-size: 12px; font-weight: 750; text-align: left; }
-  .connect-reserve button:focus-visible { outline: 2px solid #8ecaf0; outline-offset: 4px; border-radius: 4px; }
-  .connect-reserve small { color: var(--muted); font-size: 10px; line-height: 1.4; }
+  .connect-sub-link.shared-link { margin: 12px 0; min-height: 48px; border-radius: 16px; }
+  .connect-sub-link.shared-link span { font-size: 13px; font-weight: 700; color: #b7e5ff; }
+  .connect-sub-link:hover { border-color: #467994; }
+  .connect-sub-link:focus-visible { outline: 2px solid #9dd9fb; outline-offset: 3px; }
   .connect-section-title { margin: 27px 0 12px; color: var(--muted); font-size: 12px; font-weight: 600; }
   .connect-device-grid { display: grid; grid-template-columns: 1fr; gap: 9px; }
   .connect-device-grid button { min-height: 76px; display: flex; align-items: center; gap: 13px; padding: 12px 15px; border: 1px solid var(--hairline); border-radius: 22px; color: #fff; background: var(--surface); text-align: left; }

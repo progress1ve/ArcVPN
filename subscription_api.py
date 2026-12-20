@@ -129,7 +129,7 @@ from bot.services.vpn_api import disable_key_on_panel, get_client_from_server_da
 from bot.services.reserve import get_reserve_client_info
 from bot.services import support_ai
 from monitoring.m3t_routing import load_rules as load_m3t_rules
-from subscription_urls import ALTERNATE_ORIGIN, shared_subscription_url
+from subscription_urls import shared_subscription_url
 from subscription_profiles import classify as classify_subscription_profiles
 from subscription_pages import render_import_page, render_silent_import_page, render_silent_incy_import_page, render_user_agreement
 
@@ -137,9 +137,6 @@ from subscription_pages import render_import_page, render_silent_import_page, re
 # версионируется — лежит в .gitignore) НЕ должен ронять сервис из-за отсутствия
 # какой-либо новой опции. Обязательным остаётся только SUBSCRIPTION_URL.
 SUBSCRIPTION_URL = config.SUBSCRIPTION_URL
-SUBSCRIPTION_CDN_RESERVE_URL = os.getenv(
-    "SUBSCRIPTION_CDN_RESERVE_URL", "https://cdn-de.arccnet.space"
-).rstrip("/")
 WEBAPP_URL = os.getenv("WEBAPP_URL", SUBSCRIPTION_URL).rstrip("/")
 ENABLE_SPLIT_TUNNELING = getattr(config, "ENABLE_SPLIT_TUNNELING", True)
 SPLIT_TUNNELING_DIRECT_IP = getattr(config, "SPLIT_TUNNELING_DIRECT_IP", ["geoip:ru", "geoip:private"])
@@ -2222,7 +2219,7 @@ def _prepare_device_limit_subscription(
         ),
         "limit": (
             "⛔ Превышен лимит устройств",
-            "📱 Для своего устройства откройте «Ссылки»",
+            "📱 Проверьте список подключённых устройств",
             "⚙️ ArcVPN → Настройки → Устройства",
         ),
     }
@@ -3137,6 +3134,14 @@ def subscription(sub_id: str, path_device_token: str = ''):
     masked_sub_id = "[private]"
     try:
         if not _is_valid_subscription_id(sub_id):
+            # Synthetic mirror probes must reach Flask with both query and header.
+            # Never reflect a real client identifier or look up a subscription.
+            if sub_id == "invalid" and request.args.get("hwid") == "1" and (
+                request.headers.get("X-Hwid") == "arcvpn-probe-v1"
+            ):
+                response = _subscription_not_available()
+                response.headers["X-ArcVPN-Probe"] = "hwid-v1"
+                return _api_no_store(response)
             logger.warning("Отклонен subscription-запрос с некорректным ID: %s", masked_sub_id)
             return _subscription_not_available()
 
@@ -3852,39 +3857,6 @@ def _notify_payment_applied(user_id: int, message: str) -> None:
         logger.exception("Не удалось отправить уведомление об оплате user=%s", user_id)
 
 
-def _device_identity(payload: Dict[str, Any], user_agent: str) -> tuple[str, str, str, str]:
-    ua = user_agent or ""
-    platform_hint = _clean_text(payload.get("platform"), 40).lower()
-    model = _clean_text(payload.get("model"), 80)
-    browser = _clean_text(payload.get("browser"), 50)
-
-    if "iphone" in ua.lower() or "iphone" in platform_hint:
-        platform, fallback = "ios", "iPhone"
-    elif "ipad" in ua.lower() or "ipad" in platform_hint:
-        platform, fallback = "ios", "iPad"
-    elif "android" in ua.lower() or "android" in platform_hint:
-        platform, fallback = "android", "Android"
-        if not model:
-            match = re.search(r"Android[^;]*;\s*([^;)]+?)(?:\s+Build[/;]|\))", ua, re.I)
-            if match:
-                model = _clean_text(match.group(1), 80)
-    elif "windows" in ua.lower() or "win" in platform_hint:
-        platform, fallback = "windows", "Windows PC"
-    elif "mac" in ua.lower() or "mac" in platform_hint:
-        platform, fallback = "macos", "Mac"
-    elif "linux" in ua.lower() or "linux" in platform_hint:
-        platform, fallback = "linux", "Linux"
-    else:
-        platform, fallback = "unknown", "Новое устройство"
-
-    # Chromium's reduced Android UA/Client Hints often reports the placeholder
-    # model "K". Prefer a truthful platform label over a random one-letter name.
-    if len(model.strip()) < 2 or model.lower() in {"unknown", "not available", "generic"}:
-        model = ""
-    display_name = model or fallback
-    return platform, model, display_name, browser
-
-
 def _api_no_store(response: Response) -> Response:
     response.headers["Cache-Control"] = "private, no-store, no-cache, must-revalidate"
     response.headers["Pragma"] = "no-cache"
@@ -3915,8 +3887,7 @@ def _import_url_for(sub_id: Optional[str]) -> Optional[str]:
     # Pure URL construction only. Registering here used to create a new ghost
     # device on every /api/status refresh, before the user clicked Import.
     # Telegram WebView does not reliably allow custom happ:// navigation from
-    # an async handler.  Keep the WebApp link HTTPS; the import bridge registers
-    # the device and only then opens the device-scoped Happ subscription.
+    # an async handler. The HTTPS bridge opens the shared link in the client.
     return f"{SUBSCRIPTION_URL.rstrip('/')}/import/{sub_id}"
 
 
@@ -3964,8 +3935,6 @@ def api_status():
             "has_sub": bool(sub_id),
             "import_url": _import_url_for(sub_id),
             "sub_url": shared_subscription_url(SUBSCRIPTION_URL, sub_id) if sub_id else None,
-            "reserve_sub_url": shared_subscription_url(SUBSCRIPTION_CDN_RESERVE_URL, sub_id) if sub_id else None,
-            "alternate_sub_url": shared_subscription_url(ALTERNATE_ORIGIN, sub_id) if sub_id else None,
         })
 
     response = jsonify({
@@ -5063,33 +5032,10 @@ def api_restore_device(device_id: int):
 
 @app.get('/api/devices/<int:device_id>/links')
 def api_device_links(device_id: int):
-    """Return only the signed-in user's existing authorized import alias."""
-    telegram_id = _webapp_telegram_id()
-    if telegram_id is None:
+    """Old cabinet builds must not issue different addresses for each device."""
+    if _webapp_telegram_id() is None:
         return _api_error("unauthorized", 401)
-    with get_db() as conn:
-        row = conn.execute(
-            """SELECT d.device_sub_id, k.sub_id
-               FROM user_devices d JOIN users u ON u.id=d.user_id
-               JOIN vpn_keys k ON k.id=d.vpn_key_id AND k.user_id=d.user_id
-               WHERE d.id=? AND u.telegram_id=? AND COALESCE(d.is_active,1)=1""",
-            (device_id, telegram_id),
-        ).fetchone()
-    if not row or not _is_valid_subscription_id(row["device_sub_id"] or ""):
-        return _api_error("device_not_found", 404)
-    alias = row["device_sub_id"]
-    binding = resolve_device_subscription(alias, int(getattr(config, "DEFAULT_LIMIT_IP", 2) or 2))
-    if not binding or binding["sub_id"] != row["sub_id"] or binding["state"] != "allowed":
-        return _api_error("device_not_found", 404)
-    from bot.services.friend_subscriptions import guest_access_allowed
-    key = get_active_key_by_subscription_id(row["sub_id"])
-    if not key or not key.has_available_traffic or not guest_access_allowed(row["sub_id"]):
-        return _api_error("subscription_not_found", 404)
-    return _api_no_store(jsonify({
-        "ok": True,
-        "primary": f"{SUBSCRIPTION_URL.rstrip('/')}/sub/{alias}?format=json",
-        "reserve": f"{SUBSCRIPTION_CDN_RESERVE_URL}/sub/{alias}?format=json",
-    }))
+    return _api_error("use_shared_subscription", 410)
 
 
 @app.route('/api/devices/<int:device_id>', methods=['PATCH', 'DELETE'])
@@ -5180,35 +5126,15 @@ def api_support_manager():
 
 @app.route('/api/device/import/<sub_id>', methods=['POST'])
 def api_register_import_device(sub_id: str):
-    """Регистрирует устройство в момент нажатия «Открыть в Happ»."""
+    """Compatibility for old import pages. Registration belongs to the client GET."""
     if not _is_valid_subscription_id(sub_id) or (request.content_length or 0) > 8192:
         return _api_error("invalid_device_request", 400)
-    payload = request.get_json(silent=True) or {}
-    device_token = _clean_text(payload.get("device_token"), 128)
-    if not re.fullmatch(r"[A-Za-z0-9_-]{20,128}", device_token):
-        return _api_error("invalid_device_token", 400)
-    platform, model, display_name, browser = _device_identity(
-        payload, request.headers.get("User-Agent", "")
-    )
-    screen_size = _clean_text(payload.get("screen_size"), 30)
-    try:
-        device_sub_id = register_import_device(
-            sub_id, device_token, platform, model, display_name, browser, screen_size,
-            explicit_import=True,
-        )
-    except DeviceLimitReached:
-        return _api_error("device_limit", 409)
-    if not device_sub_id:
+    from bot.services.friend_subscriptions import guest_access_allowed
+    key = get_active_key_by_subscription_id(sub_id)
+    if not key or not key.has_available_traffic or not guest_access_allowed(sub_id):
         return _api_error("subscription_not_found", 404)
-    return _api_no_store(jsonify({
-        "ok": True,
-        "device_name": display_name,
-        "device_sub_id": device_sub_id,
-        "subscription_url": f"{SUBSCRIPTION_URL.rstrip('/')}/sub/{device_sub_id}?format=json",
-        "import_url": _happ_add_url(
-            f"{SUBSCRIPTION_URL}/sub/{device_sub_id}?format=json"
-        ),
-    }))
+    url = shared_subscription_url(SUBSCRIPTION_URL, sub_id)
+    return _api_no_store(jsonify(ok=True, subscription_url=url, import_url=f"happ://add/{url}"))
 
 
 @app.route('/api/auth/telegram', methods=['POST'])
@@ -6653,7 +6579,7 @@ def api_admin_friend_subscriptions():
         guests[-1].update(activity.get(row['id'], {'online': None, 'last_activity': None}))
         if not active:
             guests[-1]['online'] = False
-        guests[-1]['sub_url'] = f"{SUBSCRIPTION_CDN_RESERVE_URL}/sub/{row['sub_id']}" if active and row['sub_id'] else None
+        guests[-1]['sub_url'] = shared_subscription_url(SUBSCRIPTION_URL, row['sub_id']) if active and row['sub_id'] else None
     return _api_no_store(jsonify({'ok': True, 'subscriptions': guests,
                                 'created_id': created_id}))
 

@@ -27,3 +27,14 @@ def test_desktop_connection_flow_is_vertically_centered():
     assert ".connect-page { display: flex; flex-direction: column; justify-content: center;" in source
     header = source.split('class="connect-page-head"', 1)[1].split('</header>', 1)[0]
     assert 'aria-label="Назад"' in header and 'on:click={handleNativeBack}' in header
+
+
+def test_devices_offer_one_shared_copy_action_outside_the_list():
+    source = SOURCE.read_text(encoding="utf-8")
+    assert 'toggleDeviceLinks' not in source and 'fetchDeviceLinks' not in source
+    assert 'reserve_sub_url' not in source and 'alternate_sub_url' not in source
+    devices = source.split("{:else if settingsPage === 'devices'}", 1)[1].split(
+        "{:else if settingsPage === 'notifications'}", 1)[0]
+    assert devices.count("copyText(subKey.sub_url") == 1
+    assert devices.index("copyText(subKey.sub_url") < devices.index("{#each registeredDevices")
+    assert 'confirmRestoreDevice' in devices and 'confirmReleaseDevice' in devices

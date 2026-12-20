@@ -14,7 +14,7 @@ from bot.keyboards.user import main_menu_kb
 from bot.states.user_states import RenameKey, ReplaceKey
 from bot.utils.text import escape_html, safe_edit_or_send
 
-from subscription_urls import ALTERNATE_ORIGIN, shared_subscription_url
+from subscription_urls import shared_subscription_url
 
 logger = logging.getLogger(__name__)
 
@@ -29,12 +29,6 @@ def _subscription_urls(sub_id: str) -> tuple[str, str]:
     subscription_url = shared_subscription_url(base, sub_id)
     return subscription_url, f"{base}/import/{sub_id}"
 
-
-def _reserve_subscription_url(sub_id: str) -> str:
-    import os
-
-    base = os.getenv("SUBSCRIPTION_CDN_RESERVE_URL", "https://cdn-de.arccnet.space")
-    return shared_subscription_url(base, sub_id)
 
 @router.message(Command('mykeys'))
 async def cmd_mykeys(message: Message, state: FSMContext):
@@ -149,7 +143,6 @@ async def show_my_keys(
             text="➕ Докупить трафик или устройство",
             web_app=WebAppInfo(url=f"{webapp_url.rstrip('/')}/app/?screen=addons"),
         ))
-        builder.row(InlineKeyboardButton(text="Резервная подписка · CDN", callback_data="show_cdn_subscription"))
     builder.row(InlineKeyboardButton(
         text="⚡ Продлить подписку",
         callback_data=f"key_renew:{primary['id']}",
@@ -330,8 +323,7 @@ async def instruction_device_handler(callback: CallbackQuery):
 
         await safe_edit_or_send(callback.message, cfg["text"], reply_markup=builder.as_markup())
         await callback.answer()
-        masked_sub_id = f"{key_data['sub_id'][:4]}...{key_data['sub_id'][-4:]}"
-        logger.info(f"{device} успешно выполнен (sub_id={masked_sub_id})")
+        logger.info("Открыта инструкция для устройства")
     except Exception as e:
         logger.error(f"Ошибка в {device}: {e}", exc_info=True)
         await callback.answer("❌ Произошла ошибка", show_alert=True)
@@ -357,7 +349,6 @@ async def show_subscription_handler(callback: CallbackQuery):
         style="primary",
     ))
     builder.row(InlineKeyboardButton(text="📲 Импортировать в INCY", url=import_url + "?client=incy"))
-    builder.row(InlineKeyboardButton(text="Резервные ссылки", callback_data="show_cdn_subscription"))
     builder.row(
         InlineKeyboardButton(text="← Назад", callback_data="my_keys"),
         InlineKeyboardButton(text="🏠 На главную", callback_data="start"),
@@ -376,25 +367,9 @@ async def show_subscription_handler(callback: CallbackQuery):
 
 @router.callback_query(F.data == 'show_cdn_subscription')
 async def show_cdn_subscription(callback: CallbackQuery):
-    from database.requests import get_user_primary_key
-    from aiogram.types import InlineKeyboardButton
-    from aiogram.utils.keyboard import InlineKeyboardBuilder
-    primary = get_user_primary_key(callback.from_user.id)
-    if not primary or not primary.get('sub_id'):
-        await callback.answer('Подписка не найдена', show_alert=True)
-        return
-    reserve = _reserve_subscription_url(str(primary['sub_id']))
-    alternate = shared_subscription_url(ALTERNATE_ORIGIN, str(primary['sub_id']))
-    builder = InlineKeyboardBuilder()
-    builder.row(InlineKeyboardButton(text='← Назад', callback_data='show_subscription'))
-    await safe_edit_or_send(callback.message,
-        '🔗 <b>Резервные ссылки</b>\n\n'
-        'Если основной адрес не открывается, попробуйте через CDN\n'
-        f'<code>{escape_html(reserve)}</code>\n\n'
-        'Или через другой домен того же сервера\n'
-        f'<code>{escape_html(alternate)}</code>\n\n'
-        'Доступ, срок и лимит устройств общие с основной подпиской.', reply_markup=builder.as_markup())
-    await callback.answer()
+    """Old Telegram messages still have the former reserve button."""
+    await show_subscription_handler(callback)
+
 
 @router.callback_query(F.data.startswith('key_renew:'))
 async def key_renew_select_tariff(callback: CallbackQuery):

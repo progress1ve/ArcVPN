@@ -41,13 +41,16 @@ def check(primary, *, alternate=False):
         if not alias:
             result["outcome"] = "no_active_probe_device"
             return result
+        result["phase"] = "connect"
         connection.connect()
         result["tls_ms"] = round((time.monotonic() - started) * 1000)
+        result["phase"] = "http"
         # Never forward an owner's access link to the CDN or follow redirects.
         query = "?format=json" if primary else "?hwid=1"
-        connection.request("GET", "/sub/" + alias + query, headers={
-            "User-Agent": "ArcVPN-Subscription-Probe/1", "Accept-Encoding": "gzip"
-        })
+        headers = {"User-Agent": "ArcVPN-Subscription-Probe/1", "Accept-Encoding": "gzip"}
+        if not primary:
+            headers["X-Hwid"] = "arcvpn-probe-v1"
+        connection.request("GET", "/sub/" + alias + query, headers=headers)
         response = connection.getresponse()
         result["http"] = response.status
         result["ttfb_ms"] = round((time.monotonic() - started) * 1000)
@@ -57,7 +60,12 @@ def check(primary, *, alternate=False):
             result["outcome"] = "bad_length"
         elif not primary:
             ok = response.status == 404 and body == b"Subscription not available"
-            result["outcome"] = "route_ok" if ok else "bad_route"
+            if not ok:
+                result["outcome"] = "bad_route"
+            elif response.getheader("X-ArcVPN-Probe") != "hwid-v1":
+                result["outcome"] = "missing_probe_marker"
+            else:
+                result["outcome"] = "route_ok"
         elif response.status != 200:
             result["outcome"] = "http_error"
         else:

@@ -7,7 +7,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from bot.services.vpn_api import get_client
 from bot.utils.key_generator import generate_link, generate_json, generate_qr_code
-from bot.utils.subscription import get_subscription_url, format_subscription_message
+from subscription_urls import shared_subscription_url
 from database.requests import get_user_keys_for_display
 
 logger = logging.getLogger(__name__)
@@ -186,7 +186,7 @@ async def send_subscription_link(
         
         # Получаем subscription URL для конкретной подписки
         from config import SUBSCRIPTION_URL
-        sub_url = f"{SUBSCRIPTION_URL}/sub/{sub_id}"
+        sub_url = shared_subscription_url(SUBSCRIPTION_URL, sub_id)
         
         # Генерируем QR-код
         qr_bytes = generate_qr_code(sub_url)

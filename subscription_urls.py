@@ -1,6 +1,4 @@
-"""Public client links. Keep the existing key and change only the origin."""
-
-ALTERNATE_ORIGIN = "https://arccnet.space"
+"""Canonical client link shared by the cabinet, Telegram, QR and import pages."""
 
 
 def shared_subscription_url(origin: str, sub_id: str) -> str:

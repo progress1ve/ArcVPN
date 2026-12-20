@@ -56,19 +56,19 @@ def test_incy_default_subscription_includes_full_autoselect_profile():
     assert _normalize_output_format("", "hiddify") == "plain"
 
 
-def test_device_scoped_import_url_has_no_provider_id():
-    sub_id = "master_subscription_123"
-    device_sub_id = "device_subscription_456"
-    with patch("subscription_api.register_import_device", return_value=device_sub_id):
-        response = api.app.test_client().post(
-            f"/api/device/import/{sub_id}",
-            json={"device_token": "device_token_1234567890"},
-        )
-
-    assert response.status_code == 200
-    import_url = response.get_json()["import_url"]
-    assert import_url.endswith(f"/sub/{device_sub_id}?format=json&arc-order=manual-v2")
-    assert "providerid" not in import_url.lower()
+def test_cached_import_page_gets_one_url_without_registration():
+    from types import SimpleNamespace
+    client = api.app.test_client()
+    key = SimpleNamespace(has_available_traffic=True)
+    with patch.object(api, "register_import_device") as register, \
+            patch.object(api, "get_active_key_by_subscription_id", return_value=key), \
+            patch("bot.services.friend_subscriptions.guest_access_allowed", return_value=True):
+        for token in ("device_one", "device_two"):
+            result = client.post("/api/device/import/master_subscription_123", json={"device_token":token})
+            assert result.status_code == 200 and "no-store" in result.headers["Cache-Control"]
+            url = "https://sub.arccnet.space/sub/master_subscription_123?hwid=1"
+            assert result.json == {"ok":True, "subscription_url":url, "import_url":"happ://add/" + url}
+        register.assert_not_called()
 
 
 def test_same_shared_address_without_browser_registration():
@@ -87,14 +87,10 @@ def test_same_shared_address_without_browser_registration():
     assert response.headers["Location"].endswith("?format=json")
 
 
-def test_no_slot_does_not_issue_broken_link():
-    with patch("subscription_api.register_import_device", side_effect=api.DeviceLimitReached):
-        response = api.app.test_client().post(
-            "/api/device/import/master_subscription_123",
-            json={"device_token":"device_token_1234567890"},
-        )
-    assert response.status_code == 409
-    assert response.json == {"ok":False, "error":"device_limit"}
+def test_cached_import_page_does_not_issue_unknown_subscription():
+    with patch.object(api, "get_active_key_by_subscription_id", return_value=None):
+        response = api.app.test_client().post("/api/device/import/master_subscription_123", json={})
+    assert response.status_code == 404 and "subscription_url" not in response.json
 
 
 def test_incy_import_bridge_is_black_and_opens_fragment_payload():
