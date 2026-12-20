@@ -315,6 +315,21 @@ def test_source_resolver_isolates_and_counts_legacy_fallback(monkeypatch):
     assert metrics.snapshot()["fallback_reasons"] == {"native_unavailable": 1}
 
 
+@pytest.mark.parametrize("body", ["[]", "not-json", "[{}]", '[{"meta":{"arcvpnAccessState":"lte_exhausted"}}]'])
+def test_empty_json_never_overwrites_a_working_profile(monkeypatch, body):
+    bad = api.PreparedSubscription(body, "application/json", "")
+    good = api.PreparedSubscription(
+        '[{"outbounds":[{"protocol":"hysteria","settings":{"address":"node.example"}}]}]',
+        "application/json", "",
+    )
+    monkeypatch.setattr(api, "_prepare_native_remnawave_subscription", lambda *_: bad)
+    monkeypatch.setattr(api, "_prepare_legacy_subscription_fallback", lambda *_: good)
+    result = api._resolve_subscription_source(_key(), "json")
+    assert result.prepared is good and result.fallback_reason == "native_no_profiles"
+    monkeypatch.setattr(api, "_prepare_legacy_subscription_fallback", lambda *_: bad)
+    assert api._resolve_subscription_source(_key(), "json") is None
+
+
 def test_sources_share_one_wait_budget(monkeypatch):
     clock = iter([100.0, 108.0])
     monkeypatch.setattr(api.time, 'monotonic', lambda: next(clock))

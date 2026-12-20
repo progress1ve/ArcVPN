@@ -130,6 +130,7 @@ from bot.services.reserve import get_reserve_client_info
 from bot.services import support_ai
 from monitoring.m3t_routing import load_rules as load_m3t_rules
 from subscription_urls import ALTERNATE_ORIGIN, shared_subscription_url
+from subscription_profiles import classify as classify_subscription_profiles
 from subscription_pages import render_import_page, render_silent_import_page, render_silent_incy_import_page, render_user_agreement
 
 # Конфиг читаем через getattr с дефолтами: устаревший config.py (а он не
@@ -2995,6 +2996,10 @@ def _resolve_subscription_source(
         logger.warning("Native subscription adapter failed: %s", type(exc).__name__)
         prepared = None
 
+    if prepared is not None and output_format == "json" and classify_subscription_profiles(prepared.body) != "profile_ok":
+        fallback_reason = "native_no_profiles"
+        prepared = None
+
     if prepared is not None:
         SUBSCRIPTION_SOURCE_METRICS.record("remnawave")
         return SubscriptionSourceResolution(prepared=prepared, source="remnawave")
@@ -3008,7 +3013,9 @@ def _resolve_subscription_source(
     if remaining <= 0:
         return None
     prepared = _prepare_legacy_subscription_fallback(key, output_format, remaining)
-    if prepared is None:
+    if prepared is None or (
+        output_format == "json" and classify_subscription_profiles(prepared.body) != "profile_ok"
+    ):
         return None
     SUBSCRIPTION_SOURCE_METRICS.record("legacy", fallback_reason)
     return SubscriptionSourceResolution(

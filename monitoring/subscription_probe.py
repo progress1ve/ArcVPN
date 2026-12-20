@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 from monitoring.royale_owner import OWNER
+from subscription_profiles import classify
 
 DB = Path(__file__).resolve().parents[1] / "database" / "vpn_bot.db"
 PRIMARY = "sub.arccnet.space"
@@ -28,22 +29,6 @@ def existing_alias():
             ORDER BY COALESCE(d.first_seen_at,d.imported_at), d.id LIMIT 1
         """, (OWNER,)).fetchone()
         return row[0] if row else None
-
-
-def classify(body):
-    profiles = json.loads(body)
-    if not isinstance(profiles, list) or not profiles:
-        return "invalid"
-    for profile in profiles:
-        state = (profile.get("meta") or {}).get("arcvpnAccessState")
-        if state in {"limit", "revoked", "legacy", "hwid"}:
-            return "access_denied"
-    for profile in profiles:
-        for outbound in profile.get("outbounds", []):
-            for peer in outbound.get("settings", {}).get("vnext", []):
-                if peer.get("address") not in {None, "", "127.0.0.1", "localhost", "::1"} and peer.get("users"):
-                    return "profile_ok"
-    return "no_peers"
 
 
 def check(primary, *, alternate=False):
