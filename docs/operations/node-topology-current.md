@@ -1,4 +1,10 @@
-# ArcVPN node and CDN topology — verified update, 2026-10-27
+# ArcVPN node and CDN topology
+
+## 2026-12-20 CDN subscription route
+
+The Yandex Cloud console shows cdn-de.arccnet.space active with a single primary origin 89.248.65.242 in ee-origin, HTTP with Host origin.arccnet.space. A synthetic request to the subscription path confirmed query and header forwarding from the client network. Direct checks from pl-control reached the origin but timed out before TLS at the public edge over both IP families. No CDN settings were changed. The customer cabinet and bot publish one direct sub.arccnet.space link. Previously issued links continue to resolve through their existing routes. Older origin snapshots below are historical.
+
+## Historical topology snapshots
 
 Latest override2026-10-29 runtime8a1b3deb: owner explicitly restores direct Lithuania ingress. Auto plain+FinalMask Reality and all ordinary aliases/YouTube connect to88.216.62.135:443, AI WARP to88.216.62.135:8444, manual Hysteria2 gaming to88.216.62.135 UDP443, SNIlt.arccnet.space. Moscow95.182.120.237 is retained as LT server-side YouTube egress2444 and web host; ordinary traffic no longer enters through Moscow. Existing cached Moscow ingress remains available for refresh transition. CDN remains directYandex->LT and Auto fallback24000/10, separateLTEidentity, unchanged. Current leastPing/plain-fragment/probe5s30s3, names/flags, routing, UUIDs and subscription URLs retained.14focused tests, actual generated AutoLT/YouTubeRU/TelegramresPQ, WARPon/Google204 and HysteriaLT traffic passed. Public bound owner/otherLTE/noLTE catalogs17/17/9 and plain links verified. Client refresh/reconnect required; actual affected-ISP/media gate remains open. Earlier Moscow-ingress paragraphs are historical and superseded.
 
