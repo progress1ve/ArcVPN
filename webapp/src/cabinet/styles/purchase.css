@@ -54,6 +54,7 @@
 .price-summary > strong { display: block; font-size: clamp(40px,10vw,46px); letter-spacing: -.035em; line-height: 1.15; font-weight: 600; margin: 4px 0; }
 .price-summary > span, .price-summary del, .price-summary small { color: var(--sub); font-size: 14px; }
 .purchase-note { text-align: center; }
+.method-options { display: grid; gap: 9px; }
 .method-option {
   display: flex;
   align-items: center;
@@ -86,12 +87,17 @@
   grid-template: minmax(0,1fr) / 1fr;
   width: 146px;
 }
-.payment-sticker, .payment-emblem > img { grid-area: 1 / 1; width: auto; height: 100%; aspect-ratio: 1; }
+.payment-sticker, .payment-emblem > img, .payment-emblem > picture { grid-area: 1 / 1; width: auto; height: 100%; aspect-ratio: 1; }
 .payment-sticker { visibility: hidden; }
 .payment-sticker[data-playing] { visibility: visible; }
 .payment-sticker[data-playing] + img { visibility: hidden; }
 .method-option .row-label strong { font-size: 17px; font-weight: 600; }
 .payment-mark { display: grid; min-width: 42px; place-items: center; flex: none; }
+.crypto-payment-artwork { display: block; }
+.payment-mark .crypto-payment-artwork { width: 42px; }
+.crypto-payment-artwork img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.payment-mark [data-method=crypto] { filter: drop-shadow(0 1px 5px #40cda128); }
+.payment-mark [data-method=cryptobot] { filter: drop-shadow(0 1px 5px #c7e4ff25); }
 .promo-entry { display: flex; gap: 9px; align-items: center; padding: 7px 9px 7px 16px; background: var(--raised); border-radius: 17px; }
 .promo-entry > svg { color: var(--sub); }
 .promo-entry input { font-size: 16px; flex: 1; padding: 0; border-radius: 4px; background: none; min-height: 38px; }
@@ -137,4 +143,28 @@
 @media (max-width: 346px) {
   .arc-plan > span { font-size: 13px; }
   .method-option .row-label strong { font-size: 15px; }
+}
+
+@media (max-height: 745px) {
+  .payment-sheet .sheet-head { padding-block: 31px 13px; }
+  .payment-sheet .sheet-head .circle { top: 22px; }
+  .payment-sheet .sheet-body { gap: 11px; padding-bottom: max(16px, var(--safe-bottom)); }
+  .payment-sheet .payment-emblem { height: 64px; margin-bottom: 4px; }
+  .payment-sheet .payment-summary > strong { font-size: 36px; }
+  .method-options { gap: 8px; }
+  .method-option { min-height: 65px; padding-block: 8px; }
+  .payment-sheet .arc-legal { font-size: 12px; }
+}
+@media (max-height: 640px) {
+  .payment-sheet .sheet-head { padding-block: 28px 10px; }
+  .payment-sheet .sheet-head .circle { top: 18px; }
+  .payment-sheet .sheet-body { gap: 10px; padding-bottom: max(10px, var(--safe-bottom)); }
+  .payment-sheet .payment-emblem { height: 52px; margin-bottom: 2px; }
+  .payment-sheet .payment-summary > strong { font-size: 32px; }
+  .payment-sheet .payment-summary p { margin-top: 1px; }
+  .method-options { gap: 6px; }
+  .method-option { min-height: 58px; padding-block: 7px; border-radius: 16px; }
+  .method-option .row-label { gap: 1px; }
+  .promo-entry { padding-block: 4px; }
+  .payment-sheet .arc-legal { font-size: 11.5px; line-height: 1.4; }
 }

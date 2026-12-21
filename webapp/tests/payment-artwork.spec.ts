@@ -1,0 +1,55 @@
+import { test, expect } from './fixture'
+
+for (const [width, height] of [[360, 600], [390, 844], [768, 745], [1280, 900], [1440, 900]]) {
+  test(`Графика оплаты · ${width} × ${height}`, async ({ page, data }, info) => {
+    data.catalog.payment_methods = { sbp: true, card: true, crypto: true, cryptobot: true }
+    await page.setViewportSize({ width, height })
+    await page.goto('/app?screen=tariffs&product=standard&months=3')
+    await page.locator('.purchase-confirm').click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog.getByRole('button', { name: /Через приложение банка/ })).toBeVisible()
+    await expect(dialog.getByRole('textbox', { name: 'Промокод' })).toBeVisible()
+    await expect(dialog.locator('.arc-legal')).toBeInViewport({ ratio: 1 })
+    await expect(dialog.locator('.method-options .method-option')).toHaveCount(3)
+
+    async function expectContentFits() {
+      const overflow = await dialog.locator('.sheet-body').evaluate((body) => ({
+        x: body.scrollWidth - body.clientWidth,
+        y: body.scrollHeight - body.clientHeight,
+      }))
+      expect(overflow).toEqual({ x: 0, y: 0 })
+    }
+
+    await expectContentFits()
+    await dialog.screenshot({ path: info.outputPath('methods.png'), animations: 'disabled' })
+    for (const [label, art, title] of [
+      [/USDT/, 'orbit', 'Crypto'],
+      [/Оплата криптовалютой/, 'fold', 'CryptoBot'],
+    ] as const) {
+      const button = dialog.getByRole('button', { name: label })
+      const animated = new RegExp(`pay-${art}-.*\\.webp$`)
+      const still = /^data:image\/png;base64,|still-.*\.png$/
+      const rowImage = button.locator('img')
+      const confirmationImage = dialog.locator('.payment-emblem img')
+      const currentSrc = (img: HTMLElement | SVGElement) => (img as HTMLImageElement).currentSrc
+
+      await expect.poll(() => rowImage.evaluate(currentSrc)).toMatch(animated)
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+      await expect.poll(() => rowImage.evaluate(currentSrc)).toMatch(still)
+      await page.emulateMedia({ reducedMotion: 'no-preference' })
+      await button.click()
+      await expect(dialog).toHaveAccessibleName('Оплата ' + title)
+      await expect.poll(() => confirmationImage.evaluate(currentSrc)).toMatch(animated)
+      await expectContentFits()
+      await dialog.screenshot({ path: info.outputPath(art + '.png'), animations: 'disabled' })
+
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+      await expect.poll(() => confirmationImage.evaluate(currentSrc)).toMatch(still)
+      await expect.poll(() => confirmationImage.evaluate((img) => (img as HTMLImageElement).naturalWidth)).toBe(256)
+      await dialog.screenshot({ path: info.outputPath(art + '-reduced.png'), animations: 'disabled' })
+      await page.emulateMedia({ reducedMotion: 'no-preference' })
+      await dialog.getByRole('button', { name: 'К способу оплаты' }).click()
+    }
+    expect(data.issues).toEqual([])
+  })
+}

@@ -5,6 +5,33 @@ import bills from '../../../artwork/bills.tgs?url'
 import sbp from '../../../artwork/sbp.tgs?url'
 import billsStill from '../assets/pay-bills-still.webp'
 import sbpStill from '../assets/pay-sbp-still.webp'
+import orbit from '../assets/pay-orbit.webp'
+import orbitStill from '../assets/pay-orbit-still.png'
+import fold from '../assets/pay-fold.webp'
+import foldStill from '../assets/pay-fold-still.png'
+
+const cryptoArtwork = {
+  crypto: { motion: orbit, still: orbitStill },
+  cryptobot: { motion: fold, still: foldStill },
+}
+
+export function CryptoPaymentArtwork({
+  method,
+  size,
+}: {
+  method: keyof typeof cryptoArtwork
+  size: number
+}) {
+  const { motion, still } = cryptoArtwork[method]
+  return (
+    <picture className="crypto-payment-artwork" data-method={method}>
+      <source media="(prefers-reduced-motion: reduce)" srcSet={still} />
+      <source type="image/webp" srcSet={motion} />
+      <img src={still} width={size} height={size} alt="" />
+    </picture>
+  )
+}
+
 
 async function readSticker(url: string, signal: AbortSignal) {
   const response = await fetch(url, { signal })
@@ -20,7 +47,17 @@ export function PaymentSticker({
   confirmation: boolean
   method?: CheckoutMethod | null
 }) {
-  const showSbp = confirmation && (!method || method === 'sbp')
+  if (confirmation && (method === 'crypto' || method === 'cryptobot')) {
+    return (
+      <div className="payment-emblem" aria-hidden="true">
+        <CryptoPaymentArtwork method={method} size={96} />
+      </div>
+    )
+  }
+  return <LottiePaymentSticker showSbp={confirmation} />
+}
+
+function LottiePaymentSticker({ showSbp }: { showSbp: boolean }) {
   const container = useRef<HTMLSpanElement>(null)
   useEffect(() => {
     const element = container.current

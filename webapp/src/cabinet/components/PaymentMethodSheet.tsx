@@ -7,7 +7,7 @@ import { api } from '../lib/api'
 import { dayLabel, money, monthLabel, products } from '../lib/format'
 import { Button, Legal, Metric, Problem } from './Controls'
 import { Sheet } from './Sheet'
-import { PaymentSticker } from './PaymentSticker'
+import { CryptoPaymentArtwork, PaymentSticker } from './PaymentSticker'
 
 const promoErrors: Record<string, string> = {
   promocode_not_found: 'Промокод не найден.',
@@ -160,56 +160,60 @@ export function PaymentMethodSheet({ order, close, initialPromo, onRemovePromo, 
           <p>До 3 устройств, 5 ГБ трафика обхода. Основной трафик безлимитный.</p>
         </div>
       )}
-      {!confirmation && sbpAvailable && (
-        <button
-          type="button"
-          className="method-option"
-          disabled={locked || invalid}
-          onClick={() => choose('sbp')}
-        >
-          <span className="payment-mark" aria-hidden="true">
-            <img src={import.meta.env.BASE_URL + 'assets/payments/sbp.svg'} width="34" height="42" alt="" />
-          </span>
-          <span className="row-label">
-            <strong>СБП</strong>
-            <small>Через приложение банка</small>
-          </span>
-          <CaretRight width={19} height={19} />
-        </button>
-      )}
-      {!confirmation && cryptoAvailable && (
-        <button
-          type="button"
-          className="method-option"
-          disabled={locked || invalid}
-          onClick={() => choose('crypto')}
-        >
-          <span className="payment-mark" aria-hidden="true">
-            <img src={import.meta.env.BASE_URL + 'assets/payments/crypto.svg'} width="36" height="36" alt="" />
-          </span>
-          <span className="row-label">
-            <strong>Crypto</strong>
-            <small>USDT и другие монеты</small>
-          </span>
-          <CaretRight width={19} height={19} />
-        </button>
-      )}
-      {!confirmation && cryptobotAvailable && (
-        <button
-          type="button"
-          className="method-option"
-          disabled={locked || invalid}
-          onClick={() => choose('cryptobot')}
-        >
-          <span className="payment-mark" aria-hidden="true">
-            <img src={import.meta.env.BASE_URL + 'assets/payments/cryptobot.svg'} width="36" height="36" alt="" />
-          </span>
-          <span className="row-label">
-            <strong>CryptoBot</strong>
-            <small>Оплата криптовалютой</small>
-          </span>
-          <CaretRight width={19} height={19} />
-        </button>
+      {!confirmation && available && (
+        <div className="method-options">
+          {sbpAvailable && (
+            <button
+              type="button"
+              className="method-option"
+              disabled={locked || invalid}
+              onClick={() => choose('sbp')}
+            >
+              <span className="payment-mark" aria-hidden="true">
+                <img src={import.meta.env.BASE_URL + 'assets/payments/sbp.svg'} width="34" height="42" alt="" />
+              </span>
+              <span className="row-label">
+                <strong>СБП</strong>
+                <small>Через приложение банка</small>
+              </span>
+              <CaretRight width={19} height={19} />
+            </button>
+          )}
+          {cryptoAvailable && (
+            <button
+              type="button"
+              className="method-option"
+              disabled={locked || invalid}
+              onClick={() => choose('crypto')}
+            >
+              <span className="payment-mark" aria-hidden="true">
+                <CryptoPaymentArtwork method="crypto" size={42} />
+              </span>
+              <span className="row-label">
+                <strong>Crypto</strong>
+                <small>USDT и другие монеты</small>
+              </span>
+              <CaretRight width={19} height={19} />
+            </button>
+          )}
+          {cryptobotAvailable && (
+            <button
+              type="button"
+              className="method-option"
+              disabled={locked || invalid}
+              onClick={() => choose('cryptobot')}
+            >
+              <span className="payment-mark" aria-hidden="true">
+                <CryptoPaymentArtwork method="cryptobot" size={42} />
+              </span>
+              <span className="row-label">
+                <strong>CryptoBot</strong>
+                <small>Оплата криптовалютой</small>
+              </span>
+              <CaretRight width={19} height={19} />
+            </button>
+          )}
+        </div>
       )}
       {!available && <Problem>Оплата по СБП сейчас недоступна. Попробуйте позже.</Problem>}
       {available && subscription && (
