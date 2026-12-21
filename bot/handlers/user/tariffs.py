@@ -21,9 +21,8 @@ router = Router()
 async def buy_key_handler(callback: CallbackQuery):
     """Показывает список тарифов для покупки."""
     from database.requests import get_all_tariffs, get_user_primary_key
-    from bot.utils.payment_flow_ui import tariff_product_keyboard, build_tariff_catalog_text
+    from bot.utils.payment_flow_ui import tariff_product_keyboard, build_tariff_catalog_text, payment_cover
     from bot.keyboards.admin import home_only_kb
-    from bot.utils.message_editor import get_message_data
 
     telegram_id = callback.from_user.id
 
@@ -50,16 +49,12 @@ async def buy_key_handler(callback: CallbackQuery):
         await callback.answer()
         return
     
-    # Фото остаётся редактируемым, но состав и описания тарифов
-    # строятся из каталога, чтобы старый custom text их не скрыл.
-    tariff_select_data = get_message_data('tariff_select_text', '')
-    photo_file_id = tariff_select_data.get('photo_file_id')
     text = build_tariff_catalog_text(tariffs)
     
     await safe_edit_or_send(
         callback.message,
         text,
-        photo=photo_file_id,
+        photo=payment_cover(text),
         reply_markup=tariff_product_keyboard(tariffs)
     )
     await callback.answer()
@@ -114,7 +109,6 @@ async def select_tariff_handler(callback: CallbackQuery):
         return
 
     # Кастомный текст экрана оплаты грузим здесь и передаём как intro:
-    # хелпер сам подтягивает только photo_file_id из payment_select_text.
     intro = (get_message_data('payment_select_text', '').get('text', '') or '').strip() or None
 
     await show_payment_method_selection_screen(

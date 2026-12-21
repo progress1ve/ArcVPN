@@ -9,6 +9,12 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from bot.utils.text import escape_html, safe_edit_or_send
 
 
+def payment_cover(text: str) -> Optional[FSInputFile]:
+    """Use the current ArcVPN cover where the message fits a Telegram caption."""
+    cover = Path(__file__).resolve().parents[1] / "assets" / "arc-payment-v3.png"
+    return FSInputFile(cover) if len(text) <= 1024 and cover.is_file() else None
+
+
 def _pluralize_days(n: int) -> str:
     if n % 10 == 1 and n % 100 != 11:
         return f"{n} день"
@@ -147,12 +153,13 @@ async def show_trial_discount_catalog(message, telegram_id: int, key_id: int) ->
         style="primary",
     ))
     keyboard.row(InlineKeyboardButton(text="На главную", callback_data="start"))
-    await safe_edit_or_send(
-        message,
+    text = (
         f"🎁 <b>Скидка {offer['discount_percent']}% на первую подписку</b>\n\n"
         f"Выберите любой тариф и срок до <b>{offer['expires_at_msk']}</b>. "
-        "Оплаченный срок добавится к оставшимся дням триала.",
-        reply_markup=keyboard.as_markup(),
+        "Оплаченный срок добавится к оставшимся дням триала."
+    )
+    await safe_edit_or_send(
+        message, text, photo=payment_cover(text), reply_markup=keyboard.as_markup(),
     )
     return True
 
@@ -161,7 +168,6 @@ async def show_tariff_selection_screen(message, telegram_id: int, key_id: Option
     from bot.keyboards.admin import home_only_kb
     from bot.keyboards.user import tariff_select_kb, back_and_home_kb
     from bot.utils.groups import get_tariffs_for_renewal
-    from bot.utils.message_editor import get_message_data
     from database.requests import get_all_tariffs, get_key_details_for_user
 
     if key_id is None:
@@ -174,15 +180,12 @@ async def show_tariff_selection_screen(message, telegram_id: int, key_id: Option
             )
             return False
 
-        tariff_select_data = get_message_data('tariff_select_text', '')
-        photo_file_id = tariff_select_data.get('photo_file_id')
         text = build_tariff_catalog_text(tariffs)
 
-        default_cover = Path(__file__).resolve().parents[1] / "assets" / "arc-payment-v3.png"
         await safe_edit_or_send(
             message,
             text,
-            photo=photo_file_id or (FSInputFile(default_cover) if default_cover.exists() else None),
+            photo=payment_cover(text),
             reply_markup=tariff_product_keyboard(tariffs)
         )
         return True
@@ -222,11 +225,10 @@ async def show_tariff_selection_screen(message, telegram_id: int, key_id: Option
         "Сначала выберите тариф:"
     )
 
-    default_cover = Path(__file__).resolve().parents[1] / "assets" / "arc-payment-v3.png"
     await safe_edit_or_send(
         message,
         text,
-        photo=FSInputFile(default_cover) if default_cover.exists() else None,
+        photo=payment_cover(text),
         reply_markup=tariff_product_keyboard(tariffs, key_id=key_id)
     )
     return True
@@ -243,7 +245,6 @@ async def show_payment_method_selection_screen(
 ) -> Optional[Dict[str, Any]]:
     from bot.keyboards.admin import home_only_kb
     from bot.keyboards.user import payment_method_kb, renew_payment_method_kb, back_and_home_kb
-    from bot.utils.message_editor import get_message_data
     from database.requests import (
         get_key_details_for_user, get_setting, get_tariff_by_id, get_user_balance,
         get_user_internal_id, is_cards_enabled,
@@ -309,11 +310,6 @@ async def show_payment_method_selection_screen(
         recurring_available=recurring_available,
     )
 
-    photo_file_id = None
-    if key is None:
-        payment_select_data = get_message_data('payment_select_text', '')
-        photo_file_id = payment_select_data.get('photo_file_id')
-
     if key is None:
         kb = payment_method_kb(
             tariff_id=tariff_id,
@@ -348,5 +344,5 @@ async def show_payment_method_selection_screen(
             recurring_available=recurring_available,
         )
 
-    await safe_edit_or_send(message, payment_text, photo=photo_file_id, reply_markup=kb)
+    await safe_edit_or_send(message, payment_text, photo=payment_cover(payment_text), reply_markup=kb)
     return prepared_order

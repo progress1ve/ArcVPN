@@ -91,6 +91,25 @@ def _days_left(expires_at: Any) -> int:
         return 0
 
 
+def _device_line(user: dict) -> str:
+    from database.db_webapp import get_device_usage
+
+    try:
+        usage = get_device_usage(user["telegram_id"]) if user.get("telegram_id") else None
+    except Exception:
+        logger.warning("Device summary unavailable for the start menu")
+        usage = None
+    if usage is None:
+        return "Подключено устройств: <b>—</b>"
+    used, limit = usage
+    return f"Подключено устройств: <b>{used} из {limit}</b>"
+
+
+def _cabinet_banner() -> Optional[FSInputFile]:
+    cover = Path(__file__).resolve().parents[2] / "assets" / "arc-cabinet-v8.png"
+    return FSInputFile(cover) if cover.is_file() else None
+
+
 def build_fallback_home_text(user: dict, primary_key: Optional[Dict[str, Any]]) -> str:
     """Компактный резервный кабинет без внутренних технических деталей."""
     first_name = escape_html(user.get("first_name") or "друг")
@@ -108,7 +127,6 @@ def build_fallback_home_text(user: dict, primary_key: Optional[Dict[str, Any]]) 
     status_icon = "●" if active else "○"
     lte_quota = max(0, int(primary_key.get("lte_quota_gb") or 0)) * 1024**3
     lte_used = max(0, int(primary_key.get("lte_used_bytes") or 0))
-    traffic_line = "Основной трафик: <b>безлимит</b>"
     lte_line = (
         f"Обход глушилок: <b>{_format_bytes(max(0, lte_quota - lte_used))}</b> из "
         f"<b>{_format_bytes(lte_quota)}</b>"
@@ -126,7 +144,7 @@ def build_fallback_home_text(user: dict, primary_key: Optional[Dict[str, Any]]) 
         f"<b>ArcVPN</b>\n\n"
         f"{status_icon} <b>{status}</b>\n"
         f"{access_line}\n"
-        f"{traffic_line}\n"
+        f"{_device_line(user)}\n"
         f"{lte_line}\n\n"
         f"<blockquote>{hint}</blockquote>"
     )
@@ -161,7 +179,7 @@ def trial_welcome_text(user: dict, trial_result: Optional[dict]) -> str:
         return (
             f"👋 <b>{first_name}, добро пожаловать в ArcVPN!</b>\n\n"
             f"Пробная подписка готова. У вас <b>{_plural_days(days)} бесплатно</b>.\n"
-            f"Основной трафик безлимитный.{traffic_line}\n\n"
+            f"{_device_line(user)}{traffic_line}\n\n"
             "Нажмите «Подключиться» и выберите своё устройство. "
             "Кабинет подскажет, какое приложение установить и как добавить подписку."
         )
@@ -283,8 +301,6 @@ async def cmd_start(message: Message, state: FSMContext, command: CommandObject)
     from database.requests import is_trial_enabled, has_used_trial, get_user_primary_key
     show_trial = False
 
-    primary_key = get_user_primary_key(user_id)
-    (text, welcome_photo) = get_welcome_text(user, is_admin, show_trial_offer=show_trial, primary_key=primary_key)
     raw_command_args = (command.args or "").strip()
     args = raw_command_args or pending_start_args
     used_pending_args = (not raw_command_args) and bool(pending_start_args)
@@ -382,7 +398,6 @@ async def cmd_start(message: Message, state: FSMContext, command: CommandObject)
     # Ключ мог появиться только что при авто-триале — собираем приветствие после
     # выдачи, чтобы пользователь сразу увидел актуальное состояние подписки.
     primary_key = get_user_primary_key(user_id)
-    (text, welcome_photo) = get_welcome_text(user, is_admin, show_trial_offer=False, primary_key=primary_key)
 
     show_referral = is_referral_enabled()
     has_subscription, primary_key_id = _get_subscription_state(user_id)
@@ -391,9 +406,6 @@ async def cmd_start(message: Message, state: FSMContext, command: CommandObject)
     if is_new:
         text = trial_welcome_text(user, trial_result)
         kb = create_onboarding_kb(trial_ready=bool(trial_result))
-        # Первое сообщение после согласия и подписки намеренно без картинки:
-        # пользователь сразу видит состояние триала и доступные действия.
-        welcome_photo = None
     else:
         # Старые main_page_text/photo_file_id больше не управляют пользовательским UI.
         # /start и callback «На главную» обязаны показывать один новый кабинет.
@@ -402,8 +414,7 @@ async def cmd_start(message: Message, state: FSMContext, command: CommandObject)
             is_admin=is_admin, show_trial=show_trial, show_referral=show_referral,
             has_subscription=has_subscription, primary_key_id=primary_key_id,
         )
-        cabinet_banner = Path(__file__).resolve().parents[2] / "assets" / "arc-cabinet-v8.png"
-        welcome_photo = FSInputFile(cabinet_banner) if cabinet_banner.exists() else None
+    welcome_photo = _cabinet_banner()
 
     try:
         await safe_edit_or_send(message, text, reply_markup=kb, photo=welcome_photo, force_new=True)
@@ -513,8 +524,7 @@ async def callback_start(callback: CallbackQuery, state: FSMContext):
     from database.requests import get_user_primary_key
     primary_key = get_user_primary_key(user_id)
     text = build_fallback_home_text(user, primary_key)
-    cabinet_banner = Path(__file__).resolve().parents[2] / "assets" / "arc-cabinet-v8.png"
-    welcome_photo = FSInputFile(cabinet_banner) if cabinet_banner.exists() else None
+    welcome_photo = _cabinet_banner()
 
     show_referral = is_referral_enabled()
     has_subscription, primary_key_id = _get_subscription_state(user_id)
@@ -977,10 +987,8 @@ async def check_subscribe_handler(callback: CallbackQuery, state: FSMContext):
             logger.warning(f"Не удалось удалить сообщение: {e}")
         
         # Отправляем главное меню
-        await callback.message.answer(
-            text=text,
-            reply_markup=keyboard,
-            parse_mode='HTML'
+        await safe_edit_or_send(
+            callback.message, text, reply_markup=keyboard, photo=_cabinet_banner(), force_new=True
         )
         
     except Exception as e:

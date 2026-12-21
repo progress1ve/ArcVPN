@@ -303,6 +303,7 @@ export default function AdminDashboard() {
           {/* Show back button only on web, not in Telegram Mini App */}
           {!capabilities.hasBackButton && (
             <button
+              aria-label="В панель администратора"
               onClick={() => navigate('/admin')}
               className="flex h-10 w-10 items-center justify-center rounded-xl border border-dark-700 bg-dark-800 transition-colors hover:border-dark-600"
             >
@@ -317,10 +318,11 @@ export default function AdminDashboard() {
         <button
           onClick={() => statsQuery.refetch()}
           disabled={loading}
-          className="flex items-center gap-2 rounded-lg bg-dark-800 px-4 py-2 text-dark-300 transition-colors hover:bg-dark-700 hover:text-dark-100 disabled:opacity-50"
+          aria-label={t('adminDashboard.refresh')}
+          className="admin-refresh"
         >
           <RefreshIcon className="h-5 w-5" />
-          {t('adminDashboard.refresh')}
+          <span>{t('adminDashboard.refresh')}</span>
         </button>
       </div>
 

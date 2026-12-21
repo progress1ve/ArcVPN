@@ -97,14 +97,14 @@ export default function ArcSupport() {
   const rows = listing.data?.threads || [];
   const draft = id ? drafts[id] || '' : '';
   return (
-    <main className="min-w-0 space-y-5 pb-12">
+    <div className="admin-support min-w-0 space-y-5 pb-12">
       <SectionHeading
         title="Тикеты"
         description="Переписка пользователей, ответы ИИ и работа менеджера"
         backLabel="Вернуться в админку"
         onBack={() => navigate('/admin')}
       />
-      <div className="flex flex-wrap gap-2">
+      <div className="admin-support-filters flex flex-wrap gap-2">
         <input
           aria-label="Поиск обращений"
           className={`${control} min-w-0 flex-1`}
@@ -408,6 +408,6 @@ export default function ArcSupport() {
           )}
         </section>
       </div>
-    </main>
+    </div>
   );
 }

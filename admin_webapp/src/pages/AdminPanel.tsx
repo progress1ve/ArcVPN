@@ -1,4 +1,4 @@
-import { useState, useMemo, memo } from 'react';
+import { useMemo, memo } from 'react';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
@@ -6,45 +6,31 @@ import { usePermissionStore } from '@/store/permissions';
 import { statsApi, type SystemInfo, type DashboardStats } from '@/api/admin';
 import { useAnimatedNumber } from '@/hooks/useAnimatedNumber';
 import { useTelegramSDK } from '@/hooks/useTelegramSDK';
-import { cn } from '@/lib/utils';
-import { AdminNavSection } from '@/components/admin/AdminNavSection';
+import {
+  ChartMultiple24Regular, Payment24Regular, DataTrending24Regular, ArrowTrending24Regular,
+  Wallet24Regular, People24Regular, Headset24Regular, DocumentText24Regular, Send24Regular,
+  PeopleTeam24Regular, Share24Regular, Server24Regular, AddCircle24Regular,
+  ChevronRight24Regular, Clock24Regular, Bot24Regular, Timer24Regular, PersonAvailable24Regular,
+} from '@fluentui/react-icons';
 import {
   ArrowUpIcon,
   BroadcastIcon,
   CabinetIcon,
-  ChartBarIcon,
-  ChevronRightIcon,
   ClipboardIcon,
-  CreditCardIcon,
-  FileTextIcon,
   HistoryIcon,
   LifebuoyIcon,
   LockIcon,
   MailIcon,
   MegaphoneIcon,
   NewsIcon,
-  PartnerIcon,
   PercentIcon,
   PinIcon,
-  RemnawaveIcon,
-  SendIcon,
-  ServerIcon,
   SettingsIcon,
-  ShareIcon,
   ShieldIcon,
   SparklesIcon,
-  StatBotIcon,
-  StatPaidIcon,
-  StatsChartIcon,
-  StatTrialIcon,
-  StatUptimeIcon,
   SyncIcon,
   TagIcon,
-  TicketIcon,
-  TrafficIcon,
   UserPlusIcon,
-  UsersIcon,
-  WalletIcon,
   WheelIcon,
   RadarIcon,
 } from '@/components/icons';
@@ -52,31 +38,31 @@ import {
 
 // Section nav icons (24x24 viewBox)
 const icons = {
-  'bar-chart': <ChartBarIcon />,
-  'credit-card': <CreditCardIcon />,
-  activity: <TrafficIcon />,
-  trending: <StatsChartIcon />,
-  users: <UsersIcon />,
-  ticket: <TicketIcon />,
+  'bar-chart': <ChartMultiple24Regular />,
+  'credit-card': <Payment24Regular />,
+  activity: <DataTrending24Regular />,
+  trending: <ArrowTrending24Regular />,
+  users: <People24Regular />,
+  ticket: <Headset24Regular />,
   'shield-alert': <ShieldIcon />,
   tag: <TagIcon />,
   percent: <PercentIcon />,
   sparkle: <SparklesIcon />,
-  wallet: <WalletIcon />,
+  wallet: <Wallet24Regular />,
   layout: <CabinetIcon />,
   newspaper: <NewsIcon />,
   megaphone: <MegaphoneIcon />,
-  send: <SendIcon />,
+  send: <Send24Regular />,
   pin: <PinIcon />,
   'circle-dot': <WheelIcon />,
-  handshake: <PartnerIcon />,
+  handshake: <PeopleTeam24Regular />,
   'arrow-up': <ArrowUpIcon />,
-  network: <ShareIcon />,
+  network: <Share24Regular />,
   radio: <BroadcastIcon />,
   settings: <SettingsIcon />,
   app: <CabinetIcon />,
-  server: <ServerIcon />,
-  remnawave: <RemnawaveIcon />,
+  server: <AddCircle24Regular />,
+  remnawave: <Server24Regular />,
   radar: <RadarIcon />,
   mail: <MailIcon />,
   refresh: <SyncIcon />,
@@ -86,8 +72,7 @@ const icons = {
   lock: <LockIcon />,
   scroll: <HistoryIcon />,
   'list-checks': <ClipboardIcon />,
-  'file-text': <FileTextIcon />,
-  chevron: <ChevronRightIcon />,
+  'file-text': <DocumentText24Regular />,
 } as const;
 
 type IconName = keyof typeof icons;
@@ -367,9 +352,9 @@ function formatUptime(seconds: number): string {
   const d = Math.floor(seconds / 86400);
   const h = Math.floor((seconds % 86400) / 3600);
   const m = Math.floor((seconds % 3600) / 60);
-  if (d > 0) return `${d}d ${h}h ${m}m`;
-  if (h > 0) return `${h}h ${m}m`;
-  return `${m}m`;
+  if (d > 0) return `${d}д ${h}ч ${m}м`;
+  if (h > 0) return `${h}ч ${m}м`;
+  return `${m}м`;
 }
 
 // ─── Animated Stat Number ───
@@ -397,132 +382,82 @@ const StatsBar = memo(function StatsBar({ systemInfo, dashboardStats, loading }:
 
   const stats = useMemo(() => {
     const uptime = systemInfo?.uptime_seconds ?? 0;
-    const trial = dashboardStats?.subscriptions.trial ?? 0;
-    const paid = dashboardStats?.subscriptions.paid ?? 0;
+    const trial = dashboardStats?.subscriptions.trial;
+    const paid = dashboardStats?.subscriptions.paid;
     const firstPaidToday = dashboardStats?.subscriptions.first_paid_today ?? 0;
 
     return [
       {
-        icon: <StatUptimeIcon />,
+        icon: <Clock24Regular />,
         label: t('admin.panel.statsUptime'),
-        value: uptime > 0 ? formatUptime(uptime) : '--',
+        value: uptime > 0 ? formatUptime(uptime) : '—',
       },
       {
-        icon: <StatBotIcon className="h-3.5 w-3.5" />,
+        icon: <Bot24Regular />,
         label: t('admin.panel.statsBot'),
         value: systemInfo?.bot_version ?? '--',
       },
       {
-        icon: <UsersIcon className="h-3.5 w-3.5" />,
+        icon: <PersonAvailable24Regular />,
         label: t('admin.remnawave.overview.usersOnline', 'Онлайн'),
         numericValue: dashboardStats?.online_users ?? undefined,
-        value: '--',
+        value: '—',
       },
       {
-        icon: <StatTrialIcon className="h-3.5 w-3.5" />,
+        icon: <Timer24Regular />,
         label: t('admin.panel.statsTrials'),
         numericValue: trial,
+        value: '—',
       },
       {
-        icon: <StatPaidIcon className="h-3.5 w-3.5" />,
+        icon: <Wallet24Regular />,
         label: t('admin.panel.statsPaid'),
         numericValue: paid,
+        value: '—',
         delta: firstPaidToday > 0 ? `+${firstPaidToday}` : undefined,
       },
     ];
   }, [systemInfo, dashboardStats, t]);
 
   return (
-    <div className="scrollbar-hide flex w-full gap-2 overflow-x-auto pb-1">
-      {stats.map((s, i) => (
-        <div
-          key={i}
-          className={cn(
-            'flex min-w-0 flex-1 items-center gap-2 rounded-xl border border-dark-700/50 bg-dark-800/40 px-3 py-2 transition-all duration-200',
-            'light:border-champagne-300/50 light:bg-champagne-100/60',
-            loading && 'animate-pulse',
-          )}
-          style={{ animationDelay: `${i * 60}ms` }}
-        >
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-accent-500/20 bg-accent-500/10 text-accent-400">
-            {s.icon}
-          </div>
-          <div className="flex min-w-0 flex-col gap-0.5 overflow-hidden">
-            <span className="flex items-center gap-1 font-mono text-xs font-bold text-dark-100 light:text-champagne-900">
-              {'numericValue' in s && s.numericValue !== undefined ? (
-                <AnimatedStat value={s.numericValue} />
-              ) : (
-                <span className="truncate">{s.value}</span>
-              )}
-              {s.delta && (
-                <span className="shrink-0 rounded-md border border-success-400/20 bg-success-400/10 px-1.5 py-px text-2xs font-semibold text-success-400">
-                  {s.delta}
-                </span>
-              )}
-            </span>
-            <span className="truncate text-2xs text-dark-500 light:text-champagne-600">
-              {s.label}
-              {s.delta && ` · ${t('admin.panel.statsToday')}`}
-            </span>
-          </div>
+    <dl className="admin-metrics" aria-busy={loading}>
+      {stats.map((stat) => (
+        <div key={stat.label} className="admin-metric">
+          <dt>
+            {stat.icon}
+            <span>{stat.label}</span>
+          </dt>
+          <dd>
+            {loading ? '…' : stat.numericValue !== undefined ? (
+              <AnimatedStat value={stat.numericValue} />
+            ) : stat.value}
+            {stat.delta && (
+              <small className="text-success-400">{stat.delta} {t('admin.panel.statsToday')}</small>
+            )}
+          </dd>
         </div>
       ))}
-    </div>
+    </dl>
   );
 });
 
-// ─── Glass Card (Section) ───
-
-interface GlassCardProps {
-  section: AdminSection;
-  index: number;
-}
-
-const GlassCard = memo(function GlassCard({ section, index }: GlassCardProps) {
+function SectionLinks({ section }: { section: AdminSection }) {
   const { t } = useTranslation();
-  const [hoveredItem, setHoveredItem] = useState<number | null>(null);
   return (
-    <AdminNavSection title={t(section.titleKey)} count={index + 1} gradient="var(--arc-action)">
-
-      {/* Items */}
-      <div className="flex flex-col gap-px p-1.5 2xl:p-3">
-        {section.items.map((item, i) => (
-          <Link
-            key={item.to}
-            to={item.to}
-            className={cn(
-              'group/item flex items-center gap-2.5 rounded-xl border border-transparent px-2 py-2.5 sm:py-2 2xl:px-3 2xl:py-3 2xl:text-base transition-colors duration-150',
-              hoveredItem === i
-                ? 'border-dark-600/50 bg-dark-700/30 light:border-champagne-400/40 light:bg-champagne-200/50'
-                : 'hover:border-dark-600/50 hover:bg-dark-700/30 light:hover:border-champagne-400/40 light:hover:bg-champagne-200/50',
-            )}
-            onMouseEnter={() => setHoveredItem(i)}
-            onMouseLeave={() => setHoveredItem(null)}
-          >
-            {/* Icon */}
-            <div
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-dark-300 transition-all duration-150 group-hover/item:scale-105 group-hover/item:text-accent-400 light:border-champagne-400/30 light:bg-champagne-200/50 [&>svg]:h-4 [&>svg]:w-4"
-            >
-              {icons[item.icon]}
-            </div>
-
-            {/* Label */}
-            <span className="flex-1 truncate text-[13px] font-medium text-dark-200 transition-colors group-hover/item:text-dark-50 light:text-champagne-700 light:group-hover/item:text-champagne-950">
-              {t(item.name)}
-            </span>
-
-            {/* Chevron */}
-            <div className="h-3 w-3 shrink-0 -translate-x-1 text-dark-600 opacity-0 transition-all duration-150 group-hover/item:translate-x-0 group-hover/item:opacity-60 [&>svg]:h-3 [&>svg]:w-3">
-              {icons.chevron}
-            </div>
+    <section className="admin-section" aria-labelledby={section.id}>
+      <h2 id={section.id}>{t(section.titleKey)}</h2>
+      <div className="admin-links">
+        {section.items.map((item) => (
+          <Link to={item.to} key={item.to}>
+            <span className="admin-glyph" aria-hidden>{icons[item.icon]}</span>
+            <span>{t(item.name)}</span>
+            <ChevronRight24Regular aria-hidden />
           </Link>
         ))}
       </div>
-    </AdminNavSection>
+    </section>
   );
-});
-
-// ─── Main Component ───
+}
 
 export default function AdminPanel() {
   const hasPermission = usePermissionStore((state) => state.hasPermission);
@@ -532,6 +467,10 @@ export default function AdminPanel() {
       items: section.items.filter((item) => hasPermission(item.permission)),
     }))
     .filter((section) => section.items.length > 0);
+  // Keep the two columns independent so groups with fewer links leave no empty rows.
+  const columns = visibleSections.length === 4
+    ? [[visibleSections[0], visibleSections[3]], [visibleSections[1], visibleSections[2]]]
+    : [visibleSections.filter((_, i) => i % 2 === 0), visibleSections.filter((_, i) => i % 2 === 1)];
   const { t } = useTranslation();
   const { safeAreaInset, contentSafeAreaInset } = useTelegramSDK();
 
@@ -559,93 +498,18 @@ export default function AdminPanel() {
   const loading = systemInfoQuery.isLoading || dashboardStatsQuery.isLoading;
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
-      <div
-        className="relative z-10 mx-auto flex w-full max-w-[2000px] flex-1 flex-col gap-3 overflow-hidden"
-        style={{
-          paddingTop: safeTop > 0 ? `${safeTop}px` : 'env(safe-area-inset-top, 0px)',
-          paddingBottom: safeBottom > 0 ? `${safeBottom}px` : 'env(safe-area-inset-bottom, 0px)',
-        }}
-      >
-        {/* Stats Bar */}
-        <div className="hidden shrink-0 sm:flex">
-          <StatsBar systemInfo={systemInfo} dashboardStats={dashboardStats} loading={loading} />
-        </div>
-
-        {/* Mobile: compact 2-column stats */}
-        <div className="grid shrink-0 grid-cols-2 gap-1.5 sm:hidden">
-          {[
-            {
-              icon: <StatUptimeIcon />,
-              label: t('admin.panel.statsUptime'),
-              value: systemInfo?.uptime_seconds ? formatUptime(systemInfo.uptime_seconds) : '--',
-            },
-            {
-              icon: <StatBotIcon className="h-3.5 w-3.5" />,
-              label: t('admin.panel.statsBot'),
-              value: systemInfo?.bot_version ?? '--',
-            },
-            {
-              icon: <StatTrialIcon className="h-3.5 w-3.5" />,
-              label: t('admin.panel.statsTrials'),
-              value: dashboardStats?.subscriptions.trial?.toLocaleString() ?? '--',
-            },
-            {
-              icon: <StatPaidIcon className="h-3.5 w-3.5" />,
-              label: t('admin.panel.statsPaid'),
-              value: dashboardStats?.subscriptions.paid?.toLocaleString() ?? '--',
-              delta:
-                (dashboardStats?.subscriptions.first_paid_today ?? 0) > 0
-                  ? `+${dashboardStats?.subscriptions.first_paid_today}`
-                  : undefined,
-            },
-            {
-              icon: <UsersIcon className="h-3.5 w-3.5" />,
-              label: t('admin.remnawave.overview.usersOnline', 'Онлайн'),
-              value: dashboardStats?.online_users?.toLocaleString() ?? '--',
-              fullWidth: true,
-            },
-          ].map((s, i) => (
-            <div
-              key={i}
-              className={cn(
-                'fullWidth' in s && s.fullWidth && 'col-span-2',
-                'flex items-center gap-2 rounded-xl border border-dark-700/50 bg-dark-800/40 px-2.5 py-2',
-                'light:border-champagne-300/50 light:bg-champagne-100/60',
-                loading && 'animate-pulse',
-              )}
-            >
-              <div className="shrink-0 text-accent-400">{s.icon}</div>
-              <div className="flex min-w-0 flex-col">
-                <span className="flex items-center gap-1 font-mono text-[11px] font-bold text-dark-100 light:text-champagne-900">
-                  <span className="truncate">{s.value}</span>
-                  {'delta' in s && s.delta && (
-                    <span className="shrink-0 rounded border border-success-400/20 bg-success-400/10 px-1 text-2xs font-semibold text-success-400">
-                      {s.delta}
-                    </span>
-                  )}
-                </span>
-                <span className="truncate text-2xs text-dark-500 light:text-champagne-600">
-                  {s.label}
-                </span>
-              </div>
-            </div>
-          ))}
-        </div>
-
-        <h1 className="shrink-0 text-lg font-bold tracking-tight text-dark-50 light:text-champagne-900 sm:text-xl 2xl:text-2xl">
-          {t('admin.panel.title')}
-        </h1>
-        <div className="scrollbar-hide min-h-0 flex-1 overflow-auto pb-4">
-          <div
-            className={cn(
-              'admin-sections grid grid-cols-1 gap-3 sm:grid-cols-2 2xl:gap-5',
-              visibleSections.length === 4 ? 'xl:grid-cols-4' : 'xl:grid-cols-3',
-            )}
-          >
-            {visibleSections.map((section, i) => <GlassCard key={section.id} section={section} index={i} />)}
+    <div className="admin-hub" style={{
+      paddingTop: safeTop > 0 ? safeTop : 'env(safe-area-inset-top, 0px)',
+      paddingBottom: safeBottom > 0 ? safeBottom : 'env(safe-area-inset-bottom, 0px)',
+    }}>
+      <h1>{t('admin.panel.title')}</h1>
+      <StatsBar systemInfo={systemInfo} dashboardStats={dashboardStats} loading={loading} />
+      <div className="admin-sections">
+        {columns.map((column, i) => (
+          <div className="admin-column" key={i}>
+            {column.map((section) => <SectionLinks key={section.id} section={section} />)}
           </div>
-        </div>
+        ))}
       </div>
     </div>
   );

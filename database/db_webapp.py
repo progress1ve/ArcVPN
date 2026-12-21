@@ -653,6 +653,22 @@ def get_subscription_device_limit(sub_id: str, default: int = 2) -> int:
         return max(1, int(row["device_limit"])) if row else max(2, int(default))
 
 
+def get_device_usage(telegram_id: int) -> Optional[tuple[int, int]]:
+    """Count the devices shown by /api/devices, including offline devices."""
+    with get_db() as conn:
+        row = conn.execute(
+            """SELECT COUNT(d.id) AS used, COALESCE(u.device_limit, 2) AS device_limit
+               FROM users u
+               LEFT JOIN user_devices d ON d.user_id = u.id AND COALESCE(d.is_active, 1) = 1
+               WHERE u.telegram_id = ?
+               GROUP BY u.id""",
+            (telegram_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        return int(row["used"]), max(1, int(row["device_limit"] or 2))
+
+
 def get_user_devices(telegram_id: int) -> List[Dict[str, Any]]:
     with get_db() as conn:
         rows = conn.execute(

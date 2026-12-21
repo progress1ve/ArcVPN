@@ -7,7 +7,6 @@ import { ThemeColorsProvider } from '@/providers/ThemeColorsProvider';
 import { WebSocketProvider } from '@/providers/WebSocketProvider';
 import { ToastProvider } from '@/components/Toast';
 import { TooltipProvider } from '@/components/primitives/Tooltip';
-import { BackgroundHost } from '@/components/backgrounds/BackgroundHost';
 import Layout from '@/components/layout/Layout';
 import AdminPanel from '@/pages/AdminPanel';
 import AdminDashboard from '@/pages/AdminDashboard';
@@ -171,7 +170,6 @@ function Unavailable() {
 function AdminRoutes() {
   return (
     <>
-      <BackgroundHost />
       <Layout>
         <Routes>
           <Route path="/admin" element={<AdminPanel />} />

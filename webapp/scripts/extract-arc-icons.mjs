@@ -4,21 +4,29 @@ const collection = JSON.parse(
   readFileSync(new URL('../node_modules/@iconify-json/fluent/icons.json', import.meta.url), 'utf8'),
 )
 
+// The cabinet's original radio glyph is shared by the two legacy indicators.
+const radio = {"body": "<path fill=\"currentColor\" d=\"M12 10.25a1.75 1.75 0 1 1 0 3.5a1.75 1.75 0 0 1 0-3.5m-.75 4.94v5.06a.75.75 0 0 0 1.5 0v-5.06a3.25 3.25 0 1 0-1.5 0M7.4 7.4a.75.75 0 0 1 0 1.06a5 5 0 0 0 0 7.08a.75.75 0 1 1-1.06 1.06a6.5 6.5 0 0 1 0-9.2a.75.75 0 0 1 1.06 0m9.2 0a.75.75 0 0 1 1.06 0a6.5 6.5 0 0 1 0 9.2a.75.75 0 1 1-1.06-1.06a5 5 0 0 0 0-7.08a.75.75 0 0 1 0-1.06M4.57 4.57a.75.75 0 0 1 0 1.06a9 9 0 0 0 0 12.74a.75.75 0 1 1-1.06 1.06a10.5 10.5 0 0 1 0-14.86a.75.75 0 0 1 1.06 0m14.86 0a.75.75 0 0 1 1.06 0a10.5 10.5 0 0 1 0 14.86a.75.75 0 1 1-1.06-1.06a9 9 0 0 0 0-12.74a.75.75 0 0 1 0-1.06\"/>", "width": 24, "height": 24}
+
 const selected = {
+  qr: 'qr-code-24-regular',
   home: 'home-24-regular',
   homeActive: 'home-24-filled',
   gift: 'gift-24-regular',
   giftActive: 'gift-24-filled',
   headset: 'headset-24-regular',
   headsetActive: 'headset-24-filled',
+  options: 'options-24-filled',
+  trend: 'data-trending-24-regular',
+  confirm: 'checkmark-circle-24-filled',
+  add: 'add-24-regular',
   settings: 'settings-24-regular',
   settingsActive: 'settings-24-filled',
   wallet: 'wallet-24-regular',
   download: 'arrow-download-24-regular',
   phone: 'phone-24-regular',
   pulse: 'pulse-24-regular',
-  signal: 'wifi-4-24-regular',
-  lte: 'cellular-data-4-24-regular',
+  signal: radio,
+  lte: radio,
   arrow: 'arrow-right-24-regular',
   external: 'arrow-up-right-24-regular',
   back: 'arrow-left-24-regular',
@@ -47,7 +55,7 @@ const selected = {
 
 const icons = Object.fromEntries(
   Object.entries(selected).map(([alias, name]) => {
-    const icon = collection.icons[name]
+    const icon = typeof name === 'string' ? collection.icons[name] : name
     if (!icon) throw new Error(`Fluent icon not found: ${name}`)
     return [alias, icon]
   }),

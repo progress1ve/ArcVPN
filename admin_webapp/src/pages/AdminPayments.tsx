@@ -176,9 +176,9 @@ export default function AdminPayments() {
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <SectionHeading title={t('admin.payments.title')} description={t('admin.payments.description')} onBack={capabilities.hasBackButton?undefined:()=>navigate('/admin')}/>
-        <button onClick={() => refetch()} className="btn-secondary flex items-center gap-2">
+        <button onClick={() => refetch()} className="admin-refresh" aria-label={t('common.refresh')}>
           <RefreshIcon className="h-4 w-4" />
-          {t('common.refresh')}
+          <span>{t('common.refresh')}</span>
         </button>
       </div>
 
@@ -225,7 +225,8 @@ export default function AdminPayments() {
             <button
               key={option.value}
               onClick={() => setStatusFilter(option.value)}
-              className={`rounded-lg px-3 py-1.5 text-sm transition-all ${
+              aria-pressed={statusFilter === option.value}
+              className={`admin-filter rounded-lg px-3 py-1.5 text-sm transition-all ${
                 statusFilter === option.value
                   ? 'bg-accent-500 text-on-accent'
                   : 'bg-dark-800 text-dark-300 hover:bg-dark-700'
@@ -242,7 +243,8 @@ export default function AdminPayments() {
             <button
               key={option.value}
               onClick={() => handlePeriodChange(option.value)}
-              className={`rounded-lg px-3 py-1.5 text-sm transition-all ${
+              aria-pressed={periodFilter === option.value}
+              className={`admin-filter rounded-lg px-3 py-1.5 text-sm transition-all ${
                 periodFilter === option.value
                   ? 'bg-accent-500 text-on-accent'
                   : 'bg-dark-800 text-dark-300 hover:bg-dark-700'
@@ -253,7 +255,8 @@ export default function AdminPayments() {
           ))}
           <button
             onClick={() => handlePeriodChange('custom')}
-            className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm transition-all ${
+            aria-pressed={periodFilter === 'custom'}
+            className={`admin-filter flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm transition-all ${
               periodFilter === 'custom'
                 ? 'bg-accent-500 text-on-accent'
                 : 'bg-dark-800 text-dark-300 hover:bg-dark-700'

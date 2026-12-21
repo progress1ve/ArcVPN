@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import { useLocation, Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import { motion } from 'framer-motion';
+import { motion, useReducedMotion } from 'framer-motion';
+import { Home24Regular, ChartMultiple24Regular, People24Regular, Payment24Regular, Headset24Regular } from '@fluentui/react-icons';
+import { usePermissionStore } from '@/store/permissions';
 
 import { useAuthStore } from '@/store/auth';
 import { useHaptic } from '@/platform';
@@ -104,10 +106,19 @@ export function AppShell({ children }: AppShellProps) {
     { path: '/info', label: t('nav.info'), icon: InfoIcon },
     { path: '/profile', label: t('nav.profile'), icon: UserIcon },
   ];
-  const desktopNav = location.pathname.startsWith('/admin') ? [] : customerDesktopNav;
+  const adminPage = location.pathname.startsWith('/admin');
+  const hasPermission = usePermissionStore((state) => state.hasPermission);
+  const reduceMotion = useReducedMotion();
+  const desktopNav = adminPage ? [
+    { path: '/admin', label: 'Главная', icon: Home24Regular, permission: '' },
+    { path: '/admin/dashboard', label: 'Статистика', icon: ChartMultiple24Regular, permission: 'stats:read' },
+    { path: '/admin/users', label: 'Пользователи', icon: People24Regular, permission: 'users:read' },
+    { path: '/admin/payments', label: 'Платежи', icon: Payment24Regular, permission: 'payments:read' },
+    { path: '/admin/tickets', label: 'Тикеты', icon: Headset24Regular, permission: 'tickets:read' },
+  ].filter((item) => !item.permission || hasPermission(item.permission)) : customerDesktopNav;
 
   const isActive = (path: string) => {
-    if (path === '/') return location.pathname === '/';
+    if (path === '/' || path === '/admin') return location.pathname === path;
     return location.pathname.startsWith(path);
   };
 
@@ -121,24 +132,18 @@ export function AppShell({ children }: AppShellProps) {
     path: string,
     label: string,
     Icon: React.ComponentType<{ className?: string }>,
-    admin = false,
   ) => {
-    const active = admin ? location.pathname.startsWith('/admin') : isActive(path);
+    const active = isActive(path);
     return (
       <Link
         key={path}
         to={path}
         onClick={handleNavClick}
         aria-label={label}
+        aria-current={active ? 'page' : undefined}
         className={cn(
           'relative flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-medium transition-colors duration-200',
-          active
-            ? admin
-              ? 'text-accent-300'
-              : 'text-dark-50'
-            : admin
-              ? 'text-accent-500 hover:bg-accent-500/10 hover:text-accent-300'
-              : 'text-dark-400 hover:bg-dark-800/60 hover:text-dark-100',
+          active ? 'text-dark-50' : 'text-dark-400 hover:bg-dark-800/60 hover:text-dark-100',
         )}
       >
         {active && (
@@ -147,11 +152,9 @@ export function AppShell({ children }: AppShellProps) {
             className={cn(
               // Подсветка-пилюля активного пункта — «приподнята» над треком капсулы
               'absolute inset-0 rounded-full shadow-sm',
-              admin
-                ? 'bg-accent-500/15 ring-1 ring-accent-500/20'
-                : 'bg-dark-700/80 ring-1 ring-dark-600/40',
+              adminPage ? 'admin-nav-highlight' : 'bg-dark-700/80 ring-1 ring-dark-600/40',
             )}
-            transition={{ type: 'spring', stiffness: 500, damping: 35 }}
+            transition={reduceMotion ? { duration: 0 } : { type: 'spring', stiffness: 500, damping: 35 }}
           />
         )}
         <Icon className="relative h-4 w-4 shrink-0" />
@@ -218,7 +221,10 @@ export function AppShell({ children }: AppShellProps) {
               всегда, без скролла/сжатия/сворачивания. Центрируется средней
               колонкой grid (justify-self-center), а не auto-margin'ами. */}
           {desktopNav.length > 0 ? (
-            <nav className="flex items-center gap-0.5 justify-self-center rounded-full border border-dark-800/70 bg-dark-900/50 p-1 shadow-sm backdrop-blur-sm">
+            <nav
+              className={adminPage ? 'admin-navigation' : 'flex items-center gap-0.5 justify-self-center rounded-full border border-dark-800/70 bg-dark-900/50 p-1 shadow-sm backdrop-blur-sm'}
+              aria-label={adminPage ? 'Разделы панели' : undefined}
+            >
               {desktopNav.map((item) => renderNavLink(item.path, item.label, item.icon))}
             </nav>
           ) : <div />}
@@ -274,7 +280,7 @@ export function AppShell({ children }: AppShellProps) {
       />
 
       {/* Desktop spacer */}
-      <div className="hidden h-14 lg:block" />
+      <div className={adminPage ? 'hidden h-20 lg:block' : 'hidden h-14 lg:block'} />
 
       {/* Mobile spacer */}
       <div className="lg:hidden" style={{ height: headerHeight }} />
@@ -283,7 +289,7 @@ export function AppShell({ children }: AppShellProps) {
       {/* Боковые отступы не меньше вырезов (альбомная ориентация iPhone); снизу —
           просвет под панелью: фиксированные 112px в standalone iOS не хватало,
           и низ контента уходил под неё. */}
-      <main className={cn(location.pathname.startsWith('/admin') && '2xl:max-w-[2000px]', "mx-auto max-w-6xl py-6 pb-[calc(var(--mobile-nav-clearance)+0.5rem)] pl-[max(1rem,env(safe-area-inset-left,0px))] pr-[max(1rem,env(safe-area-inset-right,0px))] lg:px-6 lg:pb-8")}>
+      <main className={cn(adminPage && 'admin-workspace 2xl:max-w-[2000px]', "mx-auto max-w-6xl py-6 pb-[calc(var(--mobile-nav-clearance)+0.5rem)] pl-[max(1rem,env(safe-area-inset-left,0px))] pr-[max(1rem,env(safe-area-inset-right,0px))] lg:px-6 lg:pb-8")}>
         {children}
       </main>
 

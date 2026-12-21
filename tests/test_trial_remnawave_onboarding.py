@@ -160,7 +160,8 @@ def test_trial_discount_button_opens_unrestricted_catalog(monkeypatch):
     monkeypatch.setattr(db_first_purchase_discount, "get_first_purchase_discount_offer", lambda *args, **kwargs: offer)
     delivered = []
 
-    async def send(message, text, reply_markup):
+    async def send(message, text, reply_markup, photo):
+        assert photo.path.name == "arc-payment-v3.png"
         delivered.append((text, reply_markup))
 
     monkeypatch.setattr(payment_flow_ui, "safe_edit_or_send", send)
@@ -185,3 +186,46 @@ def test_tariff_catalog_always_contains_structured_products():
     assert "45 ГБ LTE" in text
     assert "115 ГБ обхода" in text
     assert "8 устройств" in text
+
+def test_start_devices_match_active_slots(monkeypatch):
+    from database import db_webapp
+    from bot.handlers.user.start import build_fallback_home_text
+
+    con = sqlite3.connect(":memory:")
+    con.row_factory = sqlite3.Row
+    con.executescript("""
+        CREATE TABLE users (id INTEGER, telegram_id INTEGER, device_limit INTEGER);
+        CREATE TABLE user_devices (id INTEGER, user_id INTEGER, is_active INTEGER);
+        INSERT INTO users VALUES (1, 123, 8), (2, 234, NULL), (3, 345, 3);
+        INSERT INTO user_devices VALUES (1,1,1),(2,1,NULL),(3,1,0),(4,2,1);
+    """)
+
+    @contextmanager
+    def connection():
+        yield con
+
+    monkeypatch.setattr(db_webapp, "get_db", connection)
+    assert db_webapp.get_device_usage(123) == (2, 8)
+    assert db_webapp.get_device_usage(234) == (1, 2)
+    assert db_webapp.get_device_usage(345) == (0, 3)
+    assert db_webapp.get_device_usage(456) is None
+    user = {"telegram_id": 123}
+    text = build_fallback_home_text(user, {"is_active": True, "lte_quota_gb": 5})
+    trial = trial_welcome_text(user, {"trial_days": 7, "trial_traffic_gb": 5})
+    for content in [text, trial]:
+        assert "Подключено устройств: <b>2 из 8</b>" in content
+        assert "Основной трафик" not in content
+    assert "5.0 ГБ" in text
+    assert "5 ГБ" in trial
+    assert "Подключено устройств" not in build_fallback_home_text(user, None)
+    con.close()
+    assert "Подключено устройств: <b>—</b>" in build_fallback_home_text(user, {"is_active": True})
+
+
+def test_telegram_covers_keep_long_messages_readable():
+    from bot.handlers.user.start import _cabinet_banner
+    from bot.utils.payment_flow_ui import payment_cover
+
+    assert _cabinet_banner().path.name == "arc-cabinet-v8.png"
+    assert payment_cover("Оплата").path.name == "arc-payment-v3.png"
+    assert payment_cover("а" * 1025) is None

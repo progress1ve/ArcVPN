@@ -13,10 +13,13 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   RefreshIcon,
-  UsersIcon,
-  SubscriptionIcon,
-  UserPlusIcon,
 } from '@/components/icons';
+import {
+  People24Regular as UsersIcon,
+  CheckmarkCircle24Regular as SubscriptionIcon,
+  PersonAdd24Regular as UserPlusIcon,
+  PersonAvailable24Regular,
+} from '@fluentui/react-icons';
 
 function StatusBadge({ status }: { status: string }) {
   const styles: Record<string, string> = {
@@ -45,8 +48,16 @@ function UserRow({ user, onClick, formatAmount }: UserRowProps) {
   const { t } = useTranslation();
   return (
     <div
+      role="button"
+      tabIndex={0}
+      onKeyDown={(event) => {
+        if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+          event.preventDefault();
+          onClick();
+        }
+      }}
       onClick={onClick}
-      className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition-all hover:bg-dark-800 sm:items-center sm:gap-4 sm:p-4 ${user.lte_online ? 'border-accent-500/50 bg-accent-500/10' : 'border-dark-700 bg-dark-800/50 hover:border-dark-600'}`}
+      className={`admin-person flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition-colors hover:bg-dark-800 sm:items-center sm:gap-4 sm:p-4 ${user.lte_online ? 'border-accent-500/50 bg-accent-500/10' : 'border-dark-700 bg-dark-800/50 hover:border-dark-600'}`}
     >
       {/* Avatar */}
       <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-accent-500 to-accent-700 text-sm font-medium text-white sm:text-base">
@@ -183,13 +194,14 @@ export default function AdminUsers() {
   const currentPage = Math.floor(offset / limit) + 1;
 
   return (
-    <div className="animate-fade-in">
+    <div className="admin-people animate-fade-in">
       {/* Header */}
       <div className="mb-6 flex items-center justify-between">
         <div className="flex items-center gap-3">
           {/* Show back button only on web, not in Telegram Mini App */}
           {!capabilities.hasBackButton && (
             <button
+              aria-label="В панель администратора"
               onClick={() => navigate('/admin')}
               className="flex h-10 w-10 items-center justify-center rounded-xl border border-dark-700 bg-dark-800 transition-colors hover:border-dark-600"
             >
@@ -202,6 +214,7 @@ export default function AdminUsers() {
           </div>
         </div>
         <button
+          aria-label="Обновить список"
           onClick={() => {
             usersQuery.refetch();
             statsQuery.refetch();
@@ -212,11 +225,11 @@ export default function AdminUsers() {
         </button>
       </div>
 
-      <button onClick={() => navigate('/admin/friend-subscriptions')} className="mb-6 flex items-center gap-2 rounded-xl border border-dark-700 bg-dark-800 px-4 py-3 text-dark-100"><UserPlusIcon /> Доступ для друзей</button>
+      <button onClick={() => navigate('/admin/friend-subscriptions')} className="admin-friends"><UserPlusIcon /> Доступ для друзей</button>
 
       {/* Stats */}
       {stats && (
-        <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3">
+        <div className="admin-user-stats mb-6 grid grid-cols-3 gap-2 sm:gap-3">
           <StatCard
             label={t('admin.users.stats.total')}
             value={stats.total_users}
@@ -224,7 +237,7 @@ export default function AdminUsers() {
             tone="accent"
           />
           <StatCard
-            label="Действующих подписок"
+            label="С подпиской"
             value={stats.users_with_active_subscription}
             icon={<SubscriptionIcon className="h-5 w-5" />}
             tone="accent"
@@ -232,8 +245,8 @@ export default function AdminUsers() {
           <StatCard
             label="Сейчас онлайн"
             value={stats.active_today}
-            icon={<UserPlusIcon className="h-5 w-5" />}
-            tone="warning"
+            icon={<PersonAvailable24Regular className="h-5 w-5" />}
+            tone="neutral"
           />
         </div>
       )}
@@ -251,6 +264,7 @@ export default function AdminUsers() {
                   setSearch(e.target.value);
                   setOffset(0);
                 }}
+                aria-label={t('admin.users.search')}
                 placeholder={t('admin.users.search')}
                 className="w-full rounded-xl border border-dark-700 bg-dark-800 py-2 pl-10 pr-4 text-dark-100 placeholder-dark-500 focus:border-dark-600 focus:outline-none"
               />
@@ -263,6 +277,7 @@ export default function AdminUsers() {
         {/* Filters row */}
         <div className="flex flex-col gap-3 sm:flex-row">
           <select
+            aria-label="Статус подписки"
             value={statusFilter}
             onChange={(e) => {
               setStatusFilter(e.target.value);
@@ -280,6 +295,7 @@ export default function AdminUsers() {
             <option value="inactive">Неактивные</option>
           </select>
           <select
+            aria-label="Сортировка пользователей"
             value={sortBy}
             onChange={(e) => {
               setSortBy(e.target.value);
