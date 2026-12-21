@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { haptic, tg } from '../lib/telegram'
 import { api } from './lib/api'
-import { saveSession } from './lib/format'
 import { useSession, type Session } from './hooks/useSession'
 import { usePayment } from './hooks/usePayment'
-import { useNavigation } from './hooks/useNavigation'
+import { isPurchasePage, useNavigation } from './hooks/useNavigation'
 import { CabinetContext } from './hooks/useCabinet'
 import { Brand, Problem } from './components/Controls'
 import { LiquidNav } from './components/LiquidNav'
 import { PaymentMethodSheet } from './components/PaymentMethodSheet'
 import { PaymentResultSheet } from './components/PaymentResultSheet'
 import { HomeScreen } from './screens/HomeScreen'
+import { AccessScreen } from './screens/AccessScreen'
 import { LoginScreen } from './screens/LoginScreen'
 import { ProfileScreen } from './screens/ProfileScreen'
 import { AddonsScreen, PurchaseScreen } from './screens/PurchaseScreen'
@@ -21,26 +21,18 @@ import { ReferralScreen } from './screens/ReferralScreen'
 import { SupportScreen } from './screens/SupportScreen'
 import { ChatScreen } from './screens/ChatScreen'
 
-const trialKey = 'arcvpn-paid-trial-dismissed'
-function trialDismissed() {
-  try {
-    return localStorage.getItem(trialKey) === '1'
-  } catch {
-    return false
-  }
-}
-
 function AccountCabinet({ session }: { session: Session }) {
   const { account, status, refresh } = session
-  const nav = useNavigation()
+  const purchaseOnly = !session.access.active
+  const nav = useNavigation(purchaseOnly)
   const payment = usePayment(status!.telegram_id, refresh)
   const [notice, setNotice] = useState('')
   const [draft, setDraft] = useState('')
   const timer = useRef<number>(undefined)
-  const [trialHidden, setTrialHidden] = useState(trialDismissed)
-  const [activating, setActivating] = useState(false)
-  const [failed, setFailed] = useState(false)
-  const attempted = useRef(false)
+  const [trialOpen, setTrialOpen] = useState(false)
+  const [freeDay, setFreeDay] = useState<'idle' | 'starting' | 'checking' | 'failed'>('idle')
+  const activating = freeDay === 'starting'
+  const failed = freeDay === 'failed'
   const methods = session.catalog?.payment_methods
   const trialAvailable = methods?.sbp && account?.trial_methods?.sbp
   const canTrial =
@@ -48,8 +40,8 @@ function AccountCabinet({ session }: { session: Session }) {
     account?.identity_source === 'email' &&
     account.trial_offer &&
     account.trial_offer.renewal_amount_rub &&
-    ['available', 'pending', 'created', 'canceled', 'failed'].includes(account.paid_trial_offer || '')
-  const canActivate = account?.free_trial_available && !payment.order && !activating
+    ['available', 'canceled', 'failed'].includes(account.paid_trial_offer || '')
+  const canActivate = purchaseOnly && account?.free_trial_available && !payment.order && freeDay === 'idle'
   const toast = useCallback((message: string) => {
     clearTimeout(timer.current)
     setNotice(message)
@@ -80,31 +72,52 @@ function AccountCabinet({ session }: { session: Session }) {
   }
 
   const activate = useCallback(async () => {
-    attempted.current = true
-    setActivating(true)
-    setFailed(false)
+    setFreeDay('starting')
     try {
       await api.freeTrial()
-      setTrialHidden(true)
+      setFreeDay('checking')
       await refresh()
-      toast('Бесплатный день активирован')
     } catch {
-      setFailed(true)
-    } finally {
-      setActivating(false)
+      setFreeDay('failed')
     }
-  }, [refresh, toast])
+  }, [refresh])
 
   useEffect(() => {
-    if (canActivate && !attempted.current) void activate()
+    if (canActivate) void activate()
   }, [activate, canActivate])
 
-  const hideTrial = () => {
-    setTrialHidden(true)
-    saveSession(trialKey, 1)
-  }
+  useEffect(() => {
+    if (purchaseOnly) return
+    if (freeDay === 'checking') toast('Бесплатный день активирован')
+    if (freeDay !== 'idle') setFreeDay('idle')
+  }, [purchaseOnly, freeDay, toast])
+
+  const showTrial =
+    canTrial && !failed && !activating && !account.free_trial_available && !payment.order
+      ? () => setTrialOpen(true)
+      : undefined
+  const pendingTrial = ['pending', 'created'].includes(account?.paid_trial_offer || '')
+  const accessPage =
+    purchaseOnly &&
+    (!isPurchasePage(nav.page) ||
+      canActivate ||
+      freeDay !== 'idle' ||
+      pendingTrial ||
+      payment.state === 'success' ||
+      payment.state === 'review')
 
   function screen() {
+    if (accessPage) {
+      return (
+        <AccessScreen
+          activating={activating || Boolean(canActivate)}
+          checkingDay={freeDay === 'checking'}
+          pendingTrial={pendingTrial}
+          retryFree={failed ? activate : undefined}
+          showTrial={showTrial}
+        />
+      )
+    }
     switch (nav.page) {
       case 'custom-tariff':
       case 'tariffs':
@@ -132,41 +145,23 @@ function AccountCabinet({ session }: { session: Session }) {
       case 'profile':
         return <ProfileScreen />
       default:
-        return (
-          <HomeScreen
-            freeBusy={activating}
-            retryFree={failed ? activate : undefined}
-            showTrial={
-              canTrial && !failed && !activating
-                ? () => {
-                    setTrialHidden(false)
-                    saveSession(trialKey, null)
-                  }
-                : undefined
-            }
-          />
-        )
+        return <HomeScreen showTrial={showTrial} />
     }
   }
 
-  const page = nav.page === 'custom-tariff' ? 'tariffs' : (nav.page ?? nav.tab)
+  const page = accessPage ? 'access' : nav.page === 'custom-tariff' ? 'tariffs' : (nav.page ?? nav.tab)
   return (
     <CabinetContext.Provider value={{ session, nav, payment, toast, copy }}>
-      <main className={'arc-page page-' + page + (nav.page ? ' inner' : '')} key={page}>
+      <main className={'arc-page page-' + page + (nav.page && !accessPage ? ' inner' : '')} key={page}>
         {screen()}
       </main>
-      {!nav.page && <LiquidNav value={nav.tab} change={nav.switchTab} />}
-      {canTrial &&
-        !trialHidden &&
-        !failed &&
-        !activating &&
-        !account.free_trial_available &&
-        !payment.order &&
-        !nav.page &&
-        nav.tab === 'home' &&
-        account.trial_offer && (
-          <PaymentMethodSheet order={{ kind: 'trial', trial: account.trial_offer }} close={hideTrial} />
-        )}
+      {!purchaseOnly && !nav.page && <LiquidNav value={nav.tab} change={nav.switchTab} />}
+      {trialOpen && showTrial && account?.trial_offer && (
+        <PaymentMethodSheet
+          order={{ kind: 'trial', trial: account.trial_offer }}
+          close={() => setTrialOpen(false)}
+        />
+      )}
       <PaymentResultSheet />
       {notice && (
         <div role="status" className="arc-toast">

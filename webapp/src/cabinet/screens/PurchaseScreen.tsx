@@ -94,8 +94,8 @@ function Purchase({ account, catalog, custom }: { account: Account; catalog: Cat
   const reminder = account.trial_pre_expiry_offer
   const early = Boolean(discount?.active && discount.early_schedule)
   const restricted = offer.restricted && !early
-  const [product, setProduct] = useState<Product>(entry.product)
-  const [period, setPeriod] = useState(entry.months)
+  const [product, setProduct] = useState<Product>(nav.startPlan?.product_code ?? entry.product)
+  const [period, setPeriod] = useState(nav.startPlan?.period_months ?? entry.months)
   const [devices, setDevices] = useState(entry.devices)
   const [lte, setLte] = useState(quotas.includes(entry.lte) ? entry.lte : 45)
   const [sheet, setSheet] = useState(false)
@@ -140,7 +140,7 @@ function Purchase({ account, catalog, custom }: { account: Account; catalog: Cat
   const action = () => (payment.awaiting ? payment.show() : setSheet(true))
   const choices = (Object.keys(products) as Product[]).map((key) => [key, products[key]] as const)
   return (
-    <section className="arc-purchase">
+    <section className={session.access.active ? 'arc-purchase' : 'arc-purchase access-purchase'}>
       <Header>{custom ? 'Свой тариф' : 'Подписка'}</Header>
       {ineligible ? (
         <div className="arc-card offer-blocked" data-testid="trial-pre-expiry-unavailable">

@@ -5,7 +5,7 @@ import { Button } from './Controls'
 import { Sheet } from './Sheet'
 
 export function PaymentResultSheet() {
-  const { payment, nav } = useCabinet()
+  const { payment, nav, session } = useCabinet()
   const { state, order, hide, checking } = payment
   if (!order || !payment.visible) return null
   const success =
@@ -35,6 +35,8 @@ export function PaymentResultSheet() {
     ],
   } as const satisfies Record<string, readonly [string, string, typeof Check]>
   const [title, description, Icon] = states[state]
+  const active = session.access.active
+  const support = session.status?.links?.support_url
   const close = () => {
     hide()
     if (state === 'success') nav.switchTab('home')
@@ -45,9 +47,11 @@ export function PaymentResultSheet() {
         <Icon width={32} height={32} />
       </div>
       <p role="status">
-        {state === 'awaiting' && payment.processing
-          ? 'Банк обрабатывает платёж. Мы проверим активацию автоматически. Повторно платить не нужно.'
-          : description}
+        {state === 'success' && !active
+          ? 'Оплата получена. Проверяем активацию подписки.'
+          : state === 'awaiting' && payment.processing
+            ? 'Банк обрабатывает платёж. Мы проверим активацию автоматически. Повторно платить не нужно.'
+            : description}
       </p>
       {state === 'awaiting' && (
         <>
@@ -60,7 +64,7 @@ export function PaymentResultSheet() {
           </Button>
         </>
       )}
-      {state === 'success' && order.kind !== 'addon' && (
+      {state === 'success' && active && order.kind !== 'addon' && (
         <Button
           onClick={() => {
             close()
@@ -70,7 +74,12 @@ export function PaymentResultSheet() {
           Подключить VPN
         </Button>
       )}
-      {(state === 'review' || state === 'missing') && (
+      {(state === 'review' || state === 'missing') && !active && support?.startsWith('https://') && (
+        <a className="arc-btn primary" href={support} target="_blank" rel="noopener">
+          Помощь с оплатой
+        </a>
+      )}
+      {(state === 'review' || state === 'missing') && active && (
         <Button
           onClick={() => {
             hide()
@@ -93,7 +102,7 @@ export function PaymentResultSheet() {
         </Button>
       )}
       <Button variant="secondary" onClick={close}>
-        Вернуться в кабинет
+        {active ? 'Вернуться в кабинет' : 'Закрыть окно'}
       </Button>
     </Sheet>
   )

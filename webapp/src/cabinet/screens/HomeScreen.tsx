@@ -7,18 +7,10 @@ import { Metric, Brand, Button, Problem } from '../components/Controls'
 import { Illustration } from '../components/Illustrations'
 import { dayLabel, money } from '../lib/format'
 
-export function HomeScreen({
-  showTrial,
-  freeBusy,
-  retryFree,
-}: {
-  showTrial?: () => void
-  freeBusy: boolean
-  retryFree?: () => void
-}) {
+export function HomeScreen({ showTrial }: { showTrial?: () => void }) {
   const { session, nav, payment } = useCabinet()
   const { devices, access, account, catalog } = session
-  const { days, date, active, primary } = access
+  const { days, date } = access
   const reminder = account?.trial_pre_expiry_offer
   const discount = account?.first_purchase_discount_offer
   const plan = catalog?.tariffs.find((p) => p.product_code === 'standard' && p.period_months === 1)
@@ -42,17 +34,11 @@ export function HomeScreen({
     <section className="arc-home" aria-label="Главная">
       <Brand />
       <div className="home-status">
-        {active ? (
-          <>
-            <p className="status-label">Осталось</p>
-            <h1 className="count">
-              <span>{days}</span> {daysWord(days)}
-            </h1>
-          </>
-        ) : (
-          <h1>{primary ? 'Подписка не активна' : 'Нет активной подписки'}</h1>
-        )}
-        <p>{date ? (active ? 'до ' : 'Закончилась ') + date : 'Оформите подписку, чтобы подключиться'}</p>
+        <p className="status-label">Осталось</p>
+        <h1 className="count">
+          <span>{days}</span> {daysWord(days)}
+        </h1>
+        {date && <p>до {date}</p>}
       </div>
       <div className="arc-pair home-stats">
         <button onClick={() => nav.open('devices')}>
@@ -65,7 +51,7 @@ export function HomeScreen({
             <small className="short-label">Устройства</small>
           </span>
         </button>
-        <button onClick={() => nav.open(active ? 'addons' : 'tariffs')}>
+        <button onClick={() => nav.open('addons')}>
           <Signal width={22} height={22} />
           <span>
             <strong>
@@ -76,11 +62,9 @@ export function HomeScreen({
           </span>
         </button>
       </div>
-      {freeBusy && <p role="status">Активируем бесплатный день…</p>}
-      {retryFree && <Problem retry={retryFree}>Не удалось активировать бесплатный день.</Problem>}
       <div className="arc-actions">
         <Button icon={Wallet} onClick={() => nav.open('tariffs')}>
-          {active ? 'Продлить подписку' : 'Оформить подписку'}
+          Продлить подписку
         </Button>
         <Button icon={Power} variant="secondary" onClick={() => nav.open('connect')}>
           Подключить VPN
@@ -113,12 +97,15 @@ export function HomeScreen({
         </button>
       )}
       {showTrial && trial && !payment.awaiting && (
-        <button className="offer" onClick={showTrial}>
+        <button className="offer trial-extension" onClick={showTrial}>
           <span>
             <strong>
               Ещё {dayLabel(trial.paid_days)} за {money(trial.paid_amount_rub * 100)}
             </strong>
-            <small>Стандарт с автопродлением</small>
+            <small>
+              Затем {money(Number(trial.renewal_amount_rub) * 100)} каждые{' '}
+              {dayLabel(trial.renewal_period_days)} с автопродлением
+            </small>
           </span>
           <CaretRight />
         </button>

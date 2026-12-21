@@ -5,25 +5,19 @@ import {
   CaretRight,
   Renewal,
   FileText,
-  SignOut,
   EnvelopeSimple,
   Devices,
   PaperPlaneTilt,
 } from '../components/Icons'
 import { getUser, tg } from '../../lib/telegram'
 import { useCabinet } from '../hooks/useCabinet'
-import { pendingKey } from '../hooks/usePayment'
-import { api } from '../lib/api'
-import { dayLabel, saveSession } from '../lib/format'
+import { dayLabel } from '../lib/format'
 import { Metric, Row, Problem } from '../components/Controls'
-import { Confirm } from '../components/Sheet'
+import { Logout } from '../components/Logout'
 
 export function ProfileScreen() {
   const { session, nav } = useCabinet()
   const { account, billing, devices, access, referral } = session
-  const [logout, setLogout] = useState(false)
-  const [working, setWorking] = useState(false)
-  const [error, setError] = useState('')
   const [failedPhoto, setFailedPhoto] = useState(false)
   const user = getUser()
   const bonusDays = referral?.earned_days
@@ -44,19 +38,6 @@ export function ProfileScreen() {
   const elapsed = Math.floor(Date.now() / 86400000) - Math.floor(created / 86400000)
   const showAge = Boolean(joined && elapsed >= 0)
   const tariffs = () => nav.open('tariffs')
-  async function signOut() {
-    setWorking(true)
-    try {
-      await api.logout()
-      for (const key of [pendingKey, 'arcvpn-email-flow', 'arcvpn-paid-trial-dismissed'])
-        saveSession(key, null)
-      location.assign('/app')
-    } catch {
-      setError('Не удалось выйти. Повторите попытку.')
-      setWorking(false)
-    }
-  }
-
   return (
     <section className="arc-profile" aria-label="Профиль">
       <div className="profile-overview">
@@ -177,24 +158,8 @@ export function ProfileScreen() {
             />
           </div>
         </section>
-        {!tg?.initData && (
-          <button type="button" className="logout" onClick={() => setLogout(true)}>
-            <SignOut width={20} height={20} /> Выйти из аккаунта
-          </button>
-        )}
+        <Logout />
       </div>
-      {logout && (
-        <Confirm
-          close={() => setLogout(false)}
-          confirm={signOut}
-          busy={working}
-          title="Выйти из аккаунта?"
-          text="Сеанс в этом браузере завершится. Подписка и подключённые устройства сохранятся."
-          action="Выйти"
-          danger
-          error={error}
-        />
-      )}
     </section>
   )
 }

@@ -5,6 +5,7 @@ import type { Account, ApiFailure, Billing, Catalog, Devices, Referral, Status }
 
 type Snapshot = {
   account?: Account
+  missingAccount?: boolean
   devices?: Devices
   referral?: Referral
   catalog?: Catalog
@@ -25,18 +26,28 @@ export function useSession() {
     try {
       const status = await api.status()
       if (current !== generation.current) return
+      if (!Array.isArray(status.keys) || status.keys.some((key) => typeof key?.is_active !== 'boolean')) {
+        throw new Error('Invalid subscription status')
+      }
+      const active = status.keys.some((key) => key.is_active)
       // Do not block opening the cabinet on referral statistics or recurring billing.
-      const extras = Promise.allSettled([api.referral(), api.billing()])
+      const extras = Promise.allSettled([
+        active ? api.referral() : undefined,
+        active ? api.billing() : undefined,
+      ])
       const [account, devices, catalog] = await Promise.allSettled([
         api.account(),
-        api.devices(),
+        active ? api.devices() : undefined,
         api.catalog(),
       ])
       if (current !== generation.current) return
       for (const result of [account, devices, catalog]) {
         if (result.status === 'rejected' && result.reason?.code === 401) throw result.reason
       }
-      const next: Snapshot = { status }
+      const next: Snapshot = {
+        status,
+        missingAccount: account.status === 'rejected' && account.reason?.reason === 'user_not_found',
+      }
       if (account.status === 'fulfilled') next.account = account.value
       if (devices.status === 'fulfilled') next.devices = devices.value
       if (catalog.status === 'fulfilled') next.catalog = catalog.value
@@ -66,6 +77,16 @@ export function useSession() {
       generation.current++
     }
   }, [refresh])
+
+  // A free day can end while the Mini App is still open. Only the server can revoke access.
+  const expiresAt = data.status?.keys.find((key) => key.is_active)?.expires_at_unix
+  useEffect(() => {
+    if (!expiresAt) return
+    const remaining = expiresAt * 1000 - Date.now()
+    if (remaining <= 0 || remaining > 2147482000) return
+    const timer = window.setTimeout(() => void refresh(), remaining + 1000)
+    return () => clearTimeout(timer)
+  }, [expiresAt, refresh])
 
   const refreshAccount = useCallback(async () => {
     const current = generation.current

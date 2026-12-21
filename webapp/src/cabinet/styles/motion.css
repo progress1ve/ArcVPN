@@ -44,7 +44,7 @@
   .method-option:active > svg { transform: translateX(5px); }
 
   .arc:has([data-arrival="launch"])::before { animation: arc-dim .72s ease-out; }
-  .page-home[data-arrival="launch"] { animation: none; }
+  .arc-page[data-arrival="launch"] { animation: none; }
   [data-arrival="launch"] .arc-brand { width: max-content; margin-inline: auto; }
   [data-arrival="launch"] .launch-mark {
     transform-origin: 12.5px 50%;
@@ -52,6 +52,12 @@
   }
   .launch-mark img { animation: arc-mark .43s cubic-bezier(.35,.07,.2,1); }
   .launch-mark span { animation: arc-word .33s .24s cubic-bezier(.32,.08,.28,1) backwards; }
+  [data-arrival="launch"] .access-intro > :not(.access-header) {
+    animation: arc-dim .36s .48s ease-out backwards;
+  }
+  [data-arrival="launch"] .access-intro > .access-hero { animation-delay: .54s; }
+  [data-arrival="launch"] .access-intro > .access-benefits { animation-delay: .60s; }
+  [data-arrival="launch"] .access-intro > .access-cta { animation-delay: .66s; }
   [data-arrival="launch"] .home-status,
   [data-arrival="launch"] .home-stats,
   [data-arrival="launch"] .arc-actions,

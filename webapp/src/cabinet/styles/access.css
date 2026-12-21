@@ -1,0 +1,111 @@
+/* The offer is a complete first screen. The CTA stays inside the scrollable page. */
+.arc .page-access {
+  --top: calc(var(--safe-top) + clamp(14px, 3.6dvh, 38px));
+  --foot: calc(var(--safe-bottom) + 16px);
+  display: flex;
+  flex-direction: column;
+  max-width: 550px;
+}
+.access-header {
+  position: relative;
+  min-height: 44px;
+  display: grid;
+  place-items: center;
+}
+.access-header .logout {
+  position: absolute;
+  right: 0;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  color: var(--sub);
+}
+.access-intro {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--gap);
+}
+.access-heading { text-align: center; padding: clamp(8px,2.4dvh,28px) 0 clamp(12px,2dvh,26px); }
+.arc .access-heading h1 {
+  font-size: clamp(26px,7.7vw,37px);
+  line-height: 1.1;
+  letter-spacing: -.042em;
+  font-weight: 650;
+}
+.access-heading h1 span { color: var(--blue-light); }
+.access-heading p { max-width: 34ch; margin: 11px auto 0; }
+.access-hero, .access-benefits > div {
+  border-radius: 26px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px rgb(191 205 247 / 7%);
+}
+.access-hero {
+  background: radial-gradient(ellipse 66% 80% at 50% 18%, #204790a8, transparent), var(--card);
+  text-align: center;
+  padding: clamp(16px,2.8dvh,27px) 10px 20px;
+}
+.access-hero img {
+  display: block;
+  width: 100%;
+  height: clamp(118px,20dvh,210px);
+  object-fit: contain;
+  margin: 0 auto 13px;
+}
+.arc .access-intro h2 { font-size: clamp(16px,4vw,18px); font-weight: 600; }
+.access-hero p, .access-benefits p { margin-top: 5px; font-size: 13px; line-height: 1.4; }
+.access-hero p { color: #b7c1d6; }
+.access-benefits { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--gap); }
+.access-benefits > div { padding: clamp(14px,4.2vw,20px); }
+.access-benefits svg { margin-bottom: 16px; }
+.access-cta {
+  display: grid;
+  position: sticky;
+  bottom: 0;
+  margin-top: auto;
+  margin-bottom: calc(-1 * var(--foot));
+  padding: 22px 0 var(--foot);
+  gap: 10px;
+  background: linear-gradient(transparent, var(--canvas) 22px);
+}
+.access-cta small { text-align: center; }
+@media (min-height: 476px) {
+  .access-purchase .purchase-confirm {
+    position: sticky;
+    bottom: calc(12px + var(--safe-bottom));
+    z-index: 1;
+    box-shadow: inset 0 1px rgb(255 255 255 / 24%), 0 5px 26px 8px var(--canvas);
+  }
+  .access-purchase button { scroll-margin-block-end: calc(92px + var(--safe-bottom)); }
+}
+.access-state {
+  margin-block: auto;
+  display: grid;
+  gap: 26px;
+  text-align: center;
+}
+.access-state p { margin-top: 10px; }
+.arc-home .trial-extension { background: var(--choice); box-shadow: inset 0 0 0 1px rgb(135 174 255 / 18%); }
+.arc-home .trial-extension strong { color: var(--blue-light); }
+@media (max-width: 359px) {
+  .arc .access-intro h2 { font-size: 15px; }
+  .access-benefits > div { padding: 14px 12px; }
+}
+@media (max-height: 710px) {
+  .arc .page-access { --top: calc(var(--safe-top) + 10px); }
+  .access-intro { gap: 9px; }
+  .access-heading { padding-block: 4px 10px; }
+  .access-hero { padding-block: 14px; }
+  .access-hero img { margin-bottom: 6px; height: 102px; }
+  .access-benefits svg { margin-bottom: 8px; }
+  .access-benefits > div { padding-block: 12px; }
+  .access-cta { padding-top: 14px; }
+}
+@media (max-height: 760px) and (max-width: 470px) {
+  .access-intro:has(.access-cta small) .access-benefits { display: none; }
+}
+@media (max-height: 475px) {
+  .access-cta { position: static; }
+}

@@ -1,5 +1,5 @@
-.arc:has(.page-home) { position: relative; }
-.arc:has(.page-home)::before {
+.arc:has(.page-home, .page-access) { position: relative; }
+.arc:has(.page-home, .page-access)::before {
   content: '';
   position: absolute;
   inset: 0 0 auto;

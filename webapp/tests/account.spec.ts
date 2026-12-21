@@ -61,10 +61,7 @@ test('Отключение продления, подтверждение email,
   expect(data.unauthorized).toBe(true)
 })
 
-test('Профиль без Telegram, длинные значения, просроченный доступ и пустой аккаунт', async ({
-  page,
-  data,
-}) => {
+test('Профиль без Telegram, длинные значения и выход при просроченном доступе', async ({ page, data }) => {
   Object.assign(data.account, {
     telegram_id: 450000012345678,
     username: '',
@@ -74,14 +71,8 @@ test('Профиль без Telegram, длинные значения, прос�
     identity_source: 'email',
   })
   data.status.telegram_id = data.account.telegram_id
-  Object.assign(data.status.keys[0], {
-    is_active: false,
-    expires_at_unix: Math.floor(Date.now() / 1000) - 86400,
-  })
   await page.setViewportSize({ width: 320, height: 650 })
   await page.goto('/app')
-  await expect(page.getByText('Подписка не активна')).toBeVisible()
-  await snap(page, 'expired')
   await tab(page, 'Профиль').click()
   await expect(page.locator('.arc-profile')).not.toContainText('450000012345678')
   await snap(page, 'profile-long')
@@ -89,17 +80,21 @@ test('Профиль без Telegram, длинные значения, прос�
   await expect(button(page, 'Отвязать email')).toHaveCount(0)
   await expect(page.getByText(/единственный способ входа/)).toBeVisible()
   await snap(page, 'only-email')
-  data.status.keys = []
-  data.devices.devices = []
-  await page.reload()
-  await expect(page.getByText('Нет активной подписки')).toBeVisible()
-  await button(page, 'Подключить VPN').click()
-  await expect(button(page, 'Скопировать ссылку подписки')).toHaveCount(0)
-  await snap(page, 'connect-empty')
   await page.setViewportSize({ width: 900, height: 700 })
   await button(page, 'Назад').click()
-  await tab(page, 'Профиль').click()
   await snap(page, 'profile-long')
+  Object.assign(data.status.keys[0], {
+    is_active: false,
+    expires_at_unix: Math.floor(Date.now() / 1000) - 86400,
+  })
+  await page.setViewportSize({ width: 320, height: 650 })
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Продлите подписку' })).toBeVisible()
+  await expect(page.locator('.arc-nav, .arc-home')).toHaveCount(0)
+  await snap(page, 'expired')
+  await button(page, 'Выйти из аккаунта').click()
+  await button(page, 'Выйти').click()
+  await expect(button(page, 'Продолжить по email')).toBeVisible()
 })
 
 test('Числовой флаг is_ai не попадает в чат, сообщение из одного нуля сохраняется', async ({

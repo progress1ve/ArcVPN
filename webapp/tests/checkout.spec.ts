@@ -145,6 +145,7 @@ test('Докупка, отдельные цены и отмена без рек�
 
 test('Оплата пробного периода только по согласию и после бесплатного дня', async ({ page, data }) => {
   data.unauthorized = true
+  data.status.keys = []
   await page.goto('/app')
   await expect(button(page, 'Войти через Telegram')).toBeEnabled()
   await snap(page, 'login')
@@ -156,9 +157,18 @@ test('Оплата пробного периода только по согла�
   await button(page, 'Подтвердить').click()
   await expect(page.getByText('Бесплатный день активирован')).toBeVisible()
   expect(data.free).toEqual(1)
+  await expect(tab(page, 'Главная')).toBeVisible()
+  await expect(page.locator('.trial-extension')).toContainText('Ещё 7 дней за 10')
+  await expect(page.locator('.trial-extension')).toContainText('145')
+  await expect(page.locator('.trial-extension')).toContainText('30 дней')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByText('Бесплатный день активирован')).toBeHidden()
+  await snap(page, 'free-day')
   await page.locator('.offer').click()
   await expect(page.getByText(/Стандарт · 7 дней/)).toBeVisible()
+  await snap(page, 'week')
   await sbpOption(page).click()
+  await snap(page, 'week-confirm')
   await expect(page.locator('.pay-now')).toBeDisabled()
   await page.getByRole('switch').click()
   await button(page, 'К способу оплаты').click()

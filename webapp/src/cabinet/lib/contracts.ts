@@ -30,6 +30,7 @@ export interface Access {
 export interface Status {
   telegram_id: number
   keys: Access[]
+  links?: { support_url?: string }
 }
 
 export interface Plan {

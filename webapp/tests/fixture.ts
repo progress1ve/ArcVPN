@@ -58,6 +58,7 @@ export function state() {
       },
     ],
   }
+  const trialKey = { ...status.keys[0] }
   const devices: Devices = {
     device_limit: 3,
     online_total: 1,
@@ -82,6 +83,7 @@ export function state() {
   return {
     account,
     status,
+    trialKey,
     devices,
     messages,
     catalog: structuredClone(catalog),
@@ -208,6 +210,17 @@ export const test = base.extend<{ data: ReturnType<typeof state> }>({
           })
         if (path === '/api/trials/email-free') {
           data.account.free_trial_available = false
+          data.status.keys = [
+            {
+              ...data.trialKey,
+              is_trial: true,
+              lte_quota_gb: 5,
+              lte_used_bytes: 0,
+              lte_remaining_bytes: 5 * 1024 ** 3,
+              expires_at_unix: Math.floor(Date.now() / 1000) + 86400,
+            },
+          ]
+          data.devices.devices = []
           data.free++
           return ok({ trial_days: 1 })
         }

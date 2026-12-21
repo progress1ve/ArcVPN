@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { haptic, setNativeBackHandler, tg } from '../../lib/telegram'
 import { api } from '../lib/api'
-import type { Page, Tab } from '../lib/contracts'
+import type { Page, Plan, Tab } from '../lib/contracts'
 import { forgetParams, readEntry } from '../lib/intent'
 
 function prepareLaunch(main: HTMLElement) {
@@ -16,11 +16,16 @@ function prepareLaunch(main: HTMLElement) {
   brand.classList.add('launch-mark')
 }
 
+export const isPurchasePage = (page?: Page) => page === 'tariffs' || page === 'custom-tariff'
+
 export type Navigation = ReturnType<typeof useNavigation>
-export function useNavigation() {
+export function useNavigation(purchaseOnly: boolean) {
   const [entry] = useState(() => readEntry())
-  const [tab, select] = useState<Tab>(entry.tab)
-  const [stack, setStack] = useState<Page[]>(entry.stack)
+  const [startPlan, setStartPlan] = useState<Pick<Plan, 'product_code' | 'period_months'>>()
+  const [tab, select] = useState<Tab>(purchaseOnly ? 'home' : entry.tab)
+  const [stack, setStack] = useState<Page[]>(() =>
+    purchaseOnly ? entry.stack.filter(isPurchasePage) : entry.stack,
+  )
   const page = stack.at(-1)
   const [offer, setOffer] = useState({
     restricted: entry.isOffer,
@@ -40,17 +45,28 @@ export function useNavigation() {
     forgetParams('offer_entry')
   }, [entry])
 
-  const switchTab = useCallback((tab: Tab) => {
-    select(tab)
-    setStack([])
-  }, [])
+  const switchTab = useCallback(
+    (tab: Tab) => {
+      select(purchaseOnly ? 'home' : tab)
+      setStack([])
+    },
+    [purchaseOnly],
+  )
 
-  const open = useCallback((next: Page) => {
-    haptic('light')
-    if (next === 'tariffs') setOffer({ restricted: false, percent: 0, winback: false })
-    setStack((old) => [...old, next])
-  }, [])
+  const open = useCallback(
+    (next: Page, initialPlan?: Plan) => {
+      if (purchaseOnly && !isPurchasePage(next)) return
+      haptic('light')
+      if (next === 'tariffs') {
+        setStartPlan(initialPlan)
+        setOffer({ restricted: false, percent: 0, winback: false })
+      }
+      setStack((old) => [...old, next])
+    },
+    [purchaseOnly],
+  )
   const buyOffer = (percent: number) => {
+    setStartPlan(undefined)
     setOffer({ restricted: true, percent, winback: false })
     setStack(['tariffs'])
   }
@@ -82,7 +98,7 @@ export function useNavigation() {
           : stack.length > previousDepth.current
             ? 'next'
             : 'tab'
-      if (firstRender.current && tg?.initData && main.classList.contains('page-home')) {
+      if (firstRender.current && tg?.initData && main.querySelector('.arc-home, .access-intro')) {
         prepareLaunch(main)
       }
     }
@@ -91,10 +107,11 @@ export function useNavigation() {
       document.querySelector<HTMLElement>('.arc-page h1')?.focus({ preventScroll: true })
     }
     firstRender.current = false
-  }, [page, tab, stack.length])
+  }, [page, tab, stack.length, purchaseOnly])
 
   return {
     entry,
+    startPlan,
     tab,
     page,
     stack,
