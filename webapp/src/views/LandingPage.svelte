@@ -714,19 +714,15 @@
   .setup-story ol {
     display:grid;
     grid-template-columns:repeat(4,minmax(0,1fr));
-    margin:48px 0 0;
+    gap:clamp(20px,2.4vw,36px);
+    margin:38px 0 0;
     padding:0;
-    border-radius:24px;
-    border:1px solid var(--line);
-    background:#0e0f13;
-    overflow:hidden;
     list-style:none;
+    text-align:center;
   }
-  .setup-story li { padding:22px clamp(18px,1.7vw,24px) 32px; }
-  .setup-story li + li { border-left:1px solid var(--line); }
-  .setup-story img { display:block; width:100%; max-width:240px; height:auto; margin:0 auto 18px; }
+  .setup-story img { display:block; width:100%; max-width:240px; height:auto; margin:0 auto 12px; }
   .setup-story h3 { margin:0 0 9px; font-size:17px; font-weight:600; line-height:1.3; letter-spacing:-.025em; }
-  .setup-story li p { margin:0; color:var(--steel); font-size:15px; line-height:1.48; text-wrap:pretty; }
+  .setup-story li p { margin:0 auto; max-width:230px; color:var(--steel); font-size:15px; line-height:1.48; text-wrap:balance; }
   .answers-story { display:grid; grid-template-columns:.85fr 1.15fr; gap:88px; }
   .answers-story .text-action { margin-top:22px; }
   .answers-list { background:var(--surface); border-radius:22px; overflow:hidden; align-self:start; }
@@ -897,10 +893,7 @@
     .footer-wordmark { margin-top:24px; font-size:25vw; }
   }
   @media(max-width:1050px) {
-    .setup-story ol { grid-template-columns:repeat(2,minmax(0,1fr)); }
-    .setup-story li { padding:18px 26px 26px; }
-    .setup-story li:nth-child(odd) { border-left:0; }
-    .setup-story li:nth-child(n+3) { border-top:1px solid var(--line); }
+    .setup-story ol { grid-template-columns:repeat(2,minmax(0,1fr)); row-gap:36px; }
     .setup-story img { max-width:192px; }
   }
   @media(max-width:760px) {
@@ -916,13 +909,11 @@
     .plan-question { display:none; }
     .plan-toggle { margin:0 auto 0 0; }
     .custom-plan summary { min-height:66px; }
-    .setup-story ol { grid-template-columns:1fr; margin-top:30px; }
-    .setup-story li { padding:20px 16px 20px 6px; }
-    .setup-story li + li { border-top:1px solid var(--line); border-left:0; }
+    .setup-story ol { grid-template-columns:1fr; gap:26px; margin-top:34px; text-align:left; }
     .setup-story li > div { display:grid; grid-template-columns:36% minmax(0,1fr); gap:6px 10px; align-items:center; }
     .setup-story img { grid-row:1/3; margin:0; }
     .setup-story h3 { align-self:end; margin:0; font-size:16px; }
-    .setup-story li p { align-self:start; font-size:14px; }
+    .setup-story li p { align-self:start; margin:0; max-width:none; font-size:14px; text-wrap:pretty; }
   }
   @media(max-width:380px) {
     .quote strong { font-size:28px; }
