@@ -104,8 +104,6 @@ interface AdminNavItem {
 interface AdminSection {
   id: string;
   titleKey: string;
-  accent: string;
-  gradient: string;
   items: AdminNavItem[];
 }
 
@@ -113,9 +111,6 @@ const sections: AdminSection[] = [
   {
     id: 'analytics',
     titleKey: 'admin.groups.analytics',
-    accent: 'rgb(var(--color-success-400))',
-    gradient:
-      'linear-gradient(135deg, rgb(var(--color-success-400)), rgb(var(--color-accent-500)))',
     items: [
       {
         name: 'admin.nav.dashboard',
@@ -152,8 +147,6 @@ const sections: AdminSection[] = [
   {
     id: 'users',
     titleKey: 'admin.groups.users',
-    accent: 'rgb(var(--color-accent-400))',
-    gradient: 'linear-gradient(135deg, rgb(var(--color-accent-400)), rgb(var(--color-error-400)))',
     items: [
       { name: 'admin.nav.users', icon: 'users', to: '/admin/users', permission: 'users:read' },
       { name: 'Ответы', icon: 'file-text', to: '/admin/feedback', permission: 'users:read' },
@@ -180,8 +173,6 @@ const sections: AdminSection[] = [
   {
     id: 'tariffs',
     titleKey: 'admin.groups.tariffs',
-    accent: 'rgb(var(--color-warning-400))',
-    gradient: 'linear-gradient(135deg, rgb(var(--color-warning-400)), rgb(var(--color-error-300)))',
     items: [
       { name: 'admin.nav.tariffs', icon: 'tag', to: '/admin/tariffs', permission: 'tariffs:read' },
       {
@@ -219,8 +210,6 @@ const sections: AdminSection[] = [
   {
     id: 'marketing',
     titleKey: 'admin.groups.marketing',
-    accent: 'rgb(var(--color-accent-300))',
-    gradient: 'linear-gradient(135deg, rgb(var(--color-accent-300)), rgb(var(--color-accent-600)))',
     items: [
       { name: 'admin.nav.news', icon: 'newspaper', to: '/admin/news', permission: 'news:read' },
       {
@@ -276,9 +265,6 @@ const sections: AdminSection[] = [
   {
     id: 'system',
     titleKey: 'admin.groups.system',
-    accent: 'rgb(var(--color-accent-500))',
-    gradient:
-      'linear-gradient(135deg, rgb(var(--color-accent-500)), rgb(var(--color-success-500)))',
     items: [
       {
         name: 'admin.nav.channelSubscriptions',
@@ -350,8 +336,6 @@ const sections: AdminSection[] = [
   {
     id: 'security',
     titleKey: 'admin.groups.security',
-    accent: 'rgb(var(--color-error-400))',
-    gradient: 'linear-gradient(135deg, rgb(var(--color-error-400)), rgb(var(--color-accent-600)))',
     items: [
       { name: 'admin.nav.roles', icon: 'shield', to: '/admin/roles', permission: 'roles:read' },
       {
@@ -422,33 +406,28 @@ const StatsBar = memo(function StatsBar({ systemInfo, dashboardStats, loading }:
         icon: <StatUptimeIcon />,
         label: t('admin.panel.statsUptime'),
         value: uptime > 0 ? formatUptime(uptime) : '--',
-        colorClass: 'text-success-400 bg-success-400/10 border-success-400/20',
       },
       {
         icon: <StatBotIcon className="h-3.5 w-3.5" />,
         label: t('admin.panel.statsBot'),
         value: systemInfo?.bot_version ?? '--',
-        colorClass: 'text-accent-400 bg-accent-400/10 border-accent-400/20',
       },
       {
         icon: <UsersIcon className="h-3.5 w-3.5" />,
         label: t('admin.remnawave.overview.usersOnline', 'Онлайн'),
         numericValue: dashboardStats?.online_users ?? undefined,
         value: '--',
-        colorClass: 'text-success-400 bg-success-400/10 border-success-400/20',
       },
       {
         icon: <StatTrialIcon className="h-3.5 w-3.5" />,
         label: t('admin.panel.statsTrials'),
         numericValue: trial,
-        colorClass: 'text-warning-400 bg-warning-400/10 border-warning-400/20',
       },
       {
         icon: <StatPaidIcon className="h-3.5 w-3.5" />,
         label: t('admin.panel.statsPaid'),
         numericValue: paid,
         delta: firstPaidToday > 0 ? `+${firstPaidToday}` : undefined,
-        colorClass: 'text-success-400 bg-success-400/10 border-success-400/20',
       },
     ];
   }, [systemInfo, dashboardStats, t]);
@@ -465,12 +444,7 @@ const StatsBar = memo(function StatsBar({ systemInfo, dashboardStats, loading }:
           )}
           style={{ animationDelay: `${i * 60}ms` }}
         >
-          <div
-            className={cn(
-              'flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border',
-              s.colorClass,
-            )}
-          >
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-accent-500/20 bg-accent-500/10 text-accent-400">
             {s.icon}
           </div>
           <div className="flex min-w-0 flex-col gap-0.5 overflow-hidden">
@@ -506,27 +480,18 @@ interface GlassCardProps {
 
 const GlassCard = memo(function GlassCard({ section, index }: GlassCardProps) {
   const { t } = useTranslation();
-  const hasPermission = usePermissionStore((state) => state.hasPermission);
   const [hoveredItem, setHoveredItem] = useState<number | null>(null);
-  // 3D mouse-tracking tilt removed: decorative motion that didn't convey state.
-  // Hover styling alone signals interactivity.
-  void index;
-
-  const visibleItems = section.items.filter((item) => hasPermission(item.permission));
-
-  if (visibleItems.length === 0) return null;
-
   return (
-    <AdminNavSection title={t(section.titleKey)} count={index+1} gradient={section.gradient}>
+    <AdminNavSection title={t(section.titleKey)} count={index + 1} gradient="var(--arc-action)">
 
       {/* Items */}
       <div className="flex flex-col gap-px p-1.5 2xl:p-3">
-        {visibleItems.map((item, i) => (
+        {section.items.map((item, i) => (
           <Link
             key={item.to}
             to={item.to}
             className={cn(
-              'group/item flex items-center gap-2.5 rounded-xl border border-transparent px-2 py-1.5 2xl:px-4 2xl:py-3 2xl:text-base transition-colors duration-150',
+              'group/item flex items-center gap-2.5 rounded-xl border border-transparent px-2 py-2.5 sm:py-2 2xl:px-3 2xl:py-3 2xl:text-base transition-colors duration-150',
               hoveredItem === i
                 ? 'border-dark-600/50 bg-dark-700/30 light:border-champagne-400/40 light:bg-champagne-200/50'
                 : 'hover:border-dark-600/50 hover:bg-dark-700/30 light:hover:border-champagne-400/40 light:hover:bg-champagne-200/50',
@@ -536,14 +501,13 @@ const GlassCard = memo(function GlassCard({ section, index }: GlassCardProps) {
           >
             {/* Icon */}
             <div
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-dark-700/40 bg-dark-800/40 transition-all duration-150 group-hover/item:scale-105 light:border-champagne-400/30 light:bg-champagne-200/50 [&>svg]:h-[13px] [&>svg]:w-[13px]"
-              style={{ color: section.accent }}
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-dark-300 transition-all duration-150 group-hover/item:scale-105 group-hover/item:text-accent-400 light:border-champagne-400/30 light:bg-champagne-200/50 [&>svg]:h-4 [&>svg]:w-4"
             >
               {icons[item.icon]}
             </div>
 
             {/* Label */}
-            <span className="flex-1 truncate text-xs font-medium text-dark-200 transition-colors group-hover/item:text-dark-50 light:text-champagne-700 light:group-hover/item:text-champagne-950">
+            <span className="flex-1 truncate text-[13px] font-medium text-dark-200 transition-colors group-hover/item:text-dark-50 light:text-champagne-700 light:group-hover/item:text-champagne-950">
               {t(item.name)}
             </span>
 
@@ -561,6 +525,13 @@ const GlassCard = memo(function GlassCard({ section, index }: GlassCardProps) {
 // ─── Main Component ───
 
 export default function AdminPanel() {
+  const hasPermission = usePermissionStore((state) => state.hasPermission);
+  const visibleSections = sections
+    .map((section) => ({
+      ...section,
+      items: section.items.filter((item) => hasPermission(item.permission)),
+    }))
+    .filter((section) => section.items.length > 0);
   const { t } = useTranslation();
   const { safeAreaInset, contentSafeAreaInset } = useTelegramSDK();
 
@@ -590,7 +561,7 @@ export default function AdminPanel() {
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       <div
-        className="relative z-10 mx-auto flex w-full max-w-[2000px] flex-1 flex-col gap-3 overflow-hidden px-4 sm:px-6"
+        className="relative z-10 mx-auto flex w-full max-w-[2000px] flex-1 flex-col gap-3 overflow-hidden"
         style={{
           paddingTop: safeTop > 0 ? `${safeTop}px` : 'env(safe-area-inset-top, 0px)',
           paddingBottom: safeBottom > 0 ? `${safeBottom}px` : 'env(safe-area-inset-bottom, 0px)',
@@ -608,19 +579,16 @@ export default function AdminPanel() {
               icon: <StatUptimeIcon />,
               label: t('admin.panel.statsUptime'),
               value: systemInfo?.uptime_seconds ? formatUptime(systemInfo.uptime_seconds) : '--',
-              cls: 'text-success-400',
             },
             {
               icon: <StatBotIcon className="h-3.5 w-3.5" />,
               label: t('admin.panel.statsBot'),
               value: systemInfo?.bot_version ?? '--',
-              cls: 'text-accent-400',
             },
             {
               icon: <StatTrialIcon className="h-3.5 w-3.5" />,
               label: t('admin.panel.statsTrials'),
               value: dashboardStats?.subscriptions.trial?.toLocaleString() ?? '--',
-              cls: 'text-warning-400',
             },
             {
               icon: <StatPaidIcon className="h-3.5 w-3.5" />,
@@ -630,13 +598,11 @@ export default function AdminPanel() {
                 (dashboardStats?.subscriptions.first_paid_today ?? 0) > 0
                   ? `+${dashboardStats?.subscriptions.first_paid_today}`
                   : undefined,
-              cls: 'text-success-400',
             },
             {
               icon: <UsersIcon className="h-3.5 w-3.5" />,
               label: t('admin.remnawave.overview.usersOnline', 'Онлайн'),
               value: dashboardStats?.online_users?.toLocaleString() ?? '--',
-              cls: 'text-success-400',
               fullWidth: true,
             },
           ].map((s, i) => (
@@ -649,7 +615,7 @@ export default function AdminPanel() {
                 loading && 'animate-pulse',
               )}
             >
-              <div className={cn('shrink-0', s.cls)}>{s.icon}</div>
+              <div className="shrink-0 text-accent-400">{s.icon}</div>
               <div className="flex min-w-0 flex-col">
                 <span className="flex items-center gap-1 font-mono text-[11px] font-bold text-dark-100 light:text-champagne-900">
                   <span className="truncate">{s.value}</span>
@@ -671,8 +637,13 @@ export default function AdminPanel() {
           {t('admin.panel.title')}
         </h1>
         <div className="scrollbar-hide min-h-0 flex-1 overflow-auto pb-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-2 2xl:gap-5">
-            {sections.map((section, i) => <GlassCard key={section.id} section={section} index={i} />)}
+          <div
+            className={cn(
+              'admin-sections grid grid-cols-1 gap-3 sm:grid-cols-2 2xl:gap-5',
+              visibleSections.length === 4 ? 'xl:grid-cols-4' : 'xl:grid-cols-3',
+            )}
+          >
+            {visibleSections.map((section, i) => <GlassCard key={section.id} section={section} index={i} />)}
           </div>
         </div>
       </div>

@@ -87,14 +87,22 @@ function seedSession(role = 'owner') {
   });
 }
 
+const adminColors = {
+  accent: '#2e64ed',
+  darkBackground: '#06070a',
+  darkSurface: '#14161c',
+  darkText: '#f7f9ff',
+  darkTextSecondary: '#a7afc1',
+};
+
 function Login({ onSuccess }: { onSuccess: () => void }) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   return (
-    <main className="flex min-h-screen items-center justify-center bg-dark-950 px-4">
+    <main className="admin-entry">
       <form
-        className="w-full max-w-sm rounded-2xl border border-dark-700 bg-dark-900 p-6 shadow-2xl"
+        className="admin-login"
         onSubmit={async (event) => {
           event.preventDefault();
           setBusy(true);
@@ -110,13 +118,13 @@ function Login({ onSuccess }: { onSuccess: () => void }) {
           }
         }}
       >
-        <div className="mb-6 flex h-11 w-11 items-center justify-center rounded-xl bg-accent-500/15 text-accent-100">
-          <ArcVpnLogo className="h-8 w-8" />
+        <div className="admin-wordmark text-dark-50">
+          <ArcVpnLogo className="h-9 w-9" />
+          ArcVPN
         </div>
-        <p className="mb-1 text-xs font-medium uppercase tracking-wider text-accent-400">ArcVPN</p>
-        <h1 className="mb-2 text-2xl font-bold text-dark-50">Вход в админ-панель</h1>
-        <p className="mb-6 text-sm text-dark-400">Используйте административный пароль.</p>
-        <label className="mb-2 block text-xs text-dark-300" htmlFor="admin-password">
+        <h1 className="mb-3 text-dark-50">Вход в админ-панель</h1>
+        <p className="mb-8 text-sm text-dark-400">Используйте административный пароль.</p>
+        <label className="mb-2 block text-sm font-medium text-dark-300" htmlFor="admin-password">
           Пароль
         </label>
         <input
@@ -125,17 +133,16 @@ function Login({ onSuccess }: { onSuccess: () => void }) {
           autoComplete="current-password"
           value={password}
           onChange={(event) => setPassword(event.target.value)}
-          className="mb-3 w-full rounded-xl border border-dark-700 bg-dark-800 px-4 py-3 text-dark-100 outline-none focus:border-accent-500"
+          className="text-dark-100"
+          aria-invalid={Boolean(error)}
+          aria-describedby={error ? 'login-error' : undefined}
         />
-        {error && <p className="mb-3 text-sm text-error-400">{error}</p>}
-        <button
-          disabled={busy || !password}
-          className="w-full rounded-xl bg-accent-500 px-4 py-3 font-semibold text-white disabled:opacity-50"
-        >
+        {error && <p id="login-error" role="alert" className="mt-3 text-sm text-error-400">{error}</p>}
+        <button type="submit" disabled={busy || !password}>
           {busy ? 'Проверяем…' : 'Войти'}
         </button>
         <a
-          className="mt-5 block text-center text-[11px] text-dark-500 hover:text-dark-300"
+          className="text-[13px] text-dark-400 hover:text-dark-100"
           href="https://github.com/progress1ve/ArcVPN/tree/main/admin_webapp"
           target="_blank"
           rel="noreferrer"
@@ -209,7 +216,7 @@ export function ArcAdminRoot() {
   }, []);
   if (state === 'loading')
     return (
-      <div className="flex min-h-screen items-center justify-center bg-dark-950 text-sm text-dark-400">
+      <div className="admin-entry text-sm text-dark-400">
         Загрузка ArcVPN Admin…
       </div>
     );
@@ -222,7 +229,7 @@ export default function Root() {
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
         <PlatformProvider>
-          <ThemeColorsProvider>
+          <ThemeColorsProvider defaults={adminColors}>
             <TooltipProvider>
               <ToastProvider>
                 <WebSocketProvider>

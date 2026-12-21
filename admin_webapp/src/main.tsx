@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client';
 import { installEncodingSurrogateGuard } from './utils/installEncodingSurrogateGuard';
 import { i18nReady } from './i18n';
 import './styles/globals.css';
+import './styles/admin.css';
 import Root from './arcvpn/ArcAdminRoot';
 
 installEncodingSurrogateGuard();

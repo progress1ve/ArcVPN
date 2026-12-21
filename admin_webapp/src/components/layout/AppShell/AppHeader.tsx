@@ -109,7 +109,7 @@ export function AppHeader({
     retry: 1,
   });
 
-  const appName = branding ? branding.name : FALLBACK_NAME;
+  const appName = branding?.name || FALLBACK_NAME;
   const logoLetter = branding?.logo_letter || FALLBACK_LOGO;
   const hasCustomLogo = branding?.has_custom_logo || false;
   const logoUrl = branding ? brandingApi.getLogoUrl(branding) : null;
@@ -191,9 +191,12 @@ export function AppHeader({
               onClick={() => setMobileMenuOpen(false)}
               className={cn('flex flex-shrink-0 items-center gap-2.5', !appName && 'mr-4')}
             >
-              <div className="relative flex h-10 w-10 flex-shrink-0 items-center justify-center overflow-hidden rounded-linear-lg border border-dark-700/50 bg-dark-800/80 shadow-md">
+              <div className={cn(
+                'relative flex h-10 w-10 flex-shrink-0 items-center justify-center overflow-hidden',
+                !isAdminActive() && 'rounded-linear-lg border border-dark-700/50 bg-dark-800/80 shadow-md',
+              )}>
                 {isAdminActive() ? (
-                  <ArcVpnLogo className="h-8 w-8 text-white" />
+                  <ArcVpnLogo className="h-8 w-8 text-dark-50" />
                 ) : (
                   <span
                     className={cn(
@@ -376,7 +379,7 @@ export function AppHeader({
                       onClick={() => setMobileMenuOpen(false)}
                       className={cn(
                         'nav-item',
-                        isAdminActive() ? 'bg-warning-500/10 text-warning-400' : 'text-warning-500',
+                        isAdminActive() ? 'bg-accent-500/10 text-accent-400' : 'text-accent-500',
                       )}
                     >
                       <CogIcon className="h-5 w-5" />

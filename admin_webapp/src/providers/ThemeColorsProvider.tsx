@@ -1,17 +1,27 @@
-import { useEffect, useCallback } from 'react';
+import { useEffect, useCallback, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { themeColorsQueryOptions } from '../api/themeColors';
-import { DEFAULT_THEME_COLORS } from '../types/theme';
+import { DEFAULT_THEME_COLORS, type ThemeColors } from '../types/theme';
 import { applyThemeColors } from '../hooks/useThemeColors';
 import { usePlatform } from '@/platform';
 import { useTheme } from '../hooks/useTheme';
 
 interface ThemeColorsProviderProps {
   children: React.ReactNode;
+  defaults?: Partial<ThemeColors>;
 }
 
-export function ThemeColorsProvider({ children }: ThemeColorsProviderProps) {
-  const { data: colors } = useQuery(themeColorsQueryOptions());
+export function ThemeColorsProvider({ children, defaults }: ThemeColorsProviderProps) {
+  const { data } = useQuery(themeColorsQueryOptions());
+  // A configured palette always takes precedence over entry-point defaults.
+  const colors = useMemo(() => {
+    if (!defaults || (data && 'id' in data && data.id)) return data;
+    const palette = { ...DEFAULT_THEME_COLORS, ...data };
+    for (const key of Object.keys(defaults) as (keyof ThemeColors)[]) {
+      if (palette[key] === DEFAULT_THEME_COLORS[key]) palette[key] = defaults[key] ?? palette[key];
+    }
+    return palette;
+  }, [data, defaults]);
 
   const { theme: platformTheme, capabilities } = usePlatform();
   const { isDark } = useTheme();

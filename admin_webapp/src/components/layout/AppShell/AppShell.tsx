@@ -134,10 +134,10 @@ export function AppShell({ children }: AppShellProps) {
           'relative flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-medium transition-colors duration-200',
           active
             ? admin
-              ? 'text-warning-300'
+              ? 'text-accent-300'
               : 'text-dark-50'
             : admin
-              ? 'text-warning-500 hover:bg-warning-500/10 hover:text-warning-300'
+              ? 'text-accent-500 hover:bg-accent-500/10 hover:text-accent-300'
               : 'text-dark-400 hover:bg-dark-800/60 hover:text-dark-100',
         )}
       >
@@ -148,7 +148,7 @@ export function AppShell({ children }: AppShellProps) {
               // Подсветка-пилюля активного пункта — «приподнята» над треком капсулы
               'absolute inset-0 rounded-full shadow-sm',
               admin
-                ? 'bg-warning-500/15 ring-1 ring-warning-500/20'
+                ? 'bg-accent-500/15 ring-1 ring-accent-500/20'
                 : 'bg-dark-700/80 ring-1 ring-dark-600/40',
             )}
             transition={{ type: 'spring', stiffness: 500, damping: 35 }}
@@ -182,9 +182,12 @@ export function AppShell({ children }: AppShellProps) {
             className="flex shrink-0 items-center gap-2.5 justify-self-start"
             onClick={handleNavClick}
           >
-            <div className="relative flex h-8 w-8 flex-shrink-0 items-center justify-center overflow-hidden rounded-lg bg-dark-800">
+            <div className={cn(
+              'relative flex h-8 w-8 flex-shrink-0 items-center justify-center overflow-hidden',
+              !location.pathname.startsWith('/admin') && 'rounded-lg bg-dark-800',
+            )}>
               {location.pathname.startsWith('/admin') ? (
-                <ArcVpnLogo className="h-6 w-6 text-white" />
+                <ArcVpnLogo className="h-7 w-7 text-dark-50" />
               ) : (
                 <span
                   className={cn(
@@ -206,7 +209,9 @@ export function AppShell({ children }: AppShellProps) {
                 />
               )}
             </div>
-            <span className="text-base font-semibold text-dark-100">{appName}</span>
+            <span className="text-lg font-semibold tracking-tight text-dark-100">
+              {appName || 'ArcVPN'}
+            </span>
           </Link>
 
           {/* Navigation — единая «капсула» (segmented control): все пункты видны
