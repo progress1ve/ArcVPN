@@ -1,5 +1,28 @@
 import { test, expect, button, sbpOption, snap, tab, telegram } from './fixture'
 
+test('На боковой панели круг остаётся в центре каждой вкладки при разной высоте окна', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto('/app')
+  const lens = page.locator('.nav-lens')
+  for (const [width, height] of [
+    [900, 560],
+    [1024, 675],
+    [1280, 900],
+  ]) {
+    await page.setViewportSize({ width, height })
+    for (const name of ['Главная', 'Друзья', 'Поддержка', 'Профиль']) {
+      const target = tab(page, name)
+      await target.click()
+      await expect(target).toHaveAttribute('aria-current', 'page')
+      const slot = (await target.boundingBox())!
+      const circle = (await lens.boundingBox())!
+      expect(Math.abs(circle.width - circle.height)).toBeLessThan(0.1)
+      expect(Math.abs(circle.x + circle.width / 2 - (slot.x + slot.width / 2))).toBeLessThan(0.5)
+      expect(Math.abs(circle.y + circle.height / 2 - (slot.y + slot.height / 2))).toBeLessThan(0.5)
+    }
+  }
+})
+
 for (const [width, height] of [
   [360, 800],
   [768, 1024],
@@ -13,6 +36,13 @@ for (const [width, height] of [
     await expect(page.getByRole('heading', { name: '331 день' })).toBeVisible()
     await expect(page.locator('.home-stats')).toContainText('40 ГБ')
     await snap(page, 'home')
+    const lens = page.locator('.nav-lens')
+    const lensAppearance = () =>
+      lens.evaluate((el) => {
+        const style = getComputedStyle(el)
+        return [style.background, style.boxShadow, style.backdropFilter, style.filter]
+      })
+    const resting = await lensAppearance()
     const box = (await page.locator('.nav-track').boundingBox())!
     const desktop = width >= 900
     expect(box.height > box.width).toBe(desktop)
@@ -24,6 +54,13 @@ for (const [width, height] of [
     await page.mouse.down()
     await page.waitForTimeout(210)
     await expect(page.locator('.arc-nav')).toHaveClass(/is-lifted/)
+    expect(await lensAppearance()).toEqual(resting)
+    await page.mouse.move(point(1).x, point(1).y, { steps: 4 })
+    expect(await lensAppearance()).toEqual(resting)
+    if (desktop) {
+      const rect = (await lens.boundingBox())!
+      expect(Math.abs(rect.width - rect.height)).toBeLessThan(0.1)
+    }
     await page.mouse.move(point(3).x, point(3).y, { steps: 10 })
     await page.mouse.up()
     await expect(tab(page, 'Профиль')).toHaveAttribute('aria-current', 'page')
@@ -33,6 +70,7 @@ for (const [width, height] of [
     await expect(page.locator('.nav-track button svg')).toHaveCount(4)
     await expect(page.locator('.nav-track')).toHaveText('')
     await snap(page, 'profile')
+    expect(await lensAppearance()).toEqual(resting)
     if (!desktop) {
       await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
       const last = (await button(page, 'Выйти из аккаунта').boundingBox())!
@@ -166,7 +204,7 @@ test('Элементы управления с клавиатуры, reduced mot
   await page.setViewportSize({ width: 1280, height: 800 })
   const lens = (await page.locator('.nav-lens').boundingBox())!
   const target = (await tab(page, 'Друзья').boundingBox())!
-  expect(Math.abs(lens.y - target.y)).toBeLessThan(2)
+  expect(Math.abs(lens.y + lens.height / 2 - (target.y + target.height / 2))).toBeLessThan(0.5)
   await page.mouse.move(target.x + 30, target.y + 20)
   await page.mouse.down()
   await page.mouse.move(target.x + 30, target.y + 170, { steps: 4 })

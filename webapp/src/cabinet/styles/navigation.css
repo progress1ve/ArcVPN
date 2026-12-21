@@ -45,18 +45,15 @@
   width: 25%;
   height: 100%;
   border-radius: 999px;
-  transform: translate3d(var(--drag,calc(100% * var(--slot))),0,0);
-  transition: transform .43s cubic-bezier(.2,.92,.28,1.16),background-color .22s,box-shadow .24s;
+  transform: translate3d(var(--drag,calc(100% * var(--slot))),0,0) scale(var(--lift,1),var(--stretch,1));
+  transition: transform .43s cubic-bezier(.2,.92,.28,1.16);
   background: var(--accent);
   box-shadow: inset 0 1px 1px #ffffff32, inset 0 -1px 1px #cddfff14, 0 3px 8px #0002;
 }
 .arc-nav.is-lifted .nav-lens {
-  background: linear-gradient(135deg,#58627a,#394258);
-  -webkit-backdrop-filter: blur(4px) brightness(1.32);
-  backdrop-filter: blur(4px) brightness(1.32);
-  transform: translate3d(var(--drag),0,0) scale(1.12,1.18);
-  transition: transform 50ms linear,background-color .16s,box-shadow .16s;
-  box-shadow: inset 0 2px 2px #ffffff42,inset 0 -1px 1px #ffffff30, 0 8px 26px #0006;
+  --lift: 1.12;
+  --stretch: 1.18;
+  transition: transform 50ms linear;
 }
 @keyframes arc-pop {
   0% { transform: scale(.9); }
@@ -73,10 +70,22 @@
     height: max-content;
     --rim: 6px;
   }
-  .nav-track { grid-template-columns: 1fr; grid-template-rows: repeat(4,minmax(0,1fr)); height: clamp(216px,37dvh,288px); }
+  .nav-track {
+    --step: clamp(54px,9.25dvh,72px);
+    grid-template-columns: 1fr;
+    grid-template-rows: repeat(4,var(--step));
+    height: calc(4 * var(--step));
+  }
   .arc-nav .nav-track button { gap: 7px; }
-  .arc-nav .nav-lens { height: 25%; width: 100%; transform: translate3d(0,var(--drag,calc(100% * var(--slot))),0); }
-  .arc-nav.is-lifted .nav-lens { transform: translate3d(0,var(--drag),0) scale(1.12); }
+  .arc-nav .nav-lens {
+    /* Travel by the row height even when the circle is narrower than the row. */
+    width: min(100%,var(--step));
+    height: auto;
+    aspect-ratio: 1;
+    left: 50%;
+    top: calc(var(--step) / 2);
+    transform: translate3d(-50%,calc(var(--drag,var(--step) * var(--slot)) - 50%),0) scale(var(--lift,1));
+  }
   .arc-nav button:not(.hot):hover { color: white; }
 }
 @media (max-height: 440px) and (max-width:899px) {

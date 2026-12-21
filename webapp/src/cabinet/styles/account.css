@@ -9,7 +9,13 @@
   --top: calc(var(--safe-top) + clamp(24px,5dvh,60px));
   --foot: calc(108px + var(--safe-bottom));
 }
-.arc-home { --block-gap: clamp(14px,2.1dvh,20px); width: 100%; text-align: center; }
+.arc-home {
+  --block-gap: clamp(14px,2.1dvh,20px);
+  --tile: 26px;
+  width: 100%;
+  text-align: center;
+}
+.arc-home .arc-pair > button { box-shadow: inset 0 0 0 1px var(--line); }
 .arc-home .arc-brand { text-shadow: 0 1px 9px #061d6099; }
 .home-status { padding: clamp(22px,3.8dvh,38px) 0 clamp(22px,3.3dvh,32px); }
 .home-status h1 { margin: 8px 0 10px; }
@@ -20,14 +26,12 @@
 .home-status p:last-child { color: var(--sub); }
 .arc-home .home-stats button {
   text-align: left;
-  border-radius: 999px;
   min-height: 68px;
   padding: 11px 15px;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 10px;
-  background: var(--card);
 }
 .home-stats svg { color: var(--blue-light); width: 25px; height: 25px; }
 .home-stats strong { font-size: 19px; line-height: 1.25; letter-spacing: -.02em; }
@@ -35,7 +39,7 @@
 .home-stats .short-label { display:none; }
 .home-stats small { margin-top: 2px; font-size: 12px; line-height: 1.27; letter-spacing: -.015em; }
 .arc-home .arc-actions { margin-top: var(--block-gap); gap: 11px; }
-.arc-home .arc-btn { min-height: 62px; font-size: 16px; }
+.arc-home .arc-btn { min-height: 62px; font-size: 16px; border-radius: var(--tile); }
 .arc-home .arc-btn svg { width: 23px; height: 23px; }
 .arc-home .arc-btn svg, .home-stats svg { stroke: currentColor; stroke-width: .24; }
 .arc-home > p, .arc-home > .arc-problem { margin-top: 14px; }
@@ -58,14 +62,13 @@
   padding: 17px;
   text-align: left;
   min-height: 149px;
-  border-radius: 27px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   align-items: start;
   gap: 53px;
 }
-.home-shortcuts strong { font-size: 16px; letter-spacing: -.02em; }
+.home-shortcuts strong { font-size: 16px; font-weight: 600; letter-spacing: -.012em; }
 .home-shortcuts .arc-art {
   position: absolute;
   height: 72%;
@@ -76,11 +79,11 @@
 .home-shortcuts .art-gift { height: 67%; bottom: 6px; }
 .home-shortcuts .arc-art img { filter: drop-shadow(0 10px 10px #0008); object-position: center bottom; }
 .home-shortcuts button span {
-  width: 57px;
+  width: 36px;
   height: 36px;
   display: grid;
   place-items: center;
-  border-radius: 999px;
+  border-radius: 50%;
   color: var(--fg);
   background: var(--control);
 }
@@ -294,7 +297,7 @@
   .home-stats small { font-size: 12px; letter-spacing: -.025em; }
   .arc-home .home-shortcuts button { padding: 15px; min-height: 142px; }
   .home-shortcuts button strong { font-size: 15px; }
-  .home-shortcuts button span { width: 49px; height: 34px; }
+  .home-shortcuts button span { width: 34px; height: 34px; }
   .profile-metrics > * { padding: 14px; gap: 5px; }
   .profile-metrics > * > span { font-size: 13px; }
   .profile-metrics small { line-height: 1.3; }
@@ -313,7 +316,6 @@
 }
 @media (max-width: 345px) {
   .home-shortcuts button strong { font-size: 14px; }
-  .home-shortcuts button span { width: 43px; }
   .profile-metrics > * { padding: 12px; }
   .devices-screen .arc-btn { font-size: 14px; }
 }
