@@ -6,6 +6,17 @@
   import DeviceIcon from '../components/DeviceIcon.svelte'
   import { daysWord } from '../lib/format.js'
 
+  import planIllustration from '../assets/setup/plan.webp'
+  import linkIllustration from '../assets/setup/link.webp'
+  import installIllustration from '../assets/setup/install.webp'
+  import connectIllustration from '../assets/setup/connect.webp'
+
+  const steps = [
+    [planIllustration, 'Выберите тариф', 'Готовый вариант или свои параметры.'],
+    [linkIllustration, 'Получите ссылку', 'Она появится после активации.'],
+    [installIllustration, 'Установите приложение', 'Подойдут Happ или INCY.'],
+    [connectIllustration, 'Импортируйте подписку', 'Выберите «Автовыбор» и подключитесь.'],
+  ]
   const base = import.meta.env.BASE_URL
   const productNames = { economy: 'Эконом', standard: 'Стандарт', family: 'Семейный' }
   const productCopy = {
@@ -54,7 +65,25 @@
   let customQuote = null
   let quoteBusy = true
   let quoteTimer
+  let quoteRequest
   let reducedMotion = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+  function navIndicator(node, section) {
+    const links = [...node.querySelectorAll('a')]
+    function position() {
+      const current = links.find(link => link.hash === '#' + section)
+      if (!current?.offsetWidth) return
+      node.style.setProperty('--nav-x', current.offsetLeft + 'px')
+      node.style.setProperty('--nav-width', current.offsetWidth + 'px')
+    }
+    const observer = new ResizeObserver(position)
+    links.forEach(link => observer.observe(link))
+    position()
+    return {
+      update(id) { section = id; position() },
+      destroy() { observer.disconnect() },
+    }
+  }
 
   function reveal(node, order = 0) {
     const preference = window.matchMedia('(prefers-reduced-motion: reduce)')
@@ -88,7 +117,10 @@
   }
   function scheduleQuote(months, devicesCount, lte) {
     clearTimeout(quoteTimer)
-    quoteTimer = setTimeout(() => loadQuote(months, devicesCount, lte), 180)
+    quoteRequest?.abort()
+    quoteRequest = new AbortController()
+    quoteBusy = true
+    quoteTimer = setTimeout(() => loadQuote(months, devicesCount, lte, quoteRequest.signal), 180)
   }
   function previewCustomPrice(months, devicesCount, lte) {
     const prices = Object.fromEntries(fallbackTariffs.filter((plan) => plan.period_months === months).map((plan) => [plan.product_code, plan.price_rub]))
@@ -107,8 +139,7 @@
     if (devicesCount <= 8 && lte <= 115) price = Math.min(price, prices.family - 1)
     return price
   }
-  async function loadQuote(months, devicesCount, lte) {
-    quoteBusy = true
+  async function loadQuote(months, devicesCount, lte, signal) {
     if (import.meta.env.DEV) {
       const price = previewCustomPrice(months, devicesCount, lte)
       customQuote = price ? { price_rub:price, monthly_rub:Math.round(price/months), preview:true } : null
@@ -117,14 +148,14 @@
     }
     try {
       const qs = new URLSearchParams({ period_months: months, device_limit: devicesCount, lte_quota_gb: lte })
-      const response = await fetch(`/api/public/custom-tariff-quote?${qs}`)
+      const response = await fetch(`/api/public/custom-tariff-quote?${qs}`, { signal })
       if (!response.ok) throw new Error('quote')
-      customQuote = await response.json()
+      const quote = await response.json()
+      if (!signal.aborted) customQuote = quote
     } catch (_) {
-      const previewPrice = import.meta.env.DEV ? previewCustomPrice(months, devicesCount, lte) : 0
-      customQuote = previewPrice ? { price_rub: previewPrice, monthly_rub: Math.round(previewPrice / months), preview: true } : null
+      if (!signal.aborted) customQuote = null
     } finally {
-      quoteBusy = false
+      if (!signal.aborted) quoteBusy = false
     }
   }
   async function loadPublicData() {
@@ -176,6 +207,7 @@
       cancelAnimationFrame(scrollFrame)
       motion.removeEventListener('change', changeMotion)
       clearTimeout(quoteTimer)
+      quoteRequest?.abort()
       document.documentElement.classList.remove('landing-document')
     }
   })
@@ -195,8 +227,7 @@
       <img src={`${base}assets/arc-flow/arc-logo.svg`} alt="" />
       <b>ArcVPN</b>
     </a>
-    <nav class="desktop-nav" aria-label="Основная навигация"
-      style:--slot={navigation.findIndex(([id]) => id === activeSection)}>
+    <nav class="desktop-nav" aria-label="Основная навигация" use:navIndicator={activeSection}>
       {#each navigation as item}
         <a class:active={activeSection === item[0]} aria-current={activeSection === item[0] ? 'location' : undefined} href={`#${item[0]}`}>{item[1]}</a>
       {/each}
@@ -240,12 +271,89 @@
       <div class="pricing-heading"><div class="story-heading" use:reveal><h2>Подписка под<br />ваши устройства</h2><p>Основной трафик безлимитный во всех тарифах.</p></div><div class="period-control" style:--period-index={periods.indexOf(selectedPeriod)} use:reveal={1} role="group" aria-label="Срок подписки">{#each periods as month}<button class:active={selectedPeriod===month} aria-pressed={selectedPeriod===month} on:click={() => selectedPeriod=month}>{month} {month===1?'месяц':'мес.'}</button>{/each}</div></div>
       {#if periodTariffs.length}<div class="plan-comparison">{#each ['economy','standard','family'] as code, index}{@const plan=periodTariffs.find(item => item.product_code===code)}{#if plan}<article use:reveal={index} class:recommended={code==='standard'}><header><h3>{productNames[code]}</h3></header><p class="plan-audience">{productCopy[code]}</p><p class="comparison-price"><strong>{plan.monthly_rub.toLocaleString('ru-RU')} ₽</strong><span>/ месяц</span></p><p class="comparison-total">{plan.price_rub.toLocaleString('ru-RU')} ₽ за {plan.period_months} {plan.period_months===1?'месяц':plan.period_months<5?'месяца':'месяцев'}</p><ul><li><ArcIcon name="confirm" size={20}/>Основной трафик безлимитный</li><li><ArcIcon name="devices" size={20}/>{plan.device_limit} {plan.device_limit>=2&&plan.device_limit<=4?'устройства':'устройств'}</li><li><ArcIcon name="trend" size={20}/>{plan.lte_quota_gb?plan.lte_quota_gb+' ГБ обхода':'Без трафика обхода'}</li></ul><button class="story-action" on:click={() => selectTariff(plan)}><ArcIcon name="wallet" size={21}/>Выбрать {productNames[code]}</button></article>{/if}{/each}</div>
       {:else if dataError}<div class="catalog-state" role="status"><b>Тарифы временно не загрузились</b><p>Актуальные цены доступны в личном кабинете.</p><a class="text-action" href="/app">Открыть кабинет</a></div>{:else}<div class="catalog-state" role="status">Загружаем тарифы…</div>{/if}
-      <details class="custom-plan" use:reveal><summary>Нужны другие параметры? <span>Собрать свой тариф <ArcIcon name="options" size={21}/></span></summary><div class="custom-layout"><div class="custom-fields"><fieldset><legend>Срок подписки</legend><div>{#each periods as month}<button class:active={customMonths===month} aria-pressed={customMonths===month} on:click={() => customMonths=month}>{month} мес.</button>{/each}</div></fieldset><label class="device-range"><span>Устройства <b>{customDevices}</b></span><input aria-label="Количество устройств" type="range" min="1" max="15" bind:value={customDevices}/></label><fieldset><legend>Трафик обхода</legend><div>{#each [0,15,30,45,75,115,175,225,500] as gb}<button class:active={customLte===gb} aria-pressed={customLte===gb} on:click={() => customLte=gb}>{gb?gb+' ГБ':'Без обхода'}</button>{/each}</div></fieldset></div><div class="custom-result" aria-live="polite"><span>{customMonths} мес. · {customDevices} устр. · {customLte} ГБ обхода</span><strong>{quoteBusy?'…':customQuote?customQuote.price_rub.toLocaleString('ru-RU')+' ₽':'Цена недоступна'}</strong>{#if customQuote?.monthly_rub}<small>{customQuote.monthly_rub.toLocaleString('ru-RU')} ₽ в месяц</small>{/if}<a class="story-action" href="/app?screen=custom-tariff" on:click={() => track('landing_custom_tariff_click')}>Создать тариф</a></div></div></details>
+      <details class="custom-plan" use:reveal>
+        <summary>
+          <span class="plan-question">Нужны другие параметры?</span>
+          <span class="plan-toggle"><ArcIcon name="options" size={20}/>Собрать свой тариф</span>
+          <i><ArcIcon name="caret" size={20}/></i>
+        </summary>
+        <div class="custom-layout">
+          <div class="custom-fields">
+            <fieldset>
+              <legend>Срок подписки</legend>
+              <div class="custom-period" style:--period-index={periods.indexOf(customMonths)}>
+                {#each periods as month}
+                  <button class:active={customMonths === month} aria-pressed={customMonths === month}
+                    on:click={() => customMonths = month}>{month} мес.</button>
+                {/each}
+              </div>
+            </fieldset>
+            <div class="device-range">
+              <label for="device-limit">Устройства</label>
+              <div class="device-count">
+                <button aria-label="На одно устройство меньше" disabled={customDevices <= 1}
+                  on:click={() => customDevices--}><span aria-hidden="true">−</span></button>
+                <output for="device-limit">{customDevices}</output>
+                <button aria-label="На одно устройство больше" disabled={customDevices >= 15}
+                  on:click={() => customDevices++}><span aria-hidden="true">+</span></button>
+              </div>
+              <input id="device-limit" aria-label="Количество устройств" type="range" min="1" max="15"
+                style:--progress={((customDevices - 1) / 14) * 100 + '%'} bind:value={customDevices}/>
+            </div>
+            <fieldset>
+              <legend>Трафик обхода</legend>
+              <div class="quota-options">
+                {#each [0,15,30,45,75,115,175,225,500] as gb}
+                  <button class:active={customLte === gb} aria-pressed={customLte === gb}
+                    on:click={() => customLte = gb}>{gb ? gb + ' ГБ' : 'Без обхода'}</button>
+                {/each}
+              </div>
+            </fieldset>
+          </div>
+          <div class="custom-result">
+            <h3>Ваш тариф</h3>
+            <dl>
+              <div><dt>Срок подписки</dt><dd>{customMonths} мес.</dd></div>
+              <div><dt>Устройства</dt><dd>{customDevices}</dd></div>
+              <div><dt>Трафик обхода</dt><dd>{customLte ? customLte + ' ГБ' : 'Без обхода'}</dd></div>
+            </dl>
+            <div class="quote" aria-live="polite" aria-busy={quoteBusy}>
+              {#if quoteBusy}
+                <span class="price-pending">Считаем стоимость…</span>
+              {:else if customQuote}
+                <strong>{customQuote.price_rub.toLocaleString('ru-RU')} ₽</strong>
+                {#if customQuote.monthly_rub}<small>{customQuote.monthly_rub.toLocaleString('ru-RU')} ₽ в месяц</small>{/if}
+              {:else}
+                <span>Цена недоступна</span>
+                <button on:click={() => scheduleQuote(customMonths, customDevices, customLte)}>Повторить расчёт</button>
+              {/if}
+            </div>
+            <a class="story-action" href={cabinetUrl({ screen:'custom-tariff', months:customMonths, devices:customDevices, lte:customLte })}
+              on:click={() => track('landing_custom_tariff_click')}>Создать тариф <ArcIcon name="arrow" size={20}/></a>
+          </div>
+        </div>
+      </details>
     </section>
 
-    <section class="story setup-story" id="steps"><div class="story-heading" use:reveal><h2>От подписки<br />до подключения</h2><p>Всё необходимое — в личном кабинете.</p></div><ol><li use:reveal><span>1</span><h3>Выберите тариф</h3><p>Готовый вариант или свои параметры.</p></li><li use:reveal={1}><span>2</span><h3>Получите ссылку</h3><p>Она появится после активации.</p></li><li use:reveal={2}><span>3</span><h3>Установите приложение</h3><p>Подойдут Happ или INCY.</p></li><li use:reveal={3}><span>4</span><h3>Импортируйте подписку</h3><p>Выберите Автовыбор и подключитесь.</p></li></ol></section>
+    <section class="story setup-story" id="steps">
+      <div class="story-heading" use:reveal>
+        <h2>От подписки до подключения</h2>
+        <p>Всё необходимое — в личном кабинете.</p>
+      </div>
+      <ol>
+        {#each steps as step, index}
+          <li>
+            <div use:reveal={index}>
+              <img src={step[0]} alt="" loading="lazy" decoding="async" width="540" height="405"/>
+              <h3>{step[1]}</h3>
+              <p>{step[2]}</p>
+            </div>
+          </li>
+        {/each}
+      </ol>
+    </section>
 
-    <section class="story answers-story" id="faq" data-nav-section><div class="story-heading" use:reveal><h2>Перед<br />подключением</h2><p>Ответы на частые вопросы.</p>{#if config.support_url}<a class="text-action" href={config.support_url}>Написать в поддержку <ArcIcon name="arrow" size={18}/></a>{/if}</div><div class="answers-list">{#each faqs as faq,index}<article use:reveal={index}><h3><button aria-expanded={openFaq===index} aria-controls={'answer-'+index} on:click={() => {openFaq=openFaq===index?-1:index;track('landing_faq_open',{index})}}><span>{faq[0]}</span><i class:expanded={openFaq===index}><ArcIcon name="add" size={22}/></i></button></h3>{#if openFaq===index}<div id={'answer-'+index} transition:slide={{duration:reducedMotion?0:220}}><p>{faq[1]}</p></div>{/if}</article>{/each}</div></section>
+    <section class="story answers-story" id="faq" data-nav-section><div class="story-heading" use:reveal><h2>Перед<br />подключением</h2><p>Ответы на частые вопросы.</p>{#if config.support_url}<a class="text-action" href={config.support_url}>Написать в поддержку <ArcIcon name="arrow" size={18}/></a>{/if}</div><div class="answers-list">{#each faqs as faq,index}<article use:reveal={index}><h3><button aria-expanded={openFaq===index} aria-controls={'answer-'+index} on:click={() => {openFaq=openFaq===index?-1:index;track('landing_faq_open',{index})}}><span>{faq[0]}</span><i class:expanded={openFaq===index}><ArcIcon name="caret" size={20}/></i></button></h3>{#if openFaq===index}<div id={'answer-'+index} transition:slide={{duration:reducedMotion?0:220}}><p>{faq[1]}</p></div>{/if}</article>{/each}</div></section>
 
     <section class="story closing-story" use:reveal><img src={base+'assets/arc-flow/arc-logo.svg'} alt=""/><h2>ArcVPN готов<br />к подключению</h2><p>ArcVPN — VPN для телефона и&nbsp;компьютера.<br />Одна подписка. Управление через сайт и&nbsp;Telegram.</p><nav><a class="story-action" href="/app">Личный кабинет <ArcIcon name="arrow" size={18}/></a><a class="text-action" href="#tariffs">Посмотреть тарифы</a></nav></section>
   </main>
@@ -445,7 +553,7 @@
   @media(hover:hover) {
     .primary:hover, .story-action:not(:disabled):hover { filter:brightness(.96); }
     .nav-cta:hover, .secondary-action:hover, .plan-comparison article:not(.recommended) .story-action:hover,
-    .custom-fields button:hover { filter:brightness(1.13); }
+    .custom-fields button:not(:disabled):hover { filter:brightness(1.13); }
   }
   @media(max-width:620px) {
     .landing .nav-cta { min-height:44px; padding:10px 14px; gap:7px; font-size:clamp(12px,3.55vw,14px); }
@@ -453,7 +561,7 @@
     .hero-actions { width:100%; }
   }
 
-  .period-control {
+  .period-control,.custom-period {
     position:relative;
     isolation:isolate;
     display:grid;
@@ -463,7 +571,7 @@
     border-radius:999px;
     background:var(--surface);
   }
-  .period-control::before {
+  .period-control::before,.custom-period::before {
     content:'';
     position:absolute;
     inset:4px auto 4px 4px;
@@ -474,7 +582,7 @@
     transform:translateX(calc(var(--period-index) * 100%));
     transition:transform .36s var(--spring);
   }
-  .period-control button {
+  .period-control button,.custom-period button {
     min-height:44px;
     padding:0 4px;
     border-radius:inherit;
@@ -485,18 +593,7 @@
     white-space:nowrap;
     transition:color .22s;
   }
-  .period-control button.active { color:var(--snow); }
-  .custom-fields button {
-    min-height:46px;
-    padding:8px 4px;
-    border-radius:17px;
-    background:var(--raised);
-    color:var(--snow);
-    font-size:15px;
-    font-weight:500;
-    transition:background .22s,box-shadow .22s,transform .18s;
-  }
-  .custom-fields button.active { background:var(--choice); box-shadow:var(--choice-edge); }
+  .period-control button.active,.custom-period button.active { color:var(--snow); }
   @media(prefers-reduced-motion:reduce) {
     .landing :is(.nav-cta,.primary,.story-action,.custom-fields button,.period-control button):not(:disabled):active { transform:none; }
   }
@@ -520,11 +617,11 @@
   .profile-list > div { padding:0; }
   .profile-list dt { font-size:16px; font-weight:700; }
   .profile-list dd { max-width:460px; margin:8px 0 0; font-size:16px; color:#b9c1d3; line-height:1.5; }
-  .client-proof { position:relative; min-width:0; aspect-ratio:1.12; overflow:hidden; isolation:isolate; background:radial-gradient(ellipse at 56% 52%,rgb(46 100 237 / 22%),transparent 70%); mask-image:linear-gradient(to bottom,#000 65%,transparent 100%); -webkit-mask-image:linear-gradient(to bottom,#000 65%,transparent 100%); }
+  .client-proof { position:relative; min-width:0; aspect-ratio:1.12; overflow:hidden; isolation:isolate; background:radial-gradient(ellipse at 55% 54%,rgb(238 241 250 / 12%),transparent 69%); mask-image:linear-gradient(to bottom,#000 65%,transparent 100%); -webkit-mask-image:linear-gradient(to bottom,#000 65%,transparent 100%); }
   .client-proof figure { position:absolute; margin:0; }
   .client-proof .phone-happ { z-index:1; top:37%; left:8%; width:47%; transform:rotate(-2.2deg); }
   .client-proof .phone-incy { z-index:2; top:10%; left:37%; width:60%; transform:rotate(1.2deg); }
-  .client-proof img { display:block; width:100%; height:auto; filter:brightness(1.12) drop-shadow(0 0 2px rgb(135 174 255 / 24%)) drop-shadow(0 20px 24px #0008); }
+  .client-proof img { display:block; width:100%; height:auto; filter:brightness(1.12) drop-shadow(0 0 2px rgb(255 255 255 / 14%)) drop-shadow(0 20px 24px #0008); }
   .bypass-story { display:grid; grid-template-columns:1fr 1fr; gap:90px; align-items:center; }
   .bypass-story .text-action { margin-top:24px; }
   .traffic-explanation { padding:12px 0 12px 32px; }
@@ -550,29 +647,86 @@
   .plan-comparison li { display:flex; align-items:center; gap:10px; color:var(--snow); font-size:15px; line-height:1.4; }
   .plan-comparison li :global(.arc-icon) { color:var(--snow); flex:none; }
   .catalog-state { display:grid; place-content:center; min-height:260px; color:#b9c1d3; text-align:center; }
-  .custom-plan { margin-top:24px; padding:0 24px; border-radius:20px; background:var(--surface); }
-  .custom-plan summary { display:flex; justify-content:space-between; align-items:center; gap:18px; min-height:76px; cursor:pointer; list-style:none; color:#b9c1d3; font-size:15px; }
+  .custom-plan { margin-top:24px; padding:0 clamp(20px,2.4vw,32px); border-radius:22px; background:var(--surface); }
+  .custom-plan summary { display:flex; align-items:center; gap:14px; min-height:76px; cursor:pointer; list-style:none; color:var(--steel); font-size:15px; }
   .custom-plan summary::-webkit-details-marker { display:none; }
-  .custom-plan summary > span { display:flex; align-items:center; gap:12px; color:var(--accent); font-weight:650; }
+  .plan-toggle { display:flex; align-items:center; gap:10px; margin-left:auto; color:var(--snow); font-weight:600; }
+  .custom-plan summary i { display:flex; transform:rotate(90deg); transition:transform .32s var(--spring); }
+  .custom-plan[open] summary i { transform:rotate(270deg); }
   .custom-plan summary:focus-visible { outline:2px solid var(--accent); outline-offset:4px; }
-  .custom-layout { display:grid; grid-template-columns:1fr 280px; gap:52px; padding:12px 0 30px; }
-  .custom-fields { display:grid; gap:24px; }
+  .custom-layout {
+    display:grid;
+    grid-template-columns:minmax(0,1.55fr) minmax(290px,1fr);
+    gap:clamp(28px,5.5vw,82px);
+    padding:28px 0 32px;
+    border-top:1px solid var(--line);
+  }
+  .custom-fields { display:grid; gap:20px; }
   .custom-fields fieldset { min-width:0; margin:0; padding:0; border:0; }
-  .custom-fields legend,.device-range > span { display:block; margin-bottom:12px; color:#c6d2dc; font-size:15px; }
-  .custom-fields fieldset > div { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
-  .custom-fields fieldset:first-child > div { grid-template-columns:repeat(4,minmax(0,1fr)); }
-  .device-range { display:block; }
-  .device-range > span { display:flex; justify-content:space-between; }
-  .device-range input { width:100%; min-height:32px; accent-color:#2e64ed; }
-  .custom-result { display:flex; flex-direction:column; align-items:flex-start; justify-content:center; padding-left:30px; }
-  .custom-result > span,.custom-result small { color:var(--steel); font-size:14px; line-height:1.5; }
-  .custom-result strong { margin:16px 0 6px; font-size:40px; font-weight:600; letter-spacing:-.04em; }
+  .custom-fields legend,.device-range label { padding:0; font-size:16px; font-weight:560; letter-spacing:-.015em; }
+  .custom-fields legend { margin-bottom:12px; }
+  .custom-period { width:100%; background:#0c0e13; }
+  .quota-options { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+  .quota-options button { min-height:44px; padding:6px; background:var(--raised); border-radius:14px; color:#c7cddd; font-size:14px; font-weight:520; transition:background .22s,box-shadow .22s,transform .18s; }
+  .quota-options button.active { background:var(--choice); box-shadow:var(--choice-edge); color:var(--snow); }
+  .device-range { display:grid; grid-template-columns:1fr auto; align-items:center; }
+  .device-count { display:flex; align-items:center; border-radius:999px; background:#0c0e13; }
+  .device-count button { display:grid; place-items:center; width:44px; height:44px; border-radius:50%; font-size:22px; color:var(--snow); background:transparent; transition:background .2s,transform .18s; }
+  .device-count output { min-width:30px; text-align:center; font-size:16px; font-weight:600; font-variant-numeric:tabular-nums; }
+  .device-range input {
+    grid-column:1/-1;
+    appearance:none;
+    width:100%;
+    margin:0;
+    height:36px;
+    background:transparent;
+    --track:linear-gradient(to right,#457cff var(--progress),#303542 var(--progress));
+    cursor:pointer;
+  }
+  .device-range input::-webkit-slider-runnable-track { height:6px; border-radius:99px; background:var(--track); }
+  .device-range input::-moz-range-track { height:6px; border-radius:99px; background:var(--track); }
+  .device-range input::-webkit-slider-thumb {
+    appearance:none; width:20px; height:20px; margin-top:-7px; border-radius:50%;
+    background:var(--snow); box-shadow:0 2px 6px #0006; transition:transform .2s var(--spring);
+  }
+  .device-range input::-moz-range-thumb { width:20px; height:20px; border:0; border-radius:50%; background:var(--snow); box-shadow:0 2px 6px #0006; }
+  .device-range input:focus-visible { outline:2px solid var(--accent); outline-offset:2px; border-radius:10px; }
+  .custom-result {
+    display:flex;
+    flex-direction:column;
+    padding:clamp(22px,2.3vw,32px);
+    border-radius:18px;
+    background:var(--raised);
+    font-variant-numeric:tabular-nums;
+  }
+  .custom-result h3 { margin:0; font-size:22px; font-weight:600; letter-spacing:-.03em; }
+  .custom-result dl { display:grid; gap:14px; margin:24px 0; padding-bottom:24px; border-bottom:1px solid var(--line); font-size:15px; }
+  .custom-result dl div { display:flex; justify-content:space-between; gap:8px; }
+  .custom-result dt,.custom-result small,.price-pending { color:var(--steel); }
+  .custom-result dd { margin:0; font-weight:550; }
+  .quote { display:flex; flex-direction:column; align-items:flex-start; justify-content:center; gap:6px; min-height:74px; margin-top:auto; }
+  .quote strong { font-size:40px; font-weight:600; line-height:1.12; letter-spacing:-.045em; }
+  .quote small,.quote button { font-size:14px; }
+  .quote button { min-height:40px; padding:0; background:none; color:var(--accent); }
   .custom-result .story-action { width:100%; margin-top:22px; }
-  .setup-story ol { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:24px; margin:48px 0 0; padding:0; list-style:none; }
-  .setup-story li { position:relative; }
-  .setup-story li > span { width:38px; height:38px; display:grid; place-items:center; border:1px solid #344d81; border-radius:50%; color:var(--accent); font-size:15px; }
-  .setup-story h3 { margin:24px 0 10px; font-size:17px; font-weight:600; letter-spacing:-.02em; }
-  .setup-story li p { max-width:220px; margin:0; color:var(--steel); font-size:16px; line-height:1.5; }
+  .setup-story .story-heading { text-align:center; }
+  .setup-story .story-heading p { max-width:none; margin:18px auto 0; }
+  .setup-story ol {
+    display:grid;
+    grid-template-columns:repeat(4,minmax(0,1fr));
+    margin:48px 0 0;
+    padding:0;
+    border-radius:24px;
+    border:1px solid var(--line);
+    background:#0e0f13;
+    overflow:hidden;
+    list-style:none;
+  }
+  .setup-story li { padding:22px clamp(18px,1.7vw,24px) 32px; }
+  .setup-story li + li { border-left:1px solid var(--line); }
+  .setup-story img { display:block; width:100%; max-width:240px; height:auto; margin:0 auto 18px; }
+  .setup-story h3 { margin:0 0 9px; font-size:17px; font-weight:600; line-height:1.3; letter-spacing:-.025em; }
+  .setup-story li p { margin:0; color:var(--steel); font-size:15px; line-height:1.48; text-wrap:pretty; }
   .answers-story { display:grid; grid-template-columns:.85fr 1.15fr; gap:88px; }
   .answers-story .text-action { margin-top:22px; }
   .answers-list { background:var(--surface); border-radius:22px; overflow:hidden; align-self:start; }
@@ -602,9 +756,10 @@
     place-items:center;
     flex:none;
     color:var(--steel);
+    transform:rotate(90deg);
     transition:transform .32s var(--spring),color .2s;
   }
-  .answers-list i.expanded { transform:rotate(45deg); color:var(--accent); }
+  .answers-list i.expanded { transform:rotate(270deg); color:var(--accent); }
   .answers-list p { margin:0; padding:0 46px 18px 18px; color:var(--steel); font-size:15px; line-height:1.5; }
   @media(hover:hover) {
     .answers-list button[aria-expanded=false]:hover { background:var(--raised); }
@@ -628,12 +783,14 @@
   }
   .landing-nav .brand { transform:translateX(6px); }
   @media(min-width:901px) {
+    .landing-nav { display:grid; grid-template-columns:1fr auto 1fr; gap:12px; }
+    .landing-nav .brand { justify-self:start; }
+    .landing-nav .nav-cta { justify-self:end; }
     .landing .desktop-nav {
       position:relative;
-      display:grid;
-      grid-template-columns:repeat(4,minmax(0,1fr));
-      gap:0;
-      max-width:490px;
+      display:flex;
+      flex:0 0 auto;
+      gap:4px;
       margin-inline:auto;
       isolation:isolate;
     }
@@ -642,18 +799,18 @@
       position:absolute;
       z-index:-1;
       inset:0 auto 0 0;
-      width:25%;
+      width:var(--nav-width,0px);
       border-radius:999px;
       background:linear-gradient(150deg,#414754,#2c303b);
       box-shadow:inset 0 1px 1px #ffffff32,inset 0 -1px 1px #cddfff14,0 3px 8px #0002;
       opacity:0;
-      transform:translateX(calc(100% * var(--slot)));
-      transition:transform .43s cubic-bezier(.2,.92,.28,1.16),opacity .2s;
+      transform:translateX(var(--nav-x,0px));
+      transition:transform .4s var(--spring),width .36s ease,opacity .2s;
     }
     .compact .desktop-nav::before { opacity:1; }
     .landing .desktop-nav a {
       display:grid; place-items:center; min-height:44px;
-      padding:0; border-radius:999px; color:var(--steel);
+      padding:0 clamp(12px,1.38vw,19px); border-radius:999px; color:var(--steel);
       font-size:14px; font-weight:560; transition:color .2s,background .2s;
     }
     .landing .desktop-nav a.active,.landing .desktop-nav a:hover { color:var(--snow); }
@@ -690,16 +847,12 @@
     .profile-list dd { font-size:16px; }
     .traffic-explanation { padding-left:22px; }
     .traffic-explanation strong { font-size:24px; }
-    .setup-story ol { gap:16px; }
-    .setup-story h3 { font-size:15px; }
   }
   @media(min-width:651px) and (max-width:820px) {
     .plan-comparison article { padding:14px; }
     .landing .plan-comparison .story-action { font-size:13px; }
     .comparison-price strong { font-size:31px; }
     .plan-comparison li { font-size:14px; }
-    .custom-layout { gap:22px; grid-template-columns:minmax(0,1fr) 220px; }
-    .custom-fields button { font-size:13px; }
   }
   @media(max-width:650px) {
     .story { width:calc(100% - 40px); padding:64px 0; }
@@ -710,7 +863,6 @@
     .trial-choices article > div { max-width:none; }
     .trial-choices .story-action { justify-self:stretch; }
     .custom-plan { padding-inline:16px; }
-    .custom-fields button { font-size:clamp(12px,3.55vw,14px); padding-inline:2px; }
     .closing-story .story-action { width:min(100%,300px); }
     .apps-story { position:relative; }
     .apps-description { display:contents; }
@@ -733,14 +885,6 @@
     .plan-comparison ul { grid-column:1/-1; margin:20px 0 0; padding:20px 0; gap:12px; }
     .plan-comparison li { align-items:center; font-size:15px; }
     .plan-comparison .story-action { grid-column:1/-1; }
-    .custom-plan summary { align-items:flex-start; justify-content:center; flex-direction:column; gap:8px; padding:18px 0; font-size:15px; }
-    .custom-layout { grid-template-columns:1fr; gap:28px; }
-    .custom-result { padding:24px 0 0; }
-    .setup-story ol { grid-template-columns:1fr; gap:26px; margin-top:32px; }
-    .setup-story li { display:grid; grid-template-columns:38px 1fr; gap:6px 16px; }
-    .setup-story li > span { grid-row:1/3; }
-    .setup-story h3 { margin:2px 0 0; font-size:16px; }
-    .setup-story li p { max-width:none; grid-column:2; }
     .answers-list button { min-height:62px; padding-inline:16px; }
     .closing-story nav { flex-direction:column; gap:14px; }
     .closing-story { margin-bottom:48px; }
@@ -752,9 +896,72 @@
     .footer-meta { align-items:flex-start; flex-direction:column; gap:0; margin-top:24px; }
     .footer-wordmark { margin-top:24px; font-size:25vw; }
   }
+  @media(max-width:1050px) {
+    .setup-story ol { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .setup-story li { padding:18px 26px 26px; }
+    .setup-story li:nth-child(odd) { border-left:0; }
+    .setup-story li:nth-child(n+3) { border-top:1px solid var(--line); }
+    .setup-story img { max-width:192px; }
+  }
+  @media(max-width:760px) {
+    .custom-layout { grid-template-columns:minmax(0,1fr); gap:24px; padding:22px 0 16px; }
+    .custom-result { padding:18px 0 0; background:none; border-top:1px solid var(--line); border-radius:0; }
+    .custom-result h3,.custom-result dl { display:none; }
+    .quote { flex-direction:row; flex-wrap:wrap; align-items:center; justify-content:space-between; min-height:40px; }
+    .quote strong { font-size:32px; }
+    .custom-result .story-action { margin-top:14px; min-height:52px; }
+    .custom-period button,.quota-options button { min-width:0; font-size:clamp(12px,3.55vw,14px); padding-inline:2px; }
+  }
+  @media(max-width:620px) {
+    .plan-question { display:none; }
+    .plan-toggle { margin:0 auto 0 0; }
+    .custom-plan summary { min-height:66px; }
+    .setup-story ol { grid-template-columns:1fr; margin-top:30px; }
+    .setup-story li { padding:20px 16px 20px 6px; }
+    .setup-story li + li { border-top:1px solid var(--line); border-left:0; }
+    .setup-story li > div { display:grid; grid-template-columns:36% minmax(0,1fr); gap:6px 10px; align-items:center; }
+    .setup-story img { grid-row:1/3; margin:0; }
+    .setup-story h3 { align-self:end; margin:0; font-size:16px; }
+    .setup-story li p { align-self:start; font-size:14px; }
+  }
+  @media(max-width:380px) {
+    .quote strong { font-size:28px; }
+    .quote small { font-size:13px; }
+    .landing .custom-result .story-action { font-size:14px; padding-inline:12px; }
+    .quota-options { gap:5px; }
+  }
+  @media(hover:hover) {
+    .device-count button:not(:disabled):hover,.quota-options button:not(.active):hover { background:var(--control); }
+    .custom-plan summary:hover i { color:var(--snow); }
+  }
+  @keyframes enter {
+    from { opacity:0; translate:0 14px; }
+    to { opacity:1; translate:0 0; }
+  }
+  @keyframes phone-enter {
+    from { translate:0 18%; }
+    to { translate:0 0; }
+  }
+  @media(prefers-reduced-motion:no-preference) {
+    .hero-copy > * { animation:enter .64s cubic-bezier(.2,.8,.24,1) backwards; }
+    .hero-copy .hero-text { animation-delay:.08s; }
+    .hero-copy .hero-actions { animation-delay:.16s; }
+    .client-proof:global(.reveal-visible) figure { animation:phone-enter .88s cubic-bezier(.2,.78,.26,1) .06s backwards; }
+    .client-proof:global(.reveal-visible) .phone-incy { animation-delay:.17s; }
+    .custom-plan[open] .custom-layout { animation:enter .36s ease-out backwards; }
+    .quote strong { animation:enter .25s ease-out backwards; }
+    .device-range input:active::-webkit-slider-thumb { transform:scale(1.16); }
+    .setup-story img { transition:transform .52s cubic-bezier(.18,.84,.3,1.22); }
+    .story-action :global(.arc-icon),.primary :global(.arc-icon) { transition:transform .26s var(--spring); }
+    @media(hover:hover) {
+      .setup-story li:hover img { transform:translateY(-7px) scale(1.05); }
+      .story-action:hover :global(.arc-icon),.primary:hover :global(.arc-icon) { transform:translateX(3px); }
+    }
+  }
   @media(prefers-reduced-motion:reduce) {
     :global(.landing-document) { scroll-behavior:auto; }
     .landing :global(.reveal-pending),.landing :global(.reveal-visible) { opacity:1; transform:none; transition:none; }
+    .device-range input::-webkit-slider-thumb { transition:none; }
     .landing *, .landing *::before, .landing *::after { transition-duration:0s!important; }
   }
 

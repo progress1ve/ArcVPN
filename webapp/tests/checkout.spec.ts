@@ -83,6 +83,29 @@ test('СБП, промокод, недоступное автопродлени�
   await expect(page.locator('.arc-connect')).toBeVisible()
 })
 
+test('Конструктор лендинга сохраняет выбранные параметры при переходе в кабинет', async ({ page }) => {
+  await page.goto('/')
+  const builder = page.locator('details.custom-plan')
+  await builder.locator('summary').click()
+  await builder.getByRole('button', { name: '6 мес.' }).click()
+  const range = builder.getByRole('slider')
+  await range.press('End')
+  await expect(builder.getByRole('button', { name: 'На одно устройство больше' })).toBeDisabled()
+  await range.press('ArrowLeft')
+  const delayed = page.waitForRequest((req) => req.url().includes('lte_quota_gb=175'))
+  await builder.getByRole('button', { name: '175 ГБ', exact: true }).click()
+  await delayed
+  await builder.getByRole('button', { name: '225 ГБ', exact: true }).click()
+  await expect(builder.locator('.quote')).toContainText('850')
+  const proceed = builder.getByRole('link', { name: 'Создать тариф' })
+  await expect(proceed).toHaveAttribute('href', '/app?screen=custom-tariff&months=6&devices=14&lte=225')
+  await proceed.click()
+  await expect(page.locator('.arc-stepper')).toContainText('14')
+  await expect(button(page, '6 мес.')).toHaveAttribute('aria-pressed', 'true')
+  await expect(button(page, '225 ГБ')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('.price-summary')).toContainText('850')
+})
+
 test('Конструктор, выбор 1–15 устройств и устаревшие ответы котировки', async ({ page, data }) => {
   await page.goto('/app?screen=custom-tariff&months=6')
   await expect(button(page, '6 мес.')).toHaveAttribute('aria-pressed', 'true')
