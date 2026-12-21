@@ -85,7 +85,7 @@ async def show_my_keys(
         await safe_edit_or_send(
             message,
             text,
-            photo=FSInputFile(Path(__file__).resolve().parents[2] / "assets" / "arc-subscription-v1.png"),
+            photo=FSInputFile(Path(__file__).resolve().parents[2] / "assets" / "arc-subscription-v2.png"),
             reply_markup=builder.as_markup(),
             force_new=not is_callback,
         )
@@ -156,7 +156,7 @@ async def show_my_keys(
     await safe_edit_or_send(
         message,
         text,
-        photo=FSInputFile(Path(__file__).resolve().parents[2] / "assets" / "arc-subscription-v1.png"),
+        photo=FSInputFile(Path(__file__).resolve().parents[2] / "assets" / "arc-subscription-v2.png"),
         reply_markup=builder.as_markup(),
         force_new=not is_callback,
     )
