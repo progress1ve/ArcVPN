@@ -163,6 +163,23 @@ body {
   color: #f5f5f5;
 }
 
+/* Keep the mark in the same place while the bundle and the session load. */
+.cabinet-mode #app[data-telegram] { --launch-y: 32dvh; }
+.cabinet-mode #app[data-telegram][aria-busy]::after,
+#app[data-telegram] .arc-center[aria-busy] .arc-brand {
+  position: fixed;
+  top: var(--launch-y);
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 42px;
+  height: 38px;
+  min-height: 0;
+}
+.cabinet-mode #app[data-telegram][aria-busy]::after {
+  content: '';
+  background: center / contain no-repeat url('/assets/arc-flow/arc-logo.svg');
+}
+
 button {
   font: inherit;
   color: inherit;

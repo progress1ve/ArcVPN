@@ -1,5 +1,5 @@
 import './app.css'
-import { initTelegram } from './lib/telegram.js'
+import { initTelegram, tg } from './lib/telegram.js'
 
 const target = document.getElementById('app')
 const query = new URLSearchParams(location.search)
@@ -16,6 +16,7 @@ async function start() {
     document.querySelector('meta[name="theme-color"]').content = '#050608'
     document.querySelector('meta[name="viewport"]').content = 'width=device-width, initial-scale=1, viewport-fit=cover'
     document.querySelector('meta[name="description"]').content = 'Личный кабинет ArcVPN. Подписка, устройства, тарифы, трафик и поддержка.'
+    if (tg?.initData) target.setAttribute('data-telegram', '')
     target.setAttribute('aria-busy', 'true')
     const { mountCabinet } = await import('./cabinet/index.tsx')
     target.removeAttribute('aria-busy')

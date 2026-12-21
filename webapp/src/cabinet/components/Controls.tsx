@@ -7,7 +7,7 @@ export function Brand() {
   return (
     <div className="arc-brand">
       <img width="25" height="23" src={import.meta.env.BASE_URL + 'assets/arc-flow/arc-logo.svg'} alt="" />
-      ArcVPN
+      <span>ArcVPN</span>
     </div>
   )
 }

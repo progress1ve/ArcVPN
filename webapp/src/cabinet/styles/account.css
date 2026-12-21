@@ -1,7 +1,14 @@
-.arc:has(.page-home) {
+.arc:has(.page-home) { position: relative; }
+.arc:has(.page-home)::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto;
+  height: clamp(330px,58dvh,670px);
+  z-index: -1;
+  pointer-events: none;
   background:
-    radial-gradient(ellipse min(62vw,510px) clamp(190px,32dvh,350px) at 50% -30px, #245bd9b8, #14398870 48%, transparent 98%),
-    radial-gradient(ellipse min(90vw,780px) clamp(300px,47dvh,530px) at 50% 0, #122451, var(--canvas));
+    radial-gradient(ellipse min(52vw,420px) 47% at 50% 9%, #2968ed35, transparent 100%),
+    radial-gradient(ellipse min(86vw,745px) 75% at 50% 4%, #102040, #0b1429 52%, transparent 100%);
 }
 .page-home {
   display: grid;
@@ -11,12 +18,12 @@
 }
 .arc-home {
   --block-gap: clamp(14px,2.1dvh,20px);
+  --line: rgb(191 205 247 / 7%);
   --tile: 26px;
   width: 100%;
   text-align: center;
 }
 .arc-home .arc-pair > button { box-shadow: inset 0 0 0 1px var(--line); }
-.arc-home .arc-brand { text-shadow: 0 1px 9px #061d6099; }
 .home-status { padding: clamp(22px,3.8dvh,38px) 0 clamp(22px,3.3dvh,32px); }
 .home-status h1 { margin: 8px 0 10px; }
 .home-status .count { font-size: 22px; color: var(--sub); font-weight: 500; line-height: 1.05; }
@@ -26,6 +33,7 @@
 .home-status p:last-child { color: var(--sub); }
 .arc-home .home-stats button {
   text-align: left;
+  border-radius: 999px;
   min-height: 68px;
   padding: 11px 15px;
   display: flex;
@@ -33,13 +41,13 @@
   justify-content: center;
   gap: 10px;
 }
-.home-stats svg { color: var(--blue-light); width: 25px; height: 25px; }
+.home-stats svg { color: var(--fg); width: 25px; height: 25px; }
 .home-stats strong { font-size: 19px; line-height: 1.25; letter-spacing: -.02em; }
 .home-stats .arc-unit { font-size: .88em; color: #ccd2e2; font-weight: 500; }
 .home-stats .short-label { display:none; }
 .home-stats small { margin-top: 2px; font-size: 12px; line-height: 1.27; letter-spacing: -.015em; }
 .arc-home .arc-actions { margin-top: var(--block-gap); gap: 11px; }
-.arc-home .arc-btn { min-height: 62px; font-size: 16px; border-radius: var(--tile); }
+.arc-home .arc-btn { min-height: 62px; font-size: 16px; }
 .arc-home .arc-btn svg { width: 23px; height: 23px; }
 .arc-home .arc-btn svg, .home-stats svg { stroke: currentColor; stroke-width: .24; }
 .arc-home > p, .arc-home > .arc-problem { margin-top: 14px; }
@@ -79,13 +87,11 @@
 .home-shortcuts .art-gift { height: 67%; bottom: 6px; }
 .home-shortcuts .arc-art img { filter: drop-shadow(0 10px 10px #0008); object-position: center bottom; }
 .home-shortcuts button span {
-  width: 36px;
+  width: 28px;
   height: 36px;
   display: grid;
   place-items: center;
-  border-radius: 50%;
-  color: var(--fg);
-  background: var(--control);
+  color: var(--sub);
 }
 .page-profile { --top: calc(26px + var(--safe-top)); }
 @media (max-width: 899px) {
@@ -297,7 +303,7 @@
   .home-stats small { font-size: 12px; letter-spacing: -.025em; }
   .arc-home .home-shortcuts button { padding: 15px; min-height: 142px; }
   .home-shortcuts button strong { font-size: 15px; }
-  .home-shortcuts button span { width: 34px; height: 34px; }
+  .home-shortcuts button span { height: 34px; }
   .profile-metrics > * { padding: 14px; gap: 5px; }
   .profile-metrics > * > span { font-size: 13px; }
   .profile-metrics small { line-height: 1.3; }

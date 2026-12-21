@@ -4,6 +4,18 @@ import { api } from '../lib/api'
 import type { Page, Tab } from '../lib/contracts'
 import { forgetParams, readEntry } from '../lib/intent'
 
+function prepareLaunch(main: HTMLElement) {
+  const brand = main.querySelector<HTMLElement>('.arc-brand')
+  const mark = brand?.querySelector('img')
+  if (!brand || !mark || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  // Measure the destination before animating from the loading position.
+  main.dataset.arrival = 'launch'
+  const { x, y, width, height } = mark.getBoundingClientRect()
+  brand.style.setProperty('--from-x', `calc(50vw - ${x + width / 2}px)`)
+  brand.style.setProperty('--from-y', `calc(var(--launch-y) - ${y + height / 2}px)`)
+  brand.classList.add('launch-mark')
+}
+
 export type Navigation = ReturnType<typeof useNavigation>
 export function useNavigation() {
   const [entry] = useState(() => readEntry())
@@ -70,6 +82,9 @@ export function useNavigation() {
           : stack.length > previousDepth.current
             ? 'next'
             : 'tab'
+      if (firstRender.current && tg?.initData && main.classList.contains('page-home')) {
+        prepareLaunch(main)
+      }
     }
     previousDepth.current = stack.length
     if (!firstRender.current && page) {

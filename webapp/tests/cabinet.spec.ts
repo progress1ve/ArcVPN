@@ -1,5 +1,49 @@
 import { test, expect, button, sbpOption, snap, tab, telegram } from './fixture'
 
+test('Mini App показывает знак при загрузке и раскрывает главную только при первом входе', async ({
+  page,
+}) => {
+  await telegram(page)
+  let release!: () => void
+  const pending = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  await page.route('**/api/status*', async (route) => {
+    await pending
+    await route.fallback()
+  })
+  await page.goto('/app', { waitUntil: 'domcontentloaded' })
+  const busy = page.locator('.arc-center[aria-busy]')
+  await expect(busy.locator('img')).toBeVisible()
+  await expect(busy.locator('.arc-brand span')).toBeHidden()
+  release()
+  const home = page.locator('.page-home')
+  await expect(home).toHaveAttribute('data-arrival', 'launch')
+  await expect(home.locator('.arc-brand')).toHaveCSS('animation-name', 'arc-lockup')
+  await expect(home.locator('.arc-brand img')).toHaveCSS('animation-name', 'arc-mark')
+  await expect(home.locator('.arc-brand span')).toHaveText('ArcVPN')
+  await snap(page, 'launch')
+  await tab(page, 'Друзья').click()
+  await tab(page, 'Главная').click()
+  await expect(home).toHaveAttribute('data-arrival', 'tab')
+  await expect(home.locator('.arc-brand')).toHaveCSS('animation-name', 'none')
+})
+
+test('В Telegram уменьшение движения отключает вступление, прямой вход сохраняет маршрут', async ({
+  page,
+}) => {
+  await telegram(page)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto('/app')
+  await expect(page.locator('.page-home')).toHaveAttribute('data-arrival', 'initial')
+  await expect(page.locator('.arc-brand img')).toHaveCSS('animation-name', 'none')
+  await expect(page.locator('.home-stats')).toHaveCSS('animation-name', 'none')
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.goto('/app?screen=connect')
+  await expect(page.locator('.page-connect')).toBeVisible()
+  await expect(page.locator('.launch-mark')).toHaveCount(0)
+})
+
 test('На боковой панели круг остаётся в центре каждой вкладки при разной высоте окна', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto('/app')
@@ -35,6 +79,15 @@ for (const [width, height] of [
     await page.goto('/app')
     await expect(page.getByRole('heading', { name: '331 день' })).toBeVisible()
     await expect(page.locator('.home-stats')).toContainText('40 ГБ')
+    await expect(page.locator('.page-home')).toHaveAttribute('data-arrival', 'initial')
+    await expect(page.locator('.home-stats svg').first()).toHaveCSS('color', 'rgb(247, 249, 255)')
+    const buttons = page.locator('.home-stats button, .arc-home .arc-actions button')
+    await expect(buttons).toHaveCount(4)
+    expect(
+      await buttons.evaluateAll((items) =>
+        items.every((el) => parseFloat(getComputedStyle(el).borderTopLeftRadius) >= el.clientHeight / 2),
+      ),
+    ).toBeTruthy()
     await snap(page, 'home')
     const lens = page.locator('.nav-lens')
     const lensAppearance = () =>

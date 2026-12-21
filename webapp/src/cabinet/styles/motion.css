@@ -1,4 +1,8 @@
 /* Screen transitions never delay the next action. The dock has its own pointer-driven spring. */
+#app[data-telegram] .arc-center[aria-busy] { animation: none; }
+#app[data-telegram] .arc-center[aria-busy] .arc-brand img { width: 100%; height: 100%; }
+#app[data-telegram] .arc-center[aria-busy] .arc-brand span { display: none; }
+
 @media (prefers-reduced-motion: no-preference) {
   .arc { overflow-x: clip; }
   .arc-page[data-arrival="next"] { --travel: 28px; animation-name: arc-route; }
@@ -38,6 +42,31 @@
   .method-option .payment-mark { animation: arc-scale .38s var(--spring); }
   .method-option > svg { transition: transform .32s var(--spring); }
   .method-option:active > svg { transform: translateX(5px); }
+
+  .arc:has([data-arrival="launch"])::before { animation: arc-dim .72s ease-out; }
+  .page-home[data-arrival="launch"] { animation: none; }
+  [data-arrival="launch"] .arc-brand { width: max-content; margin-inline: auto; }
+  [data-arrival="launch"] .launch-mark {
+    transform-origin: 12.5px 50%;
+    animation: arc-lockup .45s .18s cubic-bezier(.39,0,.16,1) backwards;
+  }
+  .launch-mark img { animation: arc-mark .43s cubic-bezier(.35,.07,.2,1); }
+  .launch-mark span { animation: arc-word .33s .24s cubic-bezier(.32,.08,.28,1) backwards; }
+  [data-arrival="launch"] .home-status,
+  [data-arrival="launch"] .home-stats,
+  [data-arrival="launch"] .arc-actions,
+  [data-arrival="launch"] .home-shortcuts,
+  [data-arrival="launch"] ~ .arc-nav {
+    animation: arc-reveal .35s .48s cubic-bezier(.2,.75,.22,1) backwards;
+  }
+  [data-arrival="launch"] .home-stats { animation-delay: .54s; }
+  [data-arrival="launch"] .arc-actions { animation-delay: .60s; }
+  [data-arrival="launch"] .home-shortcuts { animation-delay: .66s; }
+  [data-arrival="launch"] ~ .arc-nav { animation-delay: .70s; }
+  [data-arrival="launch"] .arc-home > :is(.offer,p,.arc-problem) { animation: arc-dim .34s .60s backwards; }
+  [data-arrival="launch"] .home-status .count span,
+  [data-arrival="launch"] .home-status p,
+  [data-arrival="launch"] .home-shortcuts .arc-art { animation: none; }
 }
 
 @media (hover:hover) and (pointer:fine) and (prefers-reduced-motion: no-preference) {
@@ -48,6 +77,17 @@
 @keyframes arc-route { from { opacity: .14; transform: translateX(var(--travel)); } }
 @keyframes arc-tab { from { opacity: .23; transform: scale(.991) translateY(5px); } }
 @keyframes arc-dim { from { opacity: 0; } to { opacity: 1; } }
+@keyframes arc-lockup {
+  from { transform: translate(var(--from-x),var(--from-y)) scale(1.67); }
+}
+@keyframes arc-mark { from { transform: rotate(-180deg); } }
+@keyframes arc-word {
+  from { opacity: 0; clip-path: inset(0 100% 0 0); transform: translateX(-4px); }
+  to { opacity: 1; clip-path: inset(0); transform: none; }
+}
+@keyframes arc-reveal {
+  from { opacity: 0; transform: translateY(10px); filter: blur(3px); }
+}
 @keyframes arc-value {
   from { opacity: 0; transform: translateY(.28em); }
   65% { opacity: 1; transform: translateY(-.035em); }
