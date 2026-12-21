@@ -17,9 +17,9 @@
 }
 .arc-plan > span { width: 100%; display: flex; justify-content: space-between; gap: 2px; align-items: center; font-size: 15px; font-weight: 600; }
 .arc-plan > span { min-height: 21px; }
-.arc-plan > span svg { color: var(--ice); }
+.arc-plan > span svg { color: var(--blue-light); }
 .arc-plan strong { margin: 12px 0 3px; font-size: 24px; line-height: 1.2; letter-spacing: -.03em; }
-.arc-plan em { position: absolute; right: 14px; bottom: 14px; background: #192f2c; font-size: 13px; padding: 2px 6px; font-weight: 500; border-radius: 999px; font-style: normal; color: #85dec5; }
+.arc-plan em { position: absolute; right: 14px; bottom: 14px; background: rgb(52 104 235 / 17%); font-size: 13px; padding: 2px 6px; font-weight: 500; border-radius: 999px; font-style: normal; color: var(--blue-light); }
 .arc-facts {
   margin: 0;
   background: var(--card);
@@ -35,7 +35,7 @@
 .plan-utilities .row-icon { background: none; width: 23px; }
 .purchase-confirm { justify-content: space-between; margin-top: 2px; }
 .purchase-confirm > span { font-weight: 600; white-space: nowrap; }
-.purchase-confirm .arc-unit { font-size: .95em; color: #18374c; }
+.purchase-confirm .arc-unit { font-size: .95em; color: inherit; }
 .offer-blocked, .builder { display: grid; gap: 14px; }
 .builder h2 { font-size: 17px; }
 .stepper-row { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
@@ -46,8 +46,8 @@
 .arc-chips { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }
 .arc-chips.terms { grid-template-columns: repeat(4,minmax(0,1fr)); }
 .arc-chips button { font-size: 15px; background: var(--raised); min-height: 46px; border-radius: 17px; font-weight: 500; padding: 8px 2px; }
-.arc-chips button[aria-pressed=true] { background: #273842; color: #cbeeff; }
-.arc-chips button[aria-pressed=true] small { color: #a4d5fa; }
+.arc-chips button[aria-pressed=true] { background: var(--choice); color: var(--fg); box-shadow: var(--choice-edge); }
+.arc-chips button[aria-pressed=true] small { color: var(--blue-light); }
 .arc-chips.packs button { min-height: 68px; }
 .arc-chips.packs small { margin-top: 4px; }
 .price-summary { text-align: center; }

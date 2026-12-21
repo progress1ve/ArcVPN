@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { ArrowRight, CaretRight, Devices, Signal, Wallet, ShieldCheckmark } from '../components/Icons'
+import { ArrowRight, CaretRight, Devices, Signal, Wallet, Power } from '../components/Icons'
 import { daysWord } from '../../lib/format'
 import { useCabinet } from '../hooks/useCabinet'
 import { api } from '../lib/api'
@@ -82,7 +82,7 @@ export function HomeScreen({
         <Button icon={Wallet} onClick={() => nav.open('tariffs')}>
           {active ? 'Продлить подписку' : 'Оформить подписку'}
         </Button>
-        <Button icon={ShieldCheckmark} variant="secondary" onClick={() => nav.open('connect')}>
+        <Button icon={Power} variant="secondary" onClick={() => nav.open('connect')}>
           Подключить VPN
         </Button>
       </div>

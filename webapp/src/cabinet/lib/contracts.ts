@@ -162,7 +162,7 @@ export interface Message {
   id: number
   body: string
   sender: 'admin' | 'user'
-  is_ai?: boolean
+  is_ai?: boolean | 0 | 1 | null
   created_at: string
 }
 export interface Thread {

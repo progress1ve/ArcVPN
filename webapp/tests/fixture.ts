@@ -298,7 +298,7 @@ export const test = base.extend<{ data: ReturnType<typeof state> }>({
           }
           return ok({
             messages: data.messages.filter((m) => m.id > Number(url.searchParams.get('after'))),
-            manager_message_id: 1,
+            manager_message_id: data.messages.filter((message) => message.is_ai).at(-1)?.id ?? null,
             manager_requested: data.handoff,
             ai,
           })
@@ -351,14 +351,16 @@ export async function snap(page: Page, name: string) {
     })
 }
 
-export async function telegram(page: Page) {
-  await page.addInitScript(() => {
+export async function telegram(page: Page, photo?: string) {
+  await page.addInitScript((photo) => {
     let handler: (() => void) | null = null
     const events: Record<string, () => void> = {}
     const calls: string[] = []
     const app = {
       initData: 'fixture',
-      initDataUnsafe: { user: { first_name: 'Алексей', last_name: 'Иванов', username: 'alexey' } },
+      initDataUnsafe: {
+        user: { first_name: 'Алексей', last_name: 'Иванов', username: 'alexey', photo_url: photo },
+      },
       safeAreaInset: { top: 24, bottom: 13, left: 3, right: 4 },
       contentSafeAreaInset: { top: 36, bottom: 2, left: 1, right: 1 },
       ready() {},
@@ -396,5 +398,5 @@ export async function telegram(page: Page) {
       tgEvents: events,
       tgCalls: calls,
     })
-  })
+  }, photo)
 }

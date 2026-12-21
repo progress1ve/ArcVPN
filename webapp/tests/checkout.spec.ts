@@ -300,6 +300,20 @@ test('Прямая ссылка, импорт Happ, восстановление
   await expect(page.getByRole('dialog')).toHaveCount(0)
 })
 
+test('Оба стикера оплаты продолжают двигаться после первого цикла', async ({ page, data }) => {
+  await page.goto('/app?screen=tariffs')
+  await page.locator('.purchase-confirm').click()
+  for (const stage of ['summary', 'confirmation']) {
+    if (stage === 'confirmation') await sbpOption(page).click()
+    const sticker = page.locator('.payment-sticker svg')
+    await expect(sticker).toBeVisible()
+    await page.waitForTimeout(3250)
+    const frame = await sticker.innerHTML()
+    await expect.poll(() => sticker.innerHTML(), { timeout: 2400 }).not.toBe(frame)
+  }
+  expect(data.calls.filter((c) => c.path.startsWith('/api/payments/'))).toHaveLength(0)
+})
+
 test('Стикеры следуют системной настройке движения и не инициируют платёж', async ({ page, data }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto('/app?screen=tariffs')

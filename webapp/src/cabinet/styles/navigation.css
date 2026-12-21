@@ -1,6 +1,6 @@
 .arc-nav {
   --rim: 5px;
-  --accent: var(--pearl);
+  --accent: linear-gradient(150deg, #414754, #2c303b);
   position: fixed;
   z-index: 10;
   inset: auto calc(12px + var(--safe-right)) calc(14px + var(--safe-bottom)) calc(12px + var(--safe-left));
@@ -9,7 +9,7 @@
   margin: auto;
   border-radius: 999px;
   border: 1px solid rgb(255 255 255 / 10%);
-  background: rgb(20 21 24 / 78%);
+  background: rgb(24 27 35 / 83%);
   -webkit-backdrop-filter: blur(26px) saturate(1.6);
   backdrop-filter: blur(26px) saturate(1.6);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 9%),0 12px 32px rgb(0 0 0 / 46%),0 2px 6px rgb(0 0 0 / 18%);
@@ -31,11 +31,11 @@
   gap: 4px;
   align-items: center;
   min-width: 0;
-  color: #b2bccc;
+  color: var(--sub);
   border-radius: 999px;
   touch-action: none;
 }
-.arc-nav .nav-track button.hot { color: #06111b; }
+.arc-nav .nav-track button.hot { color: var(--fg); }
 .arc-nav button:focus-visible { outline-offset: -2px; }
 .arc-nav button > * { pointer-events: none; }
 .arc-nav button.hot svg { animation: arc-pop .38s var(--spring); }
@@ -48,10 +48,10 @@
   transform: translate3d(var(--drag,calc(100% * var(--slot))),0,0);
   transition: transform .43s cubic-bezier(.2,.92,.28,1.16),background-color .22s,box-shadow .24s;
   background: var(--accent);
-  box-shadow: inset 0 1px 1px #ffffff40, inset 0 -1px 1px #cddfff14, 0 3px 8px #0002;
+  box-shadow: inset 0 1px 1px #ffffff32, inset 0 -1px 1px #cddfff14, 0 3px 8px #0002;
 }
 .arc-nav.is-lifted .nav-lens {
-  background: linear-gradient(135deg,#c8edff,#77ccfd);
+  background: linear-gradient(135deg,#58627a,#394258);
   -webkit-backdrop-filter: blur(4px) brightness(1.32);
   backdrop-filter: blur(4px) brightness(1.32);
   transform: translate3d(var(--drag),0,0) scale(1.12,1.18);

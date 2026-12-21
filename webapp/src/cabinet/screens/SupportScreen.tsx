@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { CaretDown, ChatCircle, Copy } from '../components/Icons'
+import { CaretDown, ChatCircle } from '../components/Icons'
 import { Header, Button } from '../components/Controls'
 import { Illustration } from '../components/Illustrations'
 import { useCabinet } from '../hooks/useCabinet'
@@ -24,8 +24,7 @@ const faqs = [
 ]
 
 export function SupportScreen() {
-  const { nav, session, copy } = useCabinet()
-  const id = session.account?.telegram_id ?? session.status?.telegram_id
+  const { nav } = useCabinet()
   const [selected, setSelected] = useState(-1)
   return (
     <section className="arc-support">
@@ -58,11 +57,6 @@ export function SupportScreen() {
           </article>
         ))}
       </div>
-      {id != null && (
-        <Button variant="quiet" icon={Copy} onClick={() => copy(String(id), 'ID скопирован')}>
-          Скопировать ID для поддержки
-        </Button>
-      )}
     </section>
   )
 }

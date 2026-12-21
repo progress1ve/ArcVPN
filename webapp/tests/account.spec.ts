@@ -102,6 +102,108 @@ test('Профиль без Telegram, длинные значения, прос�
   await snap(page, 'profile-long')
 })
 
+test('Числовой флаг is_ai не попадает в чат, сообщение из одного нуля сохраняется', async ({
+  page,
+  data,
+}) => {
+  const created_at = new Date().toISOString()
+  data.messages[0].is_ai = 1
+  data.messages.push(
+    { id: 2, sender: 'user', is_ai: 0, body: '0', created_at },
+    { id: 3, sender: 'admin', is_ai: 0, body: 'Принято', created_at },
+  )
+  await page.goto('/app')
+  await tab(page, 'Поддержка').click()
+  await button(page, 'Перейти в чат').click()
+  await expect(page.locator('.outgoing p')).toHaveText('0')
+  await expect(page.locator('.chat-entry')).toHaveCount(3)
+  expect(
+    await page
+      .locator('.chat-entry')
+      .evaluateAll(
+        (nodes) =>
+          nodes.flatMap((entry) =>
+            Array.from(entry.childNodes).filter(
+              (node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim(),
+            ),
+          ).length,
+      ),
+  ).toBe(0)
+  await expect(button(page, 'Позвать менеджера')).toHaveCount(1)
+})
+
+test('Длинный диалог прокручивается до ответа, кнопки и поле остаются на экране', async ({ page, data }) => {
+  await page.setViewportSize({ width: 360, height: 800 })
+  const created_at = new Date().toISOString()
+  data.messages.length = 0
+  for (let id = 1; id <= 24; id++) {
+    const mine = id % 2 === 1
+    data.messages.push({
+      id,
+      sender: mine ? 'user' : 'admin',
+      is_ai: mine ? 0 : 1,
+      body: mine
+        ? 'Где можно посмотреть список устройств?'
+        : 'На главной нажмите «Устройства». Там перечислены все устройства, подключённые к подписке.',
+      created_at,
+    })
+  }
+  await page.goto('/app')
+  await tab(page, 'Поддержка').click()
+  await button(page, 'Перейти в чат').click()
+  const history = page.getByRole('log')
+  await expect(history.locator('.chat-entry')).toHaveCount(24)
+  await expect
+    .poll(() =>
+      history.evaluate((el) => el.scrollTop > 0 && el.scrollHeight - el.scrollTop - el.clientHeight < 2),
+    )
+    .toBe(true)
+  await expect(button(page, 'Позвать менеджера')).toBeInViewport({ ratio: 0.99 })
+  await history.evaluate((el) => el.scrollTo(0, 0))
+  await expect(history.locator('.chat-entry').first()).toBeInViewport({ ratio: 0.99 })
+  await expect(button(page, 'Выбрать тему')).toBeInViewport({ ratio: 0.99 })
+  await expect(page.getByLabel('Сообщение', { exact: true })).toBeInViewport({ ratio: 0.99 })
+})
+
+test('В профиле Telegram фон берётся из фото, а почта занимает одну строку', async ({ page, data }) => {
+  const photo = 'https://example.test/portrait'
+  await telegram(page, photo)
+  await page.route(photo, (route) =>
+    route.fulfill({ path: process.env.ARC_QA_AVATAR || 'src/cabinet/assets/referral-gift-v2.webp' }),
+  )
+  const email = 'alexander_m17@example.org'
+  Object.assign(data.account, { email, email_verified: true })
+  await page.goto('/app')
+  await tab(page, 'Профиль').click()
+  const bg = page.locator('.avatar-backdrop img')
+  await expect(bg).toHaveAttribute('src', photo)
+  await expect(page.locator('.avatar img')).toHaveAttribute('src', photo)
+  await bg.evaluate((img: HTMLImageElement) => img.decode())
+  expect(await bg.evaluate((img) => getComputedStyle(img).filter)).toContain('blur')
+  for (const width of [320, 360, 448, 1280]) {
+    await page.setViewportSize({ width, height: 900 })
+    const address = page.locator('.account-email')
+    await expect(address).toHaveText(email)
+    expect(
+      await address.evaluate((el) => el.clientHeight <= parseFloat(getComputedStyle(el).lineHeight) + 1),
+    ).toBeTruthy()
+    if (width >= 448) expect(await address.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBeTruthy()
+    await snap(page, 'avatar')
+  }
+  await page.getByRole('button', { name: /Email/ }).click()
+  await expect(page.getByText(email, { exact: true })).toBeVisible()
+})
+
+test('Если фото Telegram повреждено, в профиле остаётся инициал без фоновой картинки', async ({ page }) => {
+  const photo = 'https://example.test/unavailable'
+  await telegram(page, photo)
+  await page.route(photo, (route) => route.fulfill({ contentType: 'image/png', body: 'invalid' }))
+  await page.goto('/app')
+  await tab(page, 'Профиль').click()
+  await expect(page.locator('.avatar')).toHaveText('А')
+  await expect(page.locator('.avatar-backdrop')).toHaveCount(0)
+})
+
 test('Ошибка чата оставляет черновик, повтор отправляет только одно сообщение', async ({ page, data }) => {
   data.sendFails = true
   await page.goto('/app')

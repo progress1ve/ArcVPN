@@ -61,6 +61,11 @@ export function ProfileScreen() {
     <section className="arc-profile" aria-label="Профиль">
       <div className="profile-overview">
         <header className="profile-identity">
+          {photo && (
+            <div className="avatar-backdrop" aria-hidden="true">
+              <img src={photo} alt="" referrerPolicy="no-referrer" />
+            </div>
+          )}
           <div className="avatar" aria-hidden="true">
             {photo ? (
               <img src={photo} alt="" referrerPolicy="no-referrer" onError={() => setFailedPhoto(true)} />
@@ -141,7 +146,15 @@ export function ProfileScreen() {
             <Row
               icon={EnvelopeSimple}
               title="Email"
-              detail={email || 'Привязать'}
+              detail={
+                email ? (
+                  <span className="account-email" title={email}>
+                    {email}
+                  </span>
+                ) : (
+                  'Привязать'
+                )
+              }
               onClick={() => nav.open('email')}
             />
             <Row

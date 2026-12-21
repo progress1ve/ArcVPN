@@ -1,6 +1,8 @@
-The animated banknotes in bills.tgs and its WebP renders are adapted from
+The previously published banknotes (legacy bills.tgs and WebP renders)
+were adapted from
 https://github.com/showlizi/tg-mini/blob/eae5b3ba73499494c32c74770b2d9139ff4a4165/app/src/assets/stickers/duck_money.tgs
-Only the banknote layers are used. They were rearranged, recoloured and retimed.
+Only the banknote layers were used. They were rearranged, recoloured and retimed.
+This attribution is retained for older bundles served to existing clients.
 
 MIT License
 

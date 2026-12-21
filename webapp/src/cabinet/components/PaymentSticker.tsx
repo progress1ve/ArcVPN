@@ -41,7 +41,7 @@ export function PaymentSticker({ confirmation }: { confirmation: boolean }) {
           animation = player.loadAnimation({
             container: element,
             renderer: 'svg',
-            loop: false,
+            loop: true,
             autoplay: true,
             animationData,
           })

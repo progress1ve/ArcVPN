@@ -1,13 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
-import {
-  ArrowUp,
-  Check,
-  CaretRight,
-  PlusCircle,
-  ArrowSquareOut,
-  Headset,
-  ChatCircle,
-} from '../components/Icons'
+import { Send, Check, CaretRight, Topic, ArrowSquareOut, Manager, ChatCircle } from '../components/Icons'
 import { haptic, selectionHaptic } from '../../lib/telegram'
 import { Header, Problem } from '../components/Controls'
 import { Sheet } from '../components/Sheet'
@@ -64,17 +56,7 @@ function Bubble({ item, previous }: { item: Message; previous?: Message }) {
         <div className="chat-date">{day(date)}</div>
       )}
       <article className={'bubble' + (mine ? ' outgoing' : '')}>
-        {!mine && (
-          <span className="chat-avatar" aria-hidden="true">
-            <img
-              src={import.meta.env.BASE_URL + 'assets/arc-flow/arc-logo.svg'}
-              width="18"
-              height="18"
-              alt=""
-            />
-          </span>
-        )}
-        {!mine && <strong>{item.is_ai ? 'ИИ-помощник' : 'Поддержка ArcVPN'}</strong>}
+        {!mine && <strong>{item.is_ai ? 'ИИ-помощник ArcVPN' : 'Поддержка ArcVPN'}</strong>}
         <p>{guide && source ? item.body.slice(0, source.index) : item.body}</p>
         {guide && (
           <a href={guide} target="_blank" rel="noopener noreferrer">
@@ -252,7 +234,7 @@ export function ChatScreen({ draft, setDraft }: { draft: string; setDraft: (valu
         {messages.map((item, i) => (
           <div key={item.id} className="chat-entry">
             <Bubble item={item} previous={messages[i - 1]} />
-            {item.is_ai &&
+            {Boolean(item.is_ai) &&
               item.id === managerId &&
               (requested ? (
                 <span className="manager-flag" role="status">
@@ -261,13 +243,13 @@ export function ChatScreen({ draft, setDraft }: { draft: string; setDraft: (valu
                 </span>
               ) : (
                 <button className="manager-button" onClick={request} disabled={busy}>
-                  <Headset width={17} height={17} />
+                  <Manager width={18} height={18} />
                   Позвать менеджера
                 </button>
               ))}
           </div>
         ))}
-        {ai?.pending && !ai.handoff && (
+        {Boolean(ai?.pending) && !ai?.handoff && (
           <p className="chat-typing" role="status">
             ИИ-помощник печатает…
           </p>
@@ -275,20 +257,22 @@ export function ChatScreen({ draft, setDraft }: { draft: string; setDraft: (valu
       </div>
       {fetchError && <Problem retry={poll}>Не удалось обновить диалог.</Problem>}
       {error && <Problem>{error}</Problem>}
+      <button
+        type="button"
+        className="choose-topic"
+        aria-haspopup="dialog"
+        disabled={busy}
+        onClick={() => setChoosing(true)}
+      >
+        <Topic width={20} height={20} />
+        Выбрать тему
+        <CaretRight width={15} height={15} />
+      </button>
       <form className="composer" onSubmit={send}>
-        <button
-          type="button"
-          aria-label="Выбрать тему"
-          className="circle"
-          disabled={busy}
-          onClick={() => setChoosing(true)}
-        >
-          <PlusCircle width={24} height={24} />
-        </button>
         <textarea
           ref={area}
           rows={1}
-          placeholder="Сообщение"
+          placeholder="Напишите сообщение…"
           aria-label="Сообщение"
           value={draft}
           maxLength={2000}
@@ -307,7 +291,7 @@ export function ChatScreen({ draft, setDraft }: { draft: string; setDraft: (valu
           }}
         />
         <button disabled={busy || !draft.trim()} className="circle" aria-label="Отправить">
-          <ArrowUp width={22} height={22} />
+          <Send width={22} height={22} />
         </button>
       </form>
       {choosing && (
