@@ -92,7 +92,7 @@ const MOCK = {
   },
   tariffs: {
     ok: true,
-    payment_methods: { sbp: true, card: true },
+    payment_methods: { sbp: true, card: true, crypto: true, cryptobot: true },
     addons: { lte_prices_rub: {5:20,15:35,30:60,45:90,75:175,115:290}, device_price_rub:25, max_devices:15 },
     tariffs: [
       ...[['economy','Эконом',500,0,2,[93,259,499,931]],['standard','Стандарт',1024,45,3,[145,399,759,1469]],['family','Семейный',0,115,8,[345,939,1789,3389]]]
@@ -469,10 +469,24 @@ export const createCardPayment = (tariffId, devices = 2, lteGb = 0, promocode = 
     tariff_id: tariffId, devices, lte_gb: lteGb, promocode, auto_renew: autoRenew, custom,
     ...paymentOfferPayload(offerContext),
   })
-export const createAddonPayment = (lteGb = 0, devices = 0, method = 'sbp', expectedAmountCents) =>
-  post(`/api/payments/${method === 'card' ? 'card' : 'sbp'}`, {
+/** @param {object | null} offerContext */
+export const createCryptoPayment = (tariffId, devices = 2, lteGb = 0, promocode = '', custom = false, offerContext = null) =>
+  post('/api/payments/crypto', {
+    tariff_id: tariffId, devices, lte_gb: lteGb, promocode, auto_renew: false, custom,
+    ...paymentOfferPayload(offerContext),
+  })
+/** @param {object | null} offerContext */
+export const createCryptoBotPayment = (tariffId, devices = 2, lteGb = 0, promocode = '', custom = false, offerContext = null) =>
+  post('/api/payments/cryptobot', {
+    tariff_id: tariffId, devices, lte_gb: lteGb, promocode, auto_renew: false, custom,
+    ...paymentOfferPayload(offerContext),
+  })
+export const createAddonPayment = (lteGb = 0, devices = 0, method = 'sbp', expectedAmountCents) => {
+  const endpoint = method === 'card' || method === 'crypto' || method === 'cryptobot' ? method : 'sbp'
+  return post(`/api/payments/${endpoint}`, {
     addon: { lte_gb: lteGb, devices }, expected_amount_cents: expectedAmountCents,
   })
+}
 export const startEmailFreeTrial = () => (import.meta.env.DEV ? Promise.resolve().then(() => {devTrialFree=true;return {ok:true,trial_days:1}}) : post('/api/trials/email-free'))
 /** @param {number | null} renewalAmountRub */
 export const createEmailTrialPayment = (method = 'sbp', renewalAmountRub = null) => (import.meta.env.DEV ? Promise.resolve({ ok:true, order_id:'dev-trial-order', confirmation_url:'', amount_rub:10, status:'pending' }) : post('/api/payments/email-trial', { method, renewal_amount_rub:renewalAmountRub }))
@@ -494,14 +508,17 @@ export const validatePromocode = async (tariffId, code, devices = null, lteGb = 
   const discount = Math.floor(base * 0.1)
   return { ok: true, code: normalized, base_amount_rub: base, discount_type: 'percent', discount_value: 10, discount_label: '10%', discount_rub: discount, final_amount_rub: base - discount }
 }
-export const fetchSbpPayment = (orderId) =>
-  (import.meta.env.DEV
+export const fetchPaymentStatus = (orderId, method = 'sbp') => {
+  const endpoint = method === 'crypto' || method === 'cryptobot' ? method : 'sbp'
+  return import.meta.env.DEV
     ? Promise.resolve().then(() => {
         const state = orderId === 'dev-trial-order' ? new URLSearchParams(location.search).get('trial-payment') || 'pending' : 'success'
         if (state === 'success' && orderId === 'dev-trial-order') devTrialActive = true
         return { ok:true, status:state === 'success' || state === 'review' ? 'succeeded' : state, applied:state === 'success', review_required:state === 'review', offer_code:orderId === 'dev-trial-order' ? 'email_paid_trial' : null }
       })
-    : get(`/api/payments/sbp/${encodeURIComponent(orderId)}`))
+    : get(`/api/payments/${endpoint}/${encodeURIComponent(orderId)}`)
+}
+export const fetchSbpPayment = (orderId) => fetchPaymentStatus(orderId, 'sbp')
 export const fetchRecurringPayment = () =>
   (import.meta.env.DEV
     ? Promise.resolve({ ok: true, enabled: false, method: null, provider_ready: false })

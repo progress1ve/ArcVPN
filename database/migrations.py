@@ -28,7 +28,7 @@ def _add_column(conn: sqlite3.Connection, table: str, column_def: str) -> None:
 
 
 # Текущая версия схемы БД
-LATEST_VERSION = 82
+LATEST_VERSION = 83
 
 
 def get_current_version() -> int:
@@ -2724,6 +2724,16 @@ def migration_82(conn):
     _add_column(conn, "trial_entitlements", "duration_days INTEGER")
 
 
+def migration_83(conn):
+    """Add provider-agnostic external payment reference columns for crypto gateways."""
+    _add_column(conn, "payments", "provider_payment_id TEXT")
+    _add_column(conn, "payments", "provider_payment_url TEXT")
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_payments_provider_id "
+        "ON payments(payment_type, provider_payment_id)"
+    )
+
+
 MIGRATIONS = {
     1: migration_1,
     2: migration_2,
@@ -2807,6 +2817,7 @@ MIGRATIONS = {
     80: migration_80,
     81: migration_81,
     82: migration_82,
+    83: migration_83,
 }
 
 

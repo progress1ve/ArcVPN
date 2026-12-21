@@ -18,6 +18,11 @@ __all__ = [
     'record_yookassa_amount',
     'find_order_by_yookassa_id',
     'get_reconcilable_yookassa_orders',
+    'save_provider_payment_id',
+    'record_provider_rub_amount',
+    'find_order_by_provider_id',
+    'get_reconcilable_crypto_orders',
+    'mark_order_terminal_status',
     'get_user_payments_stats',
     'get_daily_payments_stats',
     'get_key_payments_history',
@@ -51,7 +56,7 @@ __all__ = [
     'infer_order_operation_type',
 ]
 
-_RUB_TARIFF_PAYMENT_TYPES = {'yookassa', 'yookassa_qr', 'yookassa_card', 'cards'}
+_RUB_TARIFF_PAYMENT_TYPES = {'yookassa', 'yookassa_qr', 'yookassa_card', 'cards', 'heleket', 'cryptobot'}
 
 
 def _order_amount_cents(tariff: Optional[Dict[str, Any]], payment_type: Optional[str],
@@ -169,6 +174,135 @@ def get_reconcilable_yookassa_orders(
                         status = 'paid'
                         AND COALESCE(fulfillment_status, 'pending')
                             IN ('pending', 'failed')
+                        AND COALESCE(attempt_count, 0) < 5
+                    )
+              )
+            ORDER BY id ASC
+            LIMIT ?
+            """,
+            (f"-{safe_hours} hours", safe_limit),
+        )
+        return [dict(row) for row in cursor.fetchall()]
+
+
+def save_provider_payment_id(
+    order_id: str,
+    provider_payment_id: str,
+    provider_payment_url: Optional[str] = None,
+) -> bool:
+    """Сохраняет внешний ID платежа (Heleket uuid / CryptoBot invoice_id) в ордере."""
+    clean_id = str(provider_payment_id or "").strip()
+    if not clean_id:
+        return False
+    with get_db() as conn:
+        cols = {row["name"] for row in conn.execute("PRAGMA table_info(payments)")}
+        if "provider_payment_id" not in cols:
+            return False
+        if provider_payment_url is not None and "provider_payment_url" in cols:
+            cursor = conn.execute(
+                "UPDATE payments SET provider_payment_id = ?, provider_payment_url = ? WHERE order_id = ?",
+                (clean_id, str(provider_payment_url), order_id),
+            )
+        else:
+            cursor = conn.execute(
+                "UPDATE payments SET provider_payment_id = ? WHERE order_id = ?",
+                (clean_id, order_id),
+            )
+        success = cursor.rowcount > 0
+        if success:
+            logger.info("Сохранён provider_payment_id для order_id=%s", order_id)
+        return success
+
+
+def record_provider_rub_amount(
+    order_id: str,
+    amount_cents: int,
+    *,
+    currency: Optional[str] = None,
+) -> bool:
+    """Persist a provider-verified RUB amount in kopecks for crypto gateways."""
+    if amount_cents <= 0 or currency not in {None, "RUB"}:
+        return False
+    with get_db() as conn:
+        cols = {row["name"] for row in conn.execute("PRAGMA table_info(payments)")}
+        if "provider_payment_id" not in cols:
+            return False
+        cursor = conn.execute(
+            "UPDATE payments SET amount_cents=? WHERE order_id=? "
+            "AND provider_payment_id IS NOT NULL AND provider_payment_id!=''",
+            (int(amount_cents), order_id),
+        )
+        if currency == "RUB" and cursor.rowcount and conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='partners' AND type='table'"
+        ).fetchone():
+            if "partner_verified_cents" in cols:
+                conn.execute(
+                    "UPDATE payments SET partner_verified_cents=? WHERE order_id=?",
+                    (int(amount_cents), order_id),
+                )
+            from .db_partners import accrue_order
+            accrue_order(conn, order_id)
+        return cursor.rowcount > 0
+
+
+def mark_order_terminal_status(order_id: str, status: str) -> bool:
+    """Переводит pending-ордер в финальный статус ('canceled' или 'expired')."""
+    if status not in ('canceled', 'expired'):
+        return False
+    with get_db() as conn:
+        cursor = conn.execute(
+            "UPDATE payments SET status = ? WHERE order_id = ? AND status = 'pending'",
+            (status, order_id),
+        )
+        return cursor.rowcount > 0
+
+
+def find_order_by_provider_id(payment_type: str, provider_payment_id: str) -> Optional[Dict[str, Any]]:
+    """Находит ордер по типу провайдера ('heleket'/'cryptobot') и его внешнему ID."""
+    clean_id = str(provider_payment_id or "").strip()
+    if not clean_id:
+        return None
+    with get_db() as conn:
+        cols = {row["name"] for row in conn.execute("PRAGMA table_info(payments)")}
+        if "provider_payment_id" not in cols:
+            return None
+        cursor = conn.execute(
+            "SELECT * FROM payments WHERE payment_type = ? AND provider_payment_id = ?",
+            (str(payment_type), clean_id),
+        )
+        row = cursor.fetchone()
+        return dict(row) if row else None
+
+
+def get_reconcilable_crypto_orders(
+    lookback_hours: int = 48,
+    limit: int = 50,
+) -> List[Dict[str, Any]]:
+    """Return recent Heleket/CryptoBot orders needing status verification or delivery."""
+    safe_hours = max(1, min(int(lookback_hours), 168))
+    safe_limit = max(1, min(int(limit), 200))
+    with get_db() as conn:
+        cols = {row["name"] for row in conn.execute("PRAGMA table_info(payments)")}
+        if "provider_payment_id" not in cols:
+            return []
+        timestamp_expr = (
+            "COALESCE(paid_at, created_at, CURRENT_TIMESTAMP)"
+            if "created_at" in cols
+            else "COALESCE(paid_at, CURRENT_TIMESTAMP)"
+        )
+        cursor = conn.execute(
+            f"""
+            SELECT *
+            FROM payments
+            WHERE payment_type IN ('heleket', 'cryptobot')
+              AND provider_payment_id IS NOT NULL
+              AND provider_payment_id != ''
+              AND datetime({timestamp_expr}) >= datetime('now', ?)
+              AND (
+                    status = 'pending'
+                    OR (
+                        status = 'paid'
+                        AND COALESCE(fulfillment_status, 'pending') IN ('pending', 'failed')
                         AND COALESCE(attempt_count, 0) < 5
                     )
               )

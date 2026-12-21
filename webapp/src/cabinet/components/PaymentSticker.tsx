@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import type { AnimationItem } from 'lottie-web'
+import type { CheckoutMethod } from '../lib/contracts'
 import bills from '../../../artwork/bills.tgs?url'
 import sbp from '../../../artwork/sbp.tgs?url'
 import billsStill from '../assets/pay-bills-still.webp'
@@ -12,7 +13,14 @@ async function readSticker(url: string, signal: AbortSignal) {
   return new Response(stream).json()
 }
 
-export function PaymentSticker({ confirmation }: { confirmation: boolean }) {
+export function PaymentSticker({
+  confirmation,
+  method = 'sbp',
+}: {
+  confirmation: boolean
+  method?: CheckoutMethod | null
+}) {
+  const showSbp = confirmation && (!method || method === 'sbp')
   const container = useRef<HTMLSpanElement>(null)
   useEffect(() => {
     const element = container.current
@@ -34,7 +42,7 @@ export function PaymentSticker({ confirmation }: { confirmation: boolean }) {
       const { signal } = controller
       void Promise.all([
         import('lottie-web/build/player/lottie_light'),
-        readSticker(confirmation ? sbp : bills, signal),
+        readSticker(showSbp ? sbp : bills, signal),
       ])
         .then(([{ default: player }, animationData]) => {
           if (signal.aborted) return
@@ -60,11 +68,11 @@ export function PaymentSticker({ confirmation }: { confirmation: boolean }) {
       motion.removeEventListener?.('change', sync)
       stop()
     }
-  }, [confirmation])
+  }, [showSbp])
   return (
     <div className="payment-emblem" aria-hidden="true">
       <span ref={container} className="payment-sticker" />
-      <img src={confirmation ? sbpStill : billsStill} width="96" height="96" alt="" />
+      <img src={showSbp ? sbpStill : billsStill} width="96" height="96" alt="" />
     </div>
   )
 }

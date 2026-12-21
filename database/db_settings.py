@@ -1,3 +1,4 @@
+import os
 import sqlite3
 import logging
 import secrets
@@ -22,6 +23,12 @@ __all__ = [
     'is_yookassa_qr_enabled',
     'is_yookassa_qr_configured',
     'get_yookassa_credentials',
+    'get_heleket_credentials',
+    'is_heleket_configured',
+    'get_heleket_api_url',
+    'get_cryptobot_token',
+    'is_cryptobot_configured',
+    'get_cryptobot_api_url',
     'is_trial_enabled',
     'get_trial_tariff_id',
     'get_trial_days',
@@ -162,6 +169,57 @@ def get_yookassa_credentials() -> tuple[str, str]:
     shop_id = get_setting('yookassa_shop_id', '')
     secret_key = get_setting('yookassa_secret_key', '')
     return shop_id, secret_key
+
+
+def _resolve_secret_setting(setting_key: str, env_key: str) -> str:
+    value = (get_setting(setting_key, '') or '').strip()
+    if value:
+        return value
+    env_value = (os.getenv(env_key, '') or '').strip()
+    if env_value:
+        return env_value
+    try:
+        import config
+        return str(getattr(config, env_key, '') or '').strip()
+    except Exception:
+        return ''
+
+
+def get_heleket_credentials() -> tuple[str, str]:
+    """Возвращает учётные данные Heleket: (merchant_id, api_key)."""
+    merchant_id = _resolve_secret_setting('heleket_merchant_id', 'HELEKET_MERCHANT_ID')
+    api_key = _resolve_secret_setting('heleket_api_key', 'HELEKET_API_KEY')
+    return merchant_id, api_key
+
+
+def is_heleket_configured() -> bool:
+    """Проверяет, включена и настроена ли криптооплата через Heleket."""
+    if get_setting('heleket_enabled', '1') == '0':
+        return False
+    merchant_id, api_key = get_heleket_credentials()
+    return bool(merchant_id and api_key)
+
+
+def get_heleket_api_url() -> str:
+    """Базовый URL Heleket API v1."""
+    return _resolve_secret_setting('heleket_api_url', 'HELEKET_API_URL') or 'https://api.heleket.com/v1'
+
+
+def get_cryptobot_token() -> str:
+    """Возвращает API-токен CryptoBot (Crypto Pay API)."""
+    return _resolve_secret_setting('cryptobot_api_token', 'CRYPTOBOT_API_TOKEN')
+
+
+def is_cryptobot_configured() -> bool:
+    """Проверяет, включена и настроена ли оплата через CryptoBot."""
+    if get_setting('cryptobot_enabled', '1') == '0':
+        return False
+    return bool(get_cryptobot_token())
+
+
+def get_cryptobot_api_url() -> str:
+    """Базовый URL Crypto Pay API (@CryptoBot)."""
+    return _resolve_secret_setting('cryptobot_api_url', 'CRYPTOBOT_API_URL') or 'https://pay.crypt.bot/api'
 
 def is_trial_enabled() -> bool:
     """Включена ли функция пробной подписки."""

@@ -3,7 +3,7 @@ import { haptic, openPayment } from '../../lib/telegram'
 import { api } from '../lib/api'
 import { forgetParams } from '../lib/intent'
 import { readSession, saveSession } from '../lib/format'
-import type { ApiFailure, BankOrder, Kind, PaymentResult } from '../lib/contracts'
+import type { ApiFailure, BankOrder, CheckoutMethod, Kind, PaymentResult } from '../lib/contracts'
 
 export const pendingKey = 'arcvpn-pending-payment'
 type Pending = {
@@ -11,6 +11,7 @@ type Pending = {
   savedAt: number
   confirmationUrl?: string
   kind: Kind
+  method?: CheckoutMethod
   addonLteGb?: number
   addonDevices?: number
   owner?: number
@@ -83,13 +84,14 @@ export function usePayment(owner: number, refresh: () => Promise<void>) {
   const checkingId = useRef<string | null>(null)
   const active = useRef(true)
   const id = order?.orderId
+  const orderMethod: CheckoutMethod = order?.method ?? 'sbp'
   const awaiting = Boolean(id && state === 'awaiting')
   const check = useCallback(async () => {
     if (!id || !awaiting || checkingId.current) return
     checkingId.current = id
     setChecking(true)
     try {
-      const result = await api.payment(id)
+      const result = await api.payment(id, orderMethod)
       if (!active.current || checkingId.current !== id) return
       setUnavailable(false)
       setProcessing(result.status === 'succeeded' || result.status === 'waiting_for_capture')
@@ -124,7 +126,7 @@ export function usePayment(owner: number, refresh: () => Promise<void>) {
       if (checkingId.current === id) checkingId.current = null
       if (active.current) setChecking(false)
     }
-  }, [awaiting, id, refresh])
+  }, [awaiting, id, orderMethod, refresh])
 
   useEffect(() => {
     active.current = true
@@ -151,17 +153,18 @@ export function usePayment(owner: number, refresh: () => Promise<void>) {
     }
   }, [check, awaiting])
 
-  async function pay(data: BankOrder, renew: boolean) {
+  async function pay(data: BankOrder, renew: boolean, method: CheckoutMethod = 'sbp') {
     if (lock.current || awaiting) return 'Уже есть незавершённый платёж.'
     lock.current = true
     setBusy(true)
     try {
-      const result = await api.create(data, renew)
-      if (!result.order_id) return 'Банк не вернул данные платежа.'
+      const result = await api.create(data, method === 'sbp' ? renew : false, method)
+      if (!result.order_id) return 'Платёжный сервис не вернул данные платежа.'
       const pending: Pending = {
         owner,
         orderId: result.order_id,
         kind: data.kind,
+        method,
         savedAt: Date.now(),
         ...(data.kind === 'addon' ? { addonLteGb: data.lte, addonDevices: data.devices } : {}),
       }
@@ -183,7 +186,7 @@ export function usePayment(owner: number, refresh: () => Promise<void>) {
     } catch (e) {
       const { reason, orderId } = e as ApiFailure
       if (reason === 'payment_reconciliation_pending' && orderId) {
-        const pending = { owner, orderId, kind: data.kind, savedAt: Date.now() }
+        const pending: Pending = { owner, orderId, kind: data.kind, method, savedAt: Date.now() }
         saveSession(pendingKey, pending)
         setOrder(pending)
         setProcessing(true)

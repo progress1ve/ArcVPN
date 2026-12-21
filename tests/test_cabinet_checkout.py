@@ -87,10 +87,17 @@ def test_standard_only_discount_does_not_apply_to_a_custom_plan(client, monkeypa
 @pytest.mark.parametrize("configured", [True, False])
 def test_methods_and_addon_prices_come_from_backend(client, monkeypatch, configured):
     monkeypatch.setattr(db_settings, "get_yookassa_credentials", lambda: ("fixture", "configured" if configured else " "))
+    monkeypatch.setattr(db_settings, "is_heleket_configured", lambda: False)
+    monkeypatch.setattr(db_settings, "is_cryptobot_configured", lambda: False)
     result = client.get("/api/tariffs")
     assert result.status_code == 200
     assert "no-store" in result.headers["Cache-Control"]
-    assert result.json["payment_methods"] == {"sbp": configured, "card": configured}
+    assert result.json["payment_methods"] == {
+        "sbp": configured,
+        "card": configured,
+        "crypto": False,
+        "cryptobot": False,
+    }
     assert "fixture" not in result.get_data(as_text=True)
     data = result.json["addons"]
     assert data["device_price_rub"] == api.DEVICE_ADDON_PRICE_RUB
@@ -98,7 +105,7 @@ def test_methods_and_addon_prices_come_from_backend(client, monkeypatch, configu
     assert data["lte_prices_rub"] == {str(k): v for k, v in api.BYPASS_ADDON_PRICES_RUB.items()}
 
 
-@pytest.mark.parametrize("method", ["sbp", "card"])
+@pytest.mark.parametrize("method", ["sbp", "card", "crypto", "cryptobot"])
 @pytest.mark.parametrize("order", [
     {"tariff_id": 6},
     {"tariff_id": 6, "custom": True, "devices": 3, "lte_gb": 45},

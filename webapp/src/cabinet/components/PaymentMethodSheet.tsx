@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { CaretRight, PromoTag } from './Icons'
 import { haptic, selectionHaptic } from '../../lib/telegram'
 import { useCabinet } from '../hooks/useCabinet'
-import type { ApiFailure, BankOrder, Promo } from '../lib/contracts'
+import type { ApiFailure, BankOrder, CheckoutMethod, Promo } from '../lib/contracts'
 import { api } from '../lib/api'
 import { dayLabel, money, monthLabel, products } from '../lib/format'
 import { Button, Legal, Metric, Problem } from './Controls'
@@ -33,16 +33,27 @@ export function PaymentMethodSheet({ order, close, initialPromo, onRemovePromo, 
   const subscription = order.kind === 'subscription'
   const trial = order.kind === 'trial'
   const recurring = account?.trial_methods?.sbp === true
-  const available = catalog?.payment_methods?.sbp === true && (!trial || recurring)
-  const [picked, setPicked] = useState(false)
+  const sbpAvailable = catalog?.payment_methods?.sbp === true && (!trial || recurring)
+  const cryptoAvailable = !trial && catalog?.payment_methods?.crypto === true
+  const cryptobotAvailable = !trial && catalog?.payment_methods?.cryptobot === true
+  const available = sbpAvailable || cryptoAvailable || cryptobotAvailable
+  const [picked, setPicked] = useState<CheckoutMethod | null>(null)
   const [renew, setRenew] = useState(false)
   const [error, setError] = useState('')
   const [promo, setPromo] = useState(initialPromo)
   const [promoBusy, setPromoBusy] = useState(false)
   const [code, setCode] = useState(initialPromo?.code || '')
   const [promoError, setPromoError] = useState('')
-  const confirmation = available && picked
-  const choose = (next: boolean) => {
+  const selectedMethod: CheckoutMethod | null =
+    picked === 'sbp' && sbpAvailable
+      ? 'sbp'
+      : picked === 'crypto' && cryptoAvailable
+        ? 'crypto'
+        : picked === 'cryptobot' && cryptobotAvailable
+          ? 'cryptobot'
+          : null
+  const confirmation = Boolean(selectedMethod)
+  const choose = (next: CheckoutMethod | null) => {
     if (payment.busy) return
     setRenew(false)
     setError('')
@@ -50,7 +61,7 @@ export function PaymentMethodSheet({ order, close, initialPromo, onRemovePromo, 
     selectionHaptic()
   }
   const canRenew = Boolean(
-    confirmation && recurring && (trial || (subscription && promo?.code !== 'ARCTRIAL20')),
+    selectedMethod === 'sbp' && recurring && (trial || (subscription && promo?.code !== 'ARCTRIAL20')),
   )
   const base = trial
     ? order.trial.paid_amount_rub * 100
@@ -90,7 +101,7 @@ export function PaymentMethodSheet({ order, close, initialPromo, onRemovePromo, 
   }
 
   async function submit() {
-    if (locked || !confirmation || !amount || invalid || (trial && !renew)) return
+    if (locked || !selectedMethod || !amount || invalid || (trial && !renew)) return
     if (changed) {
       setPromo(undefined)
       setRenew(false)
@@ -110,11 +121,18 @@ export function PaymentMethodSheet({ order, close, initialPromo, onRemovePromo, 
             },
           }
         : order
-    const issue = await payment.pay(selected, canRenew && renew)
+    const issue = await payment.pay(selected, canRenew && renew, selectedMethod)
     if (issue) setError(issue)
     else close()
   }
-  const heading = confirmation ? 'Оплата по СБП' : 'Способ оплаты'
+  const heading =
+    selectedMethod === 'sbp'
+      ? 'Оплата по СБП'
+      : selectedMethod === 'crypto'
+        ? 'Оплата Crypto'
+        : selectedMethod === 'cryptobot'
+          ? 'Оплата CryptoBot'
+          : 'Способ оплаты'
   const description = subscription
     ? (order.custom ? 'Свой тариф' : products[order.plan.product_code]) +
       ' · ' +
@@ -126,12 +144,12 @@ export function PaymentMethodSheet({ order, close, initialPromo, onRemovePromo, 
     <Sheet
       title={heading}
       close={close}
-      back={confirmation ? () => choose(false) : undefined}
+      back={confirmation ? () => choose(null) : undefined}
       busy={payment.busy}
       className="payment-sheet"
     >
-      <div key={confirmation ? 'sbp' : 'methods'} className="payment-summary">
-        <PaymentSticker confirmation={confirmation} />
+      <div key={selectedMethod ?? 'methods'} className="payment-summary">
+        <PaymentSticker confirmation={confirmation} method={selectedMethod} />
         <strong key={amount} aria-live="polite">
           <Metric value={money(amount)} />
         </strong>
@@ -142,12 +160,12 @@ export function PaymentMethodSheet({ order, close, initialPromo, onRemovePromo, 
           <p>До 3 устройств, 5 ГБ трафика обхода. Основной трафик безлимитный.</p>
         </div>
       )}
-      {available && !confirmation && (
+      {!confirmation && sbpAvailable && (
         <button
           type="button"
           className="method-option"
           disabled={locked || invalid}
-          onClick={() => choose(true)}
+          onClick={() => choose('sbp')}
         >
           <span className="payment-mark" aria-hidden="true">
             <img src={import.meta.env.BASE_URL + 'assets/payments/sbp.svg'} width="34" height="42" alt="" />
@@ -155,6 +173,40 @@ export function PaymentMethodSheet({ order, close, initialPromo, onRemovePromo, 
           <span className="row-label">
             <strong>СБП</strong>
             <small>Через приложение банка</small>
+          </span>
+          <CaretRight width={19} height={19} />
+        </button>
+      )}
+      {!confirmation && cryptoAvailable && (
+        <button
+          type="button"
+          className="method-option"
+          disabled={locked || invalid}
+          onClick={() => choose('crypto')}
+        >
+          <span className="payment-mark" aria-hidden="true">
+            <img src={import.meta.env.BASE_URL + 'assets/payments/crypto.svg'} width="36" height="36" alt="" />
+          </span>
+          <span className="row-label">
+            <strong>Crypto</strong>
+            <small>USDT и другие монеты</small>
+          </span>
+          <CaretRight width={19} height={19} />
+        </button>
+      )}
+      {!confirmation && cryptobotAvailable && (
+        <button
+          type="button"
+          className="method-option"
+          disabled={locked || invalid}
+          onClick={() => choose('cryptobot')}
+        >
+          <span className="payment-mark" aria-hidden="true">
+            <img src={import.meta.env.BASE_URL + 'assets/payments/cryptobot.svg'} width="36" height="36" alt="" />
+          </span>
+          <span className="row-label">
+            <strong>CryptoBot</strong>
+            <small>Оплата криптовалютой</small>
           </span>
           <CaretRight width={19} height={19} />
         </button>

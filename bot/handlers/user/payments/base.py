@@ -189,7 +189,13 @@ async def finalize_payment_ui(message: Message, state: FSMContext, text: str, or
 async def renew_invoice_cancel_handler(callback: CallbackQuery):
     """Отмена инвойса и возврат к выбору способа оплаты."""
     from bot.keyboards.user import renew_payment_method_kb
-    from database.requests import get_key_details_for_user, is_crypto_configured, is_stars_enabled, is_cards_enabled, get_user_internal_id, prepare_payment_order, get_setting, is_yookassa_qr_configured, get_crypto_integration_mode, is_referral_enabled, get_referral_reward_type, get_user_balance, is_demo_payment_enabled
+    from database.requests import (
+        get_key_details_for_user, is_crypto_configured, is_stars_enabled, is_cards_enabled,
+        get_user_internal_id, prepare_payment_order, get_setting, is_yookassa_qr_configured,
+        is_heleket_configured, is_cryptobot_configured,
+        get_crypto_integration_mode, is_referral_enabled, get_referral_reward_type,
+        get_user_balance, is_demo_payment_enabled,
+    )
     from bot.services.billing import build_crypto_payment_url, extract_item_id_from_url
     parts = callback.data.split(':')
     key_id = int(parts[1])
@@ -220,9 +226,19 @@ async def renew_invoice_cancel_handler(callback: CallbackQuery):
     stars_enabled = False  # Stars убраны из пользовательского UI ArcVPN.
     cards_enabled = is_cards_enabled()
     yookassa_qr_enabled = is_yookassa_qr_configured()
+    heleket_enabled = is_heleket_configured()
+    cryptobot_enabled = is_cryptobot_configured()
     demo_enabled = is_demo_payment_enabled()
     
-    if not crypto_configured and (not stars_enabled) and (not cards_enabled) and (not yookassa_qr_enabled) and (not demo_enabled):
+    if (
+        not heleket_enabled
+        and not cryptobot_enabled
+        and not crypto_configured
+        and (not stars_enabled)
+        and (not cards_enabled)
+        and (not yookassa_qr_enabled)
+        and (not demo_enabled)
+    ):
         await safe_edit_or_send(callback.message, '😔 Способы оплаты временно недоступны.', force_new=True)
         return
 
@@ -262,7 +278,9 @@ async def renew_invoice_cancel_handler(callback: CallbackQuery):
             yookassa_qr_enabled=yookassa_qr_enabled,
             show_balance_button=show_balance_button,
             demo_enabled=demo_enabled,
-            order_id=order_id
+            order_id=order_id,
+            heleket_enabled=heleket_enabled,
+            cryptobot_enabled=cryptobot_enabled,
         ),
         force_new=True
     )

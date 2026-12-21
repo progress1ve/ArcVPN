@@ -367,3 +367,25 @@ test('Стикеры следуют системной настройке дви
   await expect(still).toBeVisible()
   expect(data.calls.filter((c) => c.path.startsWith('/api/payments/'))).toHaveLength(0)
 })
+
+test('Оплата через Crypto и CryptoBot без автопродления и с проверкой статуса', async ({ page, data }) => {
+  data.catalog.payment_methods = { sbp: true, card: true, crypto: true, cryptobot: true }
+  await page.goto('/app?screen=tariffs&product=standard&months=3')
+  await page.locator('.purchase-confirm').click()
+  await expect(page.getByRole('button', { name: /Crypto\s+USDT и другие монеты/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /CryptoBot\s+Оплата криптовалютой/ })).toBeVisible()
+  await page.getByRole('button', { name: /CryptoBot\s+Оплата криптовалютой/ }).click()
+  await expect(page.getByRole('heading', { name: 'Оплата CryptoBot' })).toBeVisible()
+  await expect(page.getByRole('switch')).toHaveCount(0)
+  await page.locator('.pay-now').click()
+  await expect(page.getByRole('dialog')).toHaveAccessibleName('Ожидаем оплату')
+  expect(data.calls.find((c) => c.path === '/api/payments/cryptobot' && c.method === 'POST')?.data).toMatchObject({
+    tariff_id: 6,
+    auto_renew: false,
+    expected_amount_cents: 39900,
+  })
+  data.payment = 'succeeded'
+  data.applied = true
+  await button(page, 'Я оплатил, проверить').click()
+  await expect(page.getByRole('dialog')).toHaveAccessibleName('Оплата прошла')
+})

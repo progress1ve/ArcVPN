@@ -204,6 +204,8 @@ def payment_method_kb(
     has_promocode: bool = False,
     auto_renew: bool = False,
     recurring_available: bool = False,
+    heleket_enabled: bool = False,
+    cryptobot_enabled: bool = False,
 ) -> InlineKeyboardMarkup:
     """
     Клавиатура выбора способа оплаты для конкретного тарифа.
@@ -235,6 +237,20 @@ def payment_method_kb(
         builder.row(InlineKeyboardButton(
             text="💳 Картой",
             callback_data=f"pay_cards_tariff:{tariff_id}:{order_id}",
+        ))
+
+    if heleket_enabled:
+        cb = f"pay_heleket:{tariff_id}:{order_id}" if order_id else f"pay_heleket:{tariff_id}"
+        builder.row(InlineKeyboardButton(
+            text="🪙 Crypto · USDT и др.",
+            callback_data=cb,
+        ))
+
+    if cryptobot_enabled:
+        cb = f"pay_cbot:{tariff_id}:{order_id}" if order_id else f"pay_cbot:{tariff_id}"
+        builder.row(InlineKeyboardButton(
+            text="💠 CryptoBot",
+            callback_data=cb,
         ))
 
     if crypto_configured:
@@ -761,6 +777,8 @@ def renew_payment_method_kb(
     has_promocode: bool = False,
     auto_renew: bool = False,
     recurring_available: bool = False,
+    heleket_enabled: bool = False,
+    cryptobot_enabled: bool = False,
 ) -> InlineKeyboardMarkup:
     """
     Клавиатура выбора способа оплаты для продления.
@@ -789,6 +807,20 @@ def renew_payment_method_kb(
     if cards_enabled:
         callback_data = (f"renew_pay_cards:{key_id}:{tariff_id}:{order_id}" if order_id else f"renew_pay_cards:{key_id}:{tariff_id}") if tariff_id else f"renew_cards_tariff:{key_id}"
         builder.row(InlineKeyboardButton(text="💳 Картой", callback_data=callback_data))
+
+    if heleket_enabled:
+        if tariff_id:
+            cb = f"renew_heleket:{key_id}:{tariff_id}:{order_id}" if order_id else f"renew_heleket:{key_id}:{tariff_id}"
+        else:
+            cb = f"key_renew:{key_id}"
+        builder.row(InlineKeyboardButton(text="🪙 Crypto · USDT и др.", callback_data=cb))
+
+    if cryptobot_enabled:
+        if tariff_id:
+            cb = f"renew_cbot:{key_id}:{tariff_id}:{order_id}" if order_id else f"renew_cbot:{key_id}:{tariff_id}"
+        else:
+            cb = f"key_renew:{key_id}"
+        builder.row(InlineKeyboardButton(text="💠 CryptoBot", callback_data=cb))
 
     if crypto_configured:
         if crypto_mode == 'simple':
@@ -1181,6 +1213,27 @@ def yookassa_qr_kb(
     builder.row(
         InlineKeyboardButton(text="✕ Отменить", callback_data=back_callback),
     )
+    return builder.as_markup()
+
+
+def crypto_payment_kb(
+    order_id: str,
+    payment_url: str,
+    gateway: str,
+    back_callback: str = "buy_key",
+    amount_rub: float | None = None,
+) -> InlineKeyboardMarkup:
+    """Клавиатура счёта криптовалютой (Heleket или CryptoBot)."""
+    builder = InlineKeyboardBuilder()
+    amount_label = f" {amount_rub:g} ₽" if amount_rub is not None else ""
+    if gateway == "cryptobot":
+        pay_label = f"💠 Оплатить{amount_label} в CryptoBot"
+    else:
+        pay_label = f"🪙 Оплатить{amount_label} криптой"
+    if payment_url:
+        builder.row(InlineKeyboardButton(text=pay_label, url=payment_url, style="primary"))
+    builder.row(InlineKeyboardButton(text="✅ Проверить оплату", callback_data=f"check_crypto:{order_id}"))
+    builder.row(InlineKeyboardButton(text="✕ Отменить", callback_data=back_callback))
     return builder.as_markup()
 
 

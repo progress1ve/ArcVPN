@@ -91,6 +91,9 @@ def _format_payment_context_text(
     intro_text: Optional[str] = None,
     auto_renew: bool = False,
     recurring_available: bool = False,
+    yookassa_qr_enabled: bool = True,
+    heleket_enabled: bool = False,
+    cryptobot_enabled: bool = False,
 ) -> str:
     is_renew = key is not None
     title = "⚡ <b>Продление подписки</b>" if is_renew else "💳 <b>Оплата подписки</b>"
@@ -120,12 +123,34 @@ def _format_payment_context_text(
     if discount_rub > 0 and tariff.get('price_rub'):
         block_lines.append(f"Скидка по промокоду: {discount_rub} ₽")
 
+    has_crypto = bool(heleket_enabled or cryptobot_enabled)
+    if has_crypto and yookassa_qr_enabled:
+        action_verb = "продлится" if is_renew else "активируется"
+        payment_hint = (
+            "Выберите удобный способ оплаты: СБП или криптовалюта.\n"
+            f"После оплаты подписка {action_verb} автоматически."
+        )
+    elif has_crypto:
+        action_verb = "продлится" if is_renew else "активируется"
+        payment_hint = (
+            "Выберите способ оплаты криптовалютой.\n"
+            f"После оплаты подписка {action_verb} автоматически."
+        )
+    else:
+        payment_hint = (
+            "⚡ Оплата откроется сразу в приложении банка через СБП.\n"
+            "После оплаты подписка продлится автоматически."
+        )
+
     text = "\n\n".join(header_lines + [
         f"<blockquote>{chr(10).join(block_lines)}</blockquote>",
-        "⚡ Оплата откроется сразу в приложении банка через СБП.\n"
-        "После оплаты подписка продлится автоматически.",
+        payment_hint,
     ])
-    text += "\n\n<blockquote>🔁 Режим автопродления вы выберете на следующем шаге после способа оплаты.</blockquote>"
+    if yookassa_qr_enabled:
+        if has_crypto:
+            text += "\n\n<blockquote>🔁 Для СБП режим автопродления можно выбрать на следующем шаге.</blockquote>"
+        else:
+            text += "\n\n<blockquote>🔁 Режим автопродления вы выберете на следующем шаге после способа оплаты.</blockquote>"
     if intro_text:
         return intro_text.strip() + "\n\n" + text
     return text
@@ -246,10 +271,12 @@ async def show_payment_method_selection_screen(
     from bot.keyboards.admin import home_only_kb
     from bot.keyboards.user import payment_method_kb, renew_payment_method_kb, back_and_home_kb
     from database.requests import (
+        find_order_by_order_id,
         get_key_details_for_user, get_setting, get_tariff_by_id, get_user_balance,
         get_user_internal_id, is_cards_enabled,
         is_demo_payment_enabled, is_referral_enabled,
-        is_yookassa_qr_configured, get_referral_reward_type,
+        is_yookassa_qr_configured, is_heleket_configured, is_cryptobot_configured,
+        get_referral_reward_type,
         prepare_payment_order,
     )
 
@@ -268,9 +295,19 @@ async def show_payment_method_selection_screen(
     stars_enabled = False  # Stars убраны из пользовательского UI ArcVPN.
     cards_enabled = is_cards_enabled()
     yookassa_qr_enabled = is_yookassa_qr_configured()
+    heleket_enabled = is_heleket_configured()
+    cryptobot_enabled = is_cryptobot_configured()
     demo_enabled = is_demo_payment_enabled()
 
-    if not crypto_configured and not stars_enabled and not cards_enabled and not yookassa_qr_enabled and not demo_enabled:
+    if (
+        not heleket_enabled
+        and not cryptobot_enabled
+        and not crypto_configured
+        and not stars_enabled
+        and not cards_enabled
+        and not yookassa_qr_enabled
+        and not demo_enabled
+    ):
         error_title = 'Продление подписки' if key else 'Оплата'
         back_callback = f'key_renew:{key_id}' if key_id else 'buy_key'
         await safe_edit_or_send(
@@ -285,12 +322,33 @@ async def show_payment_method_selection_screen(
     crypto_url = None
 
     if user_id:
+        reuse_order_id = None
+        inherited_promo_id = None
+        inherited_discount = 0
+        if order_id:
+            existing = find_order_by_order_id(order_id)
+            if (
+                existing
+                and int(existing.get("user_id") or 0) == int(user_id)
+                and existing.get("status") == "pending"
+            ):
+                has_provider = bool(
+                    (existing.get("yookassa_payment_id") or "").strip()
+                    or (existing.get("provider_payment_id") or "").strip()
+                )
+                if not has_provider:
+                    reuse_order_id = order_id
+                else:
+                    inherited_promo_id = existing.get("promocode_id")
+                    inherited_discount = int(existing.get("discount_rub") or 0)
         prepared_order = prepare_payment_order(
             user_id=user_id,
             tariff_id=tariff_id,
             payment_type=None,
             vpn_key_id=key_id,
-            order_id=order_id,
+            order_id=reuse_order_id,
+            promocode_id=inherited_promo_id,
+            discount_rub=inherited_discount,
         )
         order_id = prepared_order['order_id']
 
@@ -308,6 +366,9 @@ async def show_payment_method_selection_screen(
         intro_text=intro_text,
         auto_renew=auto_renew,
         recurring_available=recurring_available,
+        yookassa_qr_enabled=yookassa_qr_enabled,
+        heleket_enabled=heleket_enabled,
+        cryptobot_enabled=cryptobot_enabled,
     )
 
     if key is None:
@@ -325,6 +386,8 @@ async def show_payment_method_selection_screen(
             has_promocode=has_promocode or discount_rub > 0,
             auto_renew=auto_renew,
             recurring_available=recurring_available,
+            heleket_enabled=heleket_enabled,
+            cryptobot_enabled=cryptobot_enabled,
         )
     else:
         kb = renew_payment_method_kb(
@@ -342,6 +405,8 @@ async def show_payment_method_selection_screen(
             has_promocode=has_promocode or discount_rub > 0,
             auto_renew=auto_renew,
             recurring_available=recurring_available,
+            heleket_enabled=heleket_enabled,
+            cryptobot_enabled=cryptobot_enabled,
         )
 
     await safe_edit_or_send(message, payment_text, photo=payment_cover(payment_text), reply_markup=kb)

@@ -1,3 +1,21 @@
+# Криптооплата Heleket и CryptoBot · 21.12.2026
+
+База 6a0bee0b. Цель — подключить в бэкенде и связать с React-кабинетом два криптометода оплаты в рублёвой тарификации: Heleket (`crypto`, USDT и другие монеты) и CryptoBot (`cryptobot`, Crypto Pay API). Не затрагивать рекуррентные списания и платный email-триал за 10 ₽ (остаются на СБП), не менять существующие подписки, UUID, URL и СБП-поток, не коммитить секреты/токены.
+
+Компоненты: `database/migrations.py` (v83: `provider_payment_id`, `provider_payment_url`), `database/db_settings.py`, `database/db_payments.py`, `database/db_partners.py`, `database/db_statistics.py`, `database/db_first_purchase_discount.py`, `bot/services/crypto_payments.py`, `bot/services/billing.py`, `bot/services/scheduler.py`, `bot/keyboards/user.py`, `bot/utils/payment_flow_ui.py`, `bot/handlers/user/payments/` (`__init__.py`, `base.py`, `crypto.py`), `subscription_api.py`, `webapp/src/lib/telegram.js`, `webapp/src/lib/api.js`, `webapp/src/cabinet/` (`contracts.ts`, `api.ts`, `usePayment.ts`, `PaymentMethodSheet.tsx`, `PaymentResultSheet.tsx`, `PaymentSticker.tsx`), `webapp/public/assets/payments/` (`crypto.svg`, `cryptobot.svg`), тесты `tests/test_crypto_payments.py`, `tests/test_cabinet_checkout.py`, `webapp/tests/`.
+
+Контракт API:
+- `GET /api/tariffs` → `payment_methods: { sbp, card, crypto, cryptobot }`.
+- `POST /api/payments/crypto` и `POST /api/payments/cryptobot` → тот же payload, что `/api/payments/sbp` (тариф, конструктор, докупки, промокод, скидки, `expected_amount_cents`; `auto_renew=true` → 409 `recurring_method_not_enabled`). Ответ: `{ ok, order_id, confirmation_url, status, amount_rub, payment_method, ... }`.
+- `GET /api/payments/<order_id>` (а также `/api/payments/sbp/<order_id>`, `/api/payments/crypto/<order_id>`, `/api/payments/cryptobot/<order_id>`) → проверка статуса у провайдера, идемпотентное применение заказа и возврат `{ ok, status, applied, fulfillment_status, review_required, offer_code, confirmation_url }`.
+- Webhooks: `POST /api/payments/heleket/webhook` (проверка MD5+base64 подписи + живая перепроверка `/v1/payment/info`) и `POST /api/payments/cryptobot/webhook` (проверка HMAC-SHA256 `crypto-pay-api-signature` + живая перепроверка `getInvoices`).
+
+Риски: подмена вебхуков (закрыто проверкой подписи и повторным запросом к API провайдера), двойное начисление (идемпотентный `process_payment_order` и проверка статуса), расхождение учёта выручки с историческим USD-типом `crypto` (используем отдельные `payment_type` = `heleket` и `cryptobot` в копейках RUB), открытие `t.me`-ссылок CryptoBot в Mini App (`tg.openTelegramLink`). Откат: вернуть затронутые исходники к `6a0bee0b`, отключить ключи `heleket_enabled=0` / `cryptobot_enabled=0`, перезапустить службы. Новые nullable-колонки `payments` обратно совместимы.
+
+Приёмка: unit-тесты Python (`test_crypto_payments.py`, `test_cabinet_checkout.py`), `tsc --noEmit`, `vite build`, Playwright-сценарии на 4 ширинах (360/768/1280/1600 px) с моками API, проверка отсутствия секретов в diff.
+
+Статус реализации: изменения внесены локально в рабочий каталог `arcvpn-cabinet-react-20261220` без секретов/токенов в репозитории. Локальный запуск `pytest`, `tsc --noEmit`, `vite build`, `playwright test`, коммит и деплой не выполнены в этой сессии из-за недоступного shell CWD (`\\C:\...`). Перед публикацией выполнить локальные проверки, сборку `webapp_dist/`, коммит/push, `git pull --ff-only` на `pl-control`, перезапуск `arcvpn-subscription.service` и `arcvpn-bot.service`, и сохранить токен CryptoBot + ключи Heleket в таблице `settings` (или env) на сервере.
+
 # Иллюстрации подключения без подложки · 21.12.2026
 
 База a38039d8. На скриншоте владельца у четырёх шагов серые модели и отдельная панель с рамкой. Обновить материалы в webapp/src/assets/setup/*.webp и только стили .setup-story в webapp/src/views/LandingPage.svelte. Холодный графит, синие детали из палитры ArcVPN и белые блики на прозрачном фоне. Общий заголовок, порядок, подписи, сетку 4/2/1, анимацию и её отключение сохранить. Маршруты, тарифы, кабинет, сервер вне задачи.

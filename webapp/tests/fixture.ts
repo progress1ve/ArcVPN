@@ -15,7 +15,7 @@ export const catalog: Catalog = {
     device_price_rub: 25,
     max_devices: 15,
   },
-  payment_methods: { sbp: true, card: true },
+  payment_methods: { sbp: true, card: true, crypto: false, cryptobot: false },
   tariffs: products.flatMap((code, i) =>
     [1, 3, 6, 12].map((period, j) => ({
       id: i * 4 + j + 1,
@@ -285,7 +285,11 @@ export const test = base.extend<{ data: ReturnType<typeof state> }>({
             amount_rub: body.expected_amount_cents / 100,
           })
         }
-        if (path.startsWith('/api/payments/sbp/'))
+        if (
+          path.startsWith('/api/payments/sbp/') ||
+          path.startsWith('/api/payments/crypto/') ||
+          path.startsWith('/api/payments/cryptobot/')
+        )
           return ok({
             confirmation_url: data.payment === 'pending' ? 'https://example.test/verified' : null,
             status: data.payment === 'review' ? 'succeeded' : data.payment,

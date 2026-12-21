@@ -78,7 +78,8 @@ export function openExternal(url) {
 export function openPayment(url) {
   if (!url) return
   haptic('medium')
-  if (tg?.openLink) tg.openLink(url)
+  if (tg?.openTelegramLink && /^https:\/\/t\.me\//i.test(url)) tg.openTelegramLink(url)
+  else if (tg?.openLink) tg.openLink(url)
   else window.open(url, '_blank', 'noopener,noreferrer')
 }
 

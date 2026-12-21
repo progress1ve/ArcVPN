@@ -1245,6 +1245,12 @@ def get_claimed_discount_orders_for_reconciliation(*, limit: int = 5) -> list[di
     with get_db() as conn:
         if not _table_exists(conn, "first_purchase_discount_assignments"):
             return []
+        pay_cols = _payments_table_columns(conn)
+        provider_clause = (
+            "(COALESCE(p.yookassa_payment_id, '') != '' OR COALESCE(p.provider_payment_id, '') != '')"
+            if "provider_payment_id" in pay_cols
+            else "COALESCE(p.yookassa_payment_id, '') != ''"
+        )
         rows = conn.execute(f"""
             SELECT p.*
             FROM first_purchase_discount_assignments a
@@ -1260,8 +1266,8 @@ def get_claimed_discount_orders_for_reconciliation(*, limit: int = 5) -> list[di
               AND p.offer_code = ?
               AND p.status = 'pending'
               AND p.paid_at IS NULL
-              AND p.payment_type IN ('yookassa_qr', 'yookassa_card')
-              AND COALESCE(p.yookassa_payment_id, '') != ''
+              AND p.payment_type IN ('yookassa_qr', 'yookassa_card', 'heleket', 'cryptobot')
+              AND {provider_clause}
             ORDER BY RANDOM()
             LIMIT ?
         """, (SEQUENCE_EXPERIMENT_KEY, EARLY_SEQUENCE_EXPERIMENT_KEY, OFFER_CODE, safe_limit)).fetchall()
@@ -1278,12 +1284,22 @@ def reconcile_canceled_discount_order(user_id: int, order_id: str, provider_id: 
             conn.execute("BEGIN IMMEDIATE")
         if not _table_exists(conn, "first_purchase_discount_assignments"):
             return False
-        cur = conn.execute("""
-            UPDATE payments
-            SET status = 'canceled', fulfillment_error = NULL
-            WHERE user_id = ? AND order_id = ? AND yookassa_payment_id = ?
-              AND offer_code = ? AND status = 'pending' AND paid_at IS NULL
-        """, (uid, oid, provider_id, OFFER_CODE))
+        pay_cols = _payments_table_columns(conn)
+        if "provider_payment_id" in pay_cols:
+            cur = conn.execute("""
+                UPDATE payments
+                SET status = 'canceled', fulfillment_error = NULL
+                WHERE user_id = ? AND order_id = ?
+                  AND (yookassa_payment_id = ? OR provider_payment_id = ?)
+                  AND offer_code = ? AND status = 'pending' AND paid_at IS NULL
+            """, (uid, oid, provider_id, provider_id, OFFER_CODE))
+        else:
+            cur = conn.execute("""
+                UPDATE payments
+                SET status = 'canceled', fulfillment_error = NULL
+                WHERE user_id = ? AND order_id = ? AND yookassa_payment_id = ?
+                  AND offer_code = ? AND status = 'pending' AND paid_at IS NULL
+            """, (uid, oid, provider_id, OFFER_CODE))
         if cur.rowcount != 1:
             return False
         _release_discount_claim(conn, uid, oid, _format_utc(_utc_now()))
@@ -1300,14 +1316,20 @@ def mark_discount_order_unconfirmed(user_id: int, order_id: str) -> bool:
                 conn.execute("BEGIN IMMEDIATE")
             if not _table_exists(conn, "first_purchase_discount_assignments"):
                 return False
-            cur = conn.execute("""
+            pay_cols = _payments_table_columns(conn)
+            unconfirmed_clause = (
+                "COALESCE(yookassa_payment_id, '') = '' AND COALESCE(provider_payment_id, '') = ''"
+                if "provider_payment_id" in pay_cols
+                else "COALESCE(yookassa_payment_id, '') = ''"
+            )
+            cur = conn.execute(f"""
                 UPDATE payments
                 SET fulfillment_error = ?
                 WHERE order_id = ?
                   AND user_id = ?
                   AND status = 'pending'
                   AND offer_code = ?
-                  AND COALESCE(yookassa_payment_id, '') = ''
+                  AND {unconfirmed_clause}
                   AND EXISTS (
                       SELECT 1 FROM first_purchase_discount_assignments a
                       WHERE a.user_id = ?
@@ -1417,7 +1439,10 @@ def acquire_unconfirmed_discount_order_for_retry(
             return "pending_reconciliation", None
 
         order = dict(order_row)
-        if order.get("status") != "pending" or (order.get("yookassa_payment_id") or "").strip():
+        has_provider_id = bool((order.get("yookassa_payment_id") or "").strip()) or bool(
+            (order.get("provider_payment_id") or "").strip()
+        )
+        if order.get("status") != "pending" or has_provider_id:
             return "claimed", None
 
         marker = str(order.get("fulfillment_error") or "")
@@ -1458,13 +1483,19 @@ def acquire_unconfirmed_discount_order_for_retry(
         if not same_params:
             return "pending_reconciliation", None
 
-        cur = conn.execute("""
+        pay_cols = _payments_table_columns(conn)
+        unconfirmed_clause = (
+            "COALESCE(yookassa_payment_id, '') = '' AND COALESCE(provider_payment_id, '') = ''"
+            if "provider_payment_id" in pay_cols
+            else "COALESCE(yookassa_payment_id, '') = ''"
+        )
+        cur = conn.execute(f"""
             UPDATE payments
             SET fulfillment_error = ?
             WHERE order_id = ?
               AND user_id = ?
               AND status = 'pending'
-              AND COALESCE(yookassa_payment_id, '') = ''
+              AND {unconfirmed_clause}
               AND fulfillment_error = ?
         """, (PROVIDER_INIT_RETRYING, oid, uid, PROVIDER_INIT_UNCONFIRMED))
         if cur.rowcount != 1:

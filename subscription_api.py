@@ -119,12 +119,24 @@ from database.requests import (
     find_order_by_yookassa_id,
     save_yookassa_payment_id,
     record_yookassa_amount,
+    save_provider_payment_id,
+    record_provider_rub_amount,
+    find_order_by_provider_id,
 )
 from database.db_support import get_support_thread, add_admin_support_message
 from database.db_recurring import disable_recurring_methods, get_active_recurring_method, get_recurring_summary, save_recurring_method
 from bot.services.email_trials import free_trial_available, paid_trial_eligible, offer_details, recurring_terms
 from database.db_trials import get_standard_monthly_tariff, get_trial_entitlement
 from bot.services.billing import PaymentPreCallError, create_yookassa_qr_payment, check_yookassa_payment_status, get_yookassa_payment_details, process_payment_order
+from bot.services.crypto_payments import (
+    create_cryptobot_invoice,
+    create_heleket_payment,
+    get_crypto_payment_details,
+    get_cryptobot_invoice_details,
+    get_heleket_payment_details,
+    verify_cryptobot_webhook_signature,
+    verify_heleket_webhook_signature,
+)
 from bot.services.vpn_api import disable_key_on_panel, get_client_from_server_data, push_key_to_panel
 from bot.services.reserve import get_reserve_client_info
 from bot.services import support_ai
@@ -181,6 +193,12 @@ RESERVE_PAYMENT_SITES = getattr(config, "RESERVE_PAYMENT_SITES", [
     "yoomoney.ru",
     "yookassa.ru",
     "qr.nspk.ru",          # СБП QR (НСПК)
+    "heleket.com",
+    "pay.heleket.com",
+    "send.tg",
+    "app.send.tg",
+    "crypt.bot",
+    "pay.crypt.bot",
 ])
 
 # CDN-обход белых списков: inbound на порту CDN_PORT отдаётся через CDN_DOMAIN
@@ -4090,7 +4108,11 @@ def api_tariffs():
             "lte_cycle_days": int(t.get("lte_cycle_days") or 30),
         })
 
-    from database.db_settings import get_yookassa_credentials
+    from database.db_settings import (
+        get_yookassa_credentials,
+        is_cryptobot_configured,
+        is_heleket_configured,
+    )
     ready = all(str(value or "").strip() for value in get_yookassa_credentials())
     response = jsonify({
         "ok": True, "tariffs": tariffs,
@@ -4099,7 +4121,12 @@ def api_tariffs():
             "device_price_rub": DEVICE_ADDON_PRICE_RUB,
             "max_devices": max(CUSTOM_DEVICE_CHOICES),
         },
-        "payment_methods": {"sbp": ready, "card": ready},
+        "payment_methods": {
+            "sbp": ready,
+            "card": ready,
+            "crypto": is_heleket_configured(),
+            "cryptobot": is_cryptobot_configured(),
+        },
     })
     return _api_no_store(response)
 
@@ -4121,8 +4148,162 @@ def _rub_json_from_cents(amount_cents: int) -> int | float:
     return float(Decimal(cents) / Decimal(100))
 
 
+def _create_provider_checkout(
+    method_type: str,
+    *,
+    amount_cents: int,
+    order_id: str,
+    description: str,
+    telegram_id: int,
+    return_url: str,
+    save_payment_method: bool,
+    source: str,
+    prefer_mini_app: bool,
+) -> Dict[str, Any]:
+    if method_type == "heleket":
+        payment = ASYNC_EXECUTOR.run(
+            create_heleket_payment(
+                amount_cents=amount_cents,
+                order_id=order_id,
+                return_url=return_url,
+                callback_url=f"{WEBAPP_URL}/api/payments/heleket/webhook",
+            ),
+            timeout=45,
+        )
+        return {
+            "provider_payment_id": str((payment or {}).get("provider_payment_id") or "").strip(),
+            "confirmation_url": str((payment or {}).get("confirmation_url") or ""),
+            "status": str((payment or {}).get("status") or "pending").strip(),
+        }
+    if method_type == "cryptobot":
+        payment = ASYNC_EXECUTOR.run(
+            create_cryptobot_invoice(
+                amount_cents=amount_cents,
+                order_id=order_id,
+                description=description,
+                return_url=return_url,
+                prefer_mini_app=prefer_mini_app,
+            ),
+            timeout=45,
+        )
+        return {
+            "provider_payment_id": str((payment or {}).get("provider_payment_id") or "").strip(),
+            "confirmation_url": str((payment or {}).get("confirmation_url") or ""),
+            "status": str((payment or {}).get("status") or "pending").strip(),
+        }
+    yookassa_amount_rub = (
+        amount_cents // 100
+        if amount_cents % 100 == 0
+        else Decimal(amount_cents) / Decimal(100)
+    )
+    payment = ASYNC_EXECUTOR.run(
+        create_yookassa_qr_payment(
+            amount_rub=yookassa_amount_rub,
+            order_id=order_id,
+            description=description,
+            bot_name=_get_bot_username(),
+            metadata={"telegram_id": str(telegram_id), "source": source},
+            return_url=return_url,
+            save_payment_method=save_payment_method,
+            payment_method_type=method_type,
+        ),
+        timeout=45,
+    )
+    return {
+        "provider_payment_id": str((payment or {}).get("yookassa_payment_id") or "").strip(),
+        "confirmation_url": str((payment or {}).get("qr_url") or ""),
+        "status": str((payment or {}).get("status") or "pending").strip(),
+    }
+
+
+def _apply_verified_crypto_order(
+    order: Dict[str, Any],
+    details: Dict[str, Any],
+    *,
+    send_notification: bool = False,
+) -> tuple[Optional[Response], Dict[str, Any]]:
+    order_id = str(order["order_id"])
+    provider_id = str(details.get("provider_payment_id") or order.get("provider_payment_id") or "").strip()
+    verified_status = str(details.get("status") or "pending")
+    fulfillment_status = order.get("fulfillment_status") or "pending"
+
+    if verified_status in {"canceled", "expired"}:
+        if order.get("offer_code") == "trial_winback_20":
+            from database.db_trial_winback import release_offer
+            release_offer(int(order["user_id"]), order_id)
+        if order.get("offer_code") == "first_purchase_discount_10" and provider_id:
+            from database.db_first_purchase_discount import reconcile_canceled_discount_order
+            reconcile_canceled_discount_order(int(order["user_id"]), order_id, provider_id)
+        with get_db() as conn:
+            conn.execute(
+                "UPDATE payments SET status = ? WHERE order_id = ? AND status = 'pending'",
+                (verified_status, order_id),
+            )
+        return None, {
+            "status": verified_status,
+            "applied": False,
+            "fulfillment_status": fulfillment_status,
+            "review_required": False,
+            "confirmation_url": None,
+        }
+
+    if verified_status != "succeeded":
+        return None, {
+            "status": verified_status,
+            "applied": False,
+            "fulfillment_status": fulfillment_status,
+            "review_required": False,
+            "confirmation_url": (
+                details.get("confirmation_url") or order.get("provider_payment_url")
+                if verified_status == "pending"
+                else None
+            ),
+        }
+
+    provider_order_id = str(details.get("order_id") or "").strip()
+    if provider_order_id and provider_order_id != order_id:
+        return _api_error("payment_order_mismatch", 409), {}
+    provider_amount_cents = details.get("amount_cents")
+    currency = str(details.get("currency") or "").upper()
+    if currency != "RUB" or not isinstance(provider_amount_cents, int) or provider_amount_cents <= 0:
+        return _api_error("invalid_provider_amount", 409), {}
+    expected_order_cents = int(order.get("amount_cents") or 0)
+    if expected_order_cents > 0 and provider_amount_cents < expected_order_cents:
+        return _api_error("invalid_provider_amount", 409), {}
+    if not record_provider_rub_amount(order_id, provider_amount_cents, currency="RUB"):
+        return _api_error("payment_amount_not_recorded", 409), {}
+
+    was_applied = (
+        order.get("status") == "paid"
+        and order.get("fulfillment_status") == "applied"
+    )
+    success, message, updated = ASYNC_EXECUTOR.run(
+        process_payment_order(order_id),
+        timeout=60,
+    )
+    if not success:
+        return _api_error("payment_fulfillment_failed", 503), {}
+    applied = bool(updated and updated.get("fulfillment_status") == "applied")
+    fulfillment_status = (updated or {}).get("fulfillment_status") or fulfillment_status
+    if send_notification and not was_applied and applied:
+        threading.Thread(
+            target=_notify_payment_applied,
+            args=(int(order["user_id"]), message),
+            daemon=True,
+        ).start()
+    return None, {
+        "status": "succeeded",
+        "applied": applied,
+        "fulfillment_status": fulfillment_status,
+        "review_required": fulfillment_status == "manual_review",
+        "confirmation_url": None,
+    }
+
+
 @app.route('/api/payments/sbp', methods=['POST'])
 @app.route('/api/payments/card', methods=['POST'])
+@app.route('/api/payments/crypto', methods=['POST'])
+@app.route('/api/payments/cryptobot', methods=['POST'])
 def api_create_sbp_payment():
     telegram_id = _webapp_telegram_id()
     if telegram_id is None:
@@ -4133,13 +4314,35 @@ def api_create_sbp_payment():
     valid_amount, expected_cents = _parse_optional_positive_int(payload.get("expected_amount_cents"))
     if not valid_amount:
         return _api_error("invalid_payment_request", 400)
-    method_type = "bank_card" if request.path.endswith("/card") else "sbp"
+    if request.path.endswith("/card"):
+        method_type = "bank_card"
+        expected_payment_type = "yookassa_card"
+        public_method = "card"
+    elif request.path.endswith("/crypto"):
+        method_type = "heleket"
+        expected_payment_type = "heleket"
+        public_method = "crypto"
+    elif request.path.endswith("/cryptobot"):
+        method_type = "cryptobot"
+        expected_payment_type = "cryptobot"
+        public_method = "cryptobot"
+    else:
+        method_type = "sbp"
+        expected_payment_type = "yookassa_qr"
+        public_method = "sbp"
+    is_crypto_gateway = method_type in {"heleket", "cryptobot"}
+    prefer_mini_app = bool(request.headers.get("X-Telegram-Init-Data"))
     recurring_requested = bool(payload.get("auto_renew", False))
-    recurring_setting = "yookassa_recurring_enabled" if method_type == "bank_card" else "yookassa_sbp_recurring_enabled"
-    recurring_ready = get_setting(recurring_setting, "0") == "1"
-    if recurring_requested and not recurring_ready:
-        return _api_error("recurring_method_not_enabled", 409)
-    wants_recurring = recurring_requested and recurring_ready
+    if is_crypto_gateway:
+        if recurring_requested:
+            return _api_error("recurring_method_not_enabled", 409)
+        wants_recurring = False
+    else:
+        recurring_setting = "yookassa_recurring_enabled" if method_type == "bank_card" else "yookassa_sbp_recurring_enabled"
+        recurring_ready = get_setting(recurring_setting, "0") == "1"
+        if recurring_requested and not recurring_ready:
+            return _api_error("recurring_method_not_enabled", 409)
+        wants_recurring = recurring_requested and recurring_ready
     addon = payload.get("addon") if isinstance(payload.get("addon"), dict) else None
     if addon:
         if any(
@@ -4177,7 +4380,7 @@ def api_create_sbp_payment():
             return _api_error("price_changed", 409)
         order = prepare_payment_order(
             user_id=user_id, tariff_id=None,
-            payment_type="yookassa_card" if method_type == "bank_card" else "yookassa_qr",
+            payment_type=expected_payment_type,
             vpn_key_id=key_id, amount_cents=int(price_rub) * 100,
             operation_type="addon_combined",
         )
@@ -4189,20 +4392,33 @@ def api_create_sbp_payment():
         if device_units:
             parts.append(f"{device_units} устр.")
         try:
-            payment = ASYNC_EXECUTOR.run(create_yookassa_qr_payment(
-                amount_rub=int(price_rub), order_id=order["order_id"],
+            payment = _create_provider_checkout(
+                method_type,
+                amount_cents=int(price_rub) * 100,
+                order_id=order["order_id"],
                 description=f"ArcVPN — докупка: {' + '.join(parts)}",
-                bot_name=_get_bot_username(), metadata={"telegram_id": str(telegram_id), "source": "webapp-addon"},
+                telegram_id=telegram_id,
                 return_url=f"{WEBAPP_URL}/app/?payment={order['order_id']}&screen=addons",
-                save_payment_method=False, payment_method_type=method_type,
-            ), timeout=45)
-            save_yookassa_payment_id(order["order_id"], payment["yookassa_payment_id"])
+                save_payment_method=False,
+                source="webapp-addon",
+                prefer_mini_app=prefer_mini_app,
+            )
+            if is_crypto_gateway:
+                if not save_provider_payment_id(
+                    order["order_id"],
+                    payment["provider_payment_id"],
+                    payment["confirmation_url"],
+                ):
+                    raise RuntimeError("Could not persist crypto provider payment id")
+            else:
+                save_yookassa_payment_id(order["order_id"], payment["provider_payment_id"])
         except Exception:
-            logger.exception("Не удалось создать платёж докупки для user=%s", telegram_id)
+            logger.exception("Не удалось создать платёж докупки (%s) для user=%s", public_method, telegram_id)
             return _api_error("payment_provider_unavailable", 503)
         return _api_no_store(jsonify({"ok": True, "order_id": order["order_id"],
-            "confirmation_url": payment["qr_url"], "status": payment["status"],
-            "amount_rub": int(price_rub), "addon": {"lte_gb": lte_gb, "devices": device_units}}))
+            "confirmation_url": payment["confirmation_url"], "status": payment["status"],
+            "amount_rub": int(price_rub), "payment_method": public_method,
+            "addon": {"lte_gb": lte_gb, "devices": device_units}}))
     try:
         tariff_id = int(payload.get("tariff_id"))
         devices = int(payload.get("devices") or 0)
@@ -4527,7 +4743,6 @@ def api_create_sbp_payment():
         keys = get_user_keys_for_display(telegram_id)
         key_id = keys[0].get("id") if keys else None
 
-    expected_payment_type = "yookassa_card" if method_type == "bank_card" else "yookassa_qr"
     reusing_discount_order = False
     order = None
     if apply_first_purchase_discount and discount_pilot_offer and discount_pilot_offer.get("claimed_order_id") is not None:
@@ -4622,23 +4837,19 @@ def api_create_sbp_payment():
                 release_discount_claim(user_id, order["order_id"])
             return _api_error("payment_initialization_failed", 500)
     try:
-        yookassa_amount_rub = (
-            total_cents // 100
-            if total_cents % 100 == 0
-            else Decimal(total_cents) / Decimal(100)
-        )
-        payment = ASYNC_EXECUTOR.run(create_yookassa_qr_payment(
-            amount_rub=yookassa_amount_rub,
+        payment = _create_provider_checkout(
+            method_type,
+            amount_cents=total_cents,
             order_id=order["order_id"],
             description="ArcVPN — свой тариф" if is_custom else f"ArcVPN — {tariff.get('name') or 'подписка'}",
-            bot_name=_get_bot_username(),
-            metadata={"telegram_id": str(telegram_id), "source": "webapp"},
+            telegram_id=telegram_id,
             return_url=f"{WEBAPP_URL}/app/?payment={order['order_id']}",
             save_payment_method=wants_recurring,
-            payment_method_type=method_type,
-        ), timeout=45)
+            source="webapp",
+            prefer_mini_app=prefer_mini_app,
+        )
     except Exception as exc:
-        logger.exception("Не удалось создать СБП-платёж для user=%s", telegram_id)
+        logger.exception("Не удалось создать платёж (%s) для user=%s", public_method, telegram_id)
         if promo_code == "ARCTRIAL20":
             from database.db_trial_winback import release_offer
             release_offer(user_id, order["order_id"])
@@ -4652,16 +4863,22 @@ def api_create_sbp_payment():
             return _api_error("payment_reconciliation_pending", 503, order_id=order["order_id"])
         return _api_error("payment_provider_unavailable", 503)
 
-    provider_payment_id = str((payment or {}).get("yookassa_payment_id") or "").strip()
+    provider_payment_id = str((payment or {}).get("provider_payment_id") or "").strip()
     provider_status = str((payment or {}).get("status") or "pending").strip()
+    confirmation_url = str((payment or {}).get("confirmation_url") or "")
     saved_provider_id = False
     if provider_payment_id:
         try:
-            save_result = save_yookassa_payment_id(order["order_id"], provider_payment_id)
+            save_result = (
+                save_provider_payment_id(order["order_id"], provider_payment_id, confirmation_url)
+                if is_crypto_gateway
+                else save_yookassa_payment_id(order["order_id"], provider_payment_id)
+            )
             saved_provider_id = save_result is not False
         except Exception:
             logger.exception(
-                "Не удалось сохранить yookassa_payment_id для order=%s user=%s",
+                "Не удалось сохранить provider_payment_id (%s) для order=%s user=%s",
+                public_method,
                 order["order_id"],
                 telegram_id,
             )
@@ -4676,13 +4893,13 @@ def api_create_sbp_payment():
     if apply_first_purchase_discount:
         from database.db_first_purchase_discount import clear_discount_order_unconfirmed
         clear_discount_order_unconfirmed(user_id, order["order_id"])
-        if provider_status == "canceled":
+        if provider_status in {"canceled", "expired"}:
             from database.db_first_purchase_discount import reconcile_canceled_discount_order
             reconcile_canceled_discount_order(user_id, order["order_id"], provider_payment_id)
             return _api_error("payment_canceled", 409, order_id=order["order_id"])
         if provider_status == "succeeded":
             return _api_error("payment_reconciliation_pending", 409, order_id=order["order_id"])
-    # Isolated from provider checkout: telemetry failure must never fail a created YooKassa payment.
+    # Isolated from provider checkout: telemetry failure must never fail a created provider payment.
     if _track_pre_expiry_order:
         try:
             from database.db_trial_pre_expiry import safe_record_offer_event
@@ -4696,7 +4913,8 @@ def api_create_sbp_payment():
             logger.warning("Pre-expiry provider_payment_created telemetry failed for order=%s", order["order_id"], exc_info=True)
     return _api_no_store(jsonify({
         "ok": True, "order_id": order["order_id"],
-        "confirmation_url": payment["qr_url"], "status": payment["status"],
+        "confirmation_url": confirmation_url, "status": provider_status,
+        "payment_method": public_method,
         "amount_rub": _rub_json_from_cents(total_cents),
         "base_amount_rub": _rub_json_from_cents(base_cents),
         "discount_rub": _rub_json_from_cents(discount_cents),
@@ -4812,7 +5030,90 @@ def api_yookassa_webhook():
         return _api_error("payment_webhook_retry", 503)
 
 
-@app.route('/api/payments/sbp/<order_id>')
+@app.route('/api/payments/heleket/webhook', methods=['POST'])
+def api_heleket_webhook():
+    """Verify Heleket signature and live invoice status before fulfilling an order."""
+    from database.db_settings import get_heleket_credentials
+
+    _, api_key = get_heleket_credentials()
+    if not api_key:
+        return _api_error("payment_provider_unavailable", 503)
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or not verify_heleket_webhook_signature(payload, api_key):
+        return _api_error("invalid_webhook_signature", 401)
+    provider_id = str(payload.get("uuid") or "").strip()
+    order_id_hint = str(payload.get("order_id") or "").strip()
+    order = find_order_by_provider_id("heleket", provider_id) if provider_id else None
+    if not order and order_id_hint:
+        candidate = find_order_by_order_id(order_id_hint)
+        if candidate and candidate.get("payment_type") == "heleket":
+            order = candidate
+    if not order:
+        logger.warning("Heleket webhook для неизвестного платежа %s", _mask_token(provider_id or order_id_hint))
+        return _api_error("payment_not_found", 404)
+    try:
+        details = ASYNC_EXECUTOR.run(
+            get_heleket_payment_details(
+                provider_id or str(order.get("provider_payment_id") or ""),
+                order_id=order["order_id"],
+            ),
+            timeout=45,
+        )
+        err, state = _apply_verified_crypto_order(order, details, send_notification=True)
+        if err is not None:
+            return err
+        return jsonify({"ok": True, "status": state["status"], "applied": state["applied"]})
+    except Exception:
+        logger.exception("Ошибка Heleket webhook order=%s", order.get("order_id"))
+        return _api_error("payment_webhook_retry", 503)
+
+
+@app.route('/api/payments/cryptobot/webhook', methods=['POST'])
+def api_cryptobot_webhook():
+    """Verify CryptoBot HMAC signature and live invoice state before fulfillment."""
+    from database.db_settings import get_cryptobot_token
+
+    token = get_cryptobot_token()
+    if not token:
+        return _api_error("payment_provider_unavailable", 503)
+    raw_body = request.get_data(cache=True)
+    signature = request.headers.get("Crypto-Pay-API-Signature", "")
+    if not verify_cryptobot_webhook_signature(raw_body, signature, token):
+        return _api_error("invalid_webhook_signature", 401)
+    body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        return _api_error("invalid_webhook", 400)
+    if str(body.get("update_type") or "") != "invoice_paid":
+        return jsonify({"ok": True, "ignored": True})
+    invoice = body.get("payload") if isinstance(body.get("payload"), dict) else {}
+    invoice_id = str(invoice.get("invoice_id") or "").strip()
+    order_id_hint = str(invoice.get("payload") or "").strip()
+    order = find_order_by_provider_id("cryptobot", invoice_id) if invoice_id else None
+    if not order and order_id_hint:
+        candidate = find_order_by_order_id(order_id_hint)
+        if candidate and candidate.get("payment_type") == "cryptobot":
+            order = candidate
+    if not order:
+        logger.warning("CryptoBot webhook для неизвестного инвойса %s", _mask_token(invoice_id or order_id_hint))
+        return _api_error("payment_not_found", 404)
+    try:
+        details = ASYNC_EXECUTOR.run(
+            get_cryptobot_invoice_details(invoice_id or str(order.get("provider_payment_id") or "")),
+            timeout=45,
+        )
+        err, state = _apply_verified_crypto_order(order, details, send_notification=True)
+        if err is not None:
+            return err
+        return jsonify({"ok": True, "status": state["status"], "applied": state["applied"]})
+    except Exception:
+        logger.exception("Ошибка CryptoBot webhook order=%s", order.get("order_id"))
+        return _api_error("payment_webhook_retry", 503)
+
+
+@app.route('/api/payments/<order_id>', methods=['GET'])
+@app.route('/api/payments/sbp/<order_id>', methods=['GET'])
+@app.route('/api/payments/crypto/<order_id>', methods=['GET'])
+@app.route('/api/payments/cryptobot/<order_id>', methods=['GET'])
 def api_sbp_payment_status(order_id: str):
     telegram_id = _webapp_telegram_id()
     if telegram_id is None:
@@ -4829,6 +5130,46 @@ def api_sbp_payment_status(order_id: str):
             "fulfillment_status": "applied",
             "offer_code": order.get("offer_code"),
         }))
+    payment_type = str(order.get("payment_type") or "")
+    if payment_type in {"heleket", "cryptobot"}:
+        if order.get("status") in {"canceled", "expired"}:
+            return _api_no_store(jsonify({
+                "ok": True,
+                "status": str(order["status"]),
+                "applied": False,
+                "fulfillment_status": order.get("fulfillment_status") or "pending",
+                "review_required": False,
+                "offer_code": order.get("offer_code"),
+                "confirmation_url": None,
+            }))
+        provider_id = str(order.get("provider_payment_id") or "").strip()
+        if not provider_id:
+            return _api_error("payment_not_initialized", 409)
+        try:
+            details = ASYNC_EXECUTOR.run(
+                get_crypto_payment_details(
+                    payment_type,
+                    provider_id,
+                    order_id=order_id,
+                    prefer_mini_app=bool(request.headers.get("X-Telegram-Init-Data")),
+                ),
+                timeout=45,
+            )
+            err, state = _apply_verified_crypto_order(order, details, send_notification=True)
+            if err is not None:
+                return err
+            return _api_no_store(jsonify({
+                "ok": True,
+                "status": state["status"],
+                "applied": state["applied"],
+                "fulfillment_status": state["fulfillment_status"],
+                "review_required": state["review_required"],
+                "offer_code": order.get("offer_code"),
+                "confirmation_url": state["confirmation_url"],
+            }))
+        except Exception:
+            logger.exception("Не удалось проверить криптоплатёж %s (%s)", order_id, payment_type)
+            return _api_error("payment_status_unavailable", 503)
     provider_id = order.get("yookassa_payment_id")
     if not provider_id:
         return _api_error("payment_not_initialized", 409)
@@ -7471,7 +7812,7 @@ def api_admin_referral_network():
 def _admin_payment_rub_sql(alias: str = "p") -> str:
     return f"""CASE
       WHEN COALESCE({alias}.yookassa_payment_id,'')!=''
-        OR COALESCE({alias}.payment_type,'') IN ('yookassa','yookassa_qr','yookassa_card','cards','balance')
+        OR COALESCE({alias}.payment_type,'') IN ('yookassa','yookassa_qr','yookassa_card','cards','balance','heleket','cryptobot')
         THEN COALESCE({alias}.amount_cents,0)/100.0
       ELSE 0 END"""
 

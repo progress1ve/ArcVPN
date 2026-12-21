@@ -4,6 +4,7 @@ import type {
   BankOrder,
   Billing,
   Catalog,
+  CheckoutMethod,
   Device,
   Devices,
   Invoice,
@@ -36,8 +37,9 @@ export const api = {
     custom: boolean,
     base: number,
   ): Promise<Promo> => client.validatePromocode(id, code, devices, lte, custom, base),
-  payment: (id: string): Promise<PaymentResult> => client.fetchSbpPayment(id),
-  create(order: BankOrder, renew: boolean): Promise<Invoice> {
+  payment: (id: string, method: CheckoutMethod = 'sbp'): Promise<PaymentResult> =>
+    client.fetchPaymentStatus(id, method),
+  create(order: BankOrder, renew: boolean, method: CheckoutMethod = 'sbp'): Promise<Invoice> {
     if (import.meta.env.DEV && order.kind !== 'trial') {
       const cents = order.kind === 'addon' ? order.amount : order.binding.expectedAmountCents
       return Promise.resolve({
@@ -45,13 +47,34 @@ export const api = {
         confirmation_url: '',
         status: 'pending',
         amount_rub: cents / 100,
+        payment_method: method,
       })
     }
     if (order.kind === 'trial') {
       return client.createEmailTrialPayment('sbp', order.trial.renewal_amount_rub)
     }
     if (order.kind === 'addon')
-      return client.createAddonPayment(order.lte, order.devices, 'sbp', order.amount)
+      return client.createAddonPayment(order.lte, order.devices, method, order.amount)
+    if (method === 'crypto') {
+      return client.createCryptoPayment(
+        order.plan.id,
+        order.devices,
+        order.lte,
+        order.promo,
+        order.custom,
+        order.binding,
+      )
+    }
+    if (method === 'cryptobot') {
+      return client.createCryptoBotPayment(
+        order.plan.id,
+        order.devices,
+        order.lte,
+        order.promo,
+        order.custom,
+        order.binding,
+      )
+    }
     return client.createSbpPayment(
       order.plan.id,
       order.devices,

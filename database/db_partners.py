@@ -530,13 +530,20 @@ def report(partner_id, bot_username, filters, admin=False):
 
 def accrue_order(conn, order_id):
     """Confirmed RUB merchant amount only; no historical/bonus/balance inference."""
-    row = conn.execute("""SELECT p.*,c.partner_id,c.source_id,c.rate_bps,c.bound_at
+    pay_cols = {row["name"] for row in conn.execute("PRAGMA table_info(payments)")}
+    provider_expr = (
+        "COALESCE(NULLIF(p.yookassa_payment_id,''), NULLIF(p.provider_payment_id,''))"
+        if "provider_payment_id" in pay_cols
+        else "NULLIF(p.yookassa_payment_id,'')"
+    )
+    row = conn.execute(f"""SELECT p.*,c.partner_id,c.source_id,c.rate_bps,c.bound_at,
+            {provider_expr} AS verified_provider_ref
         FROM payments p JOIN partner_clients c ON c.user_id=p.user_id
         WHERE p.order_id=? AND p.status='paid'
             AND p.operation_type IN ('new','renew','upgrade','addon_device','addon_lte','addon_combined')
             AND COALESCE(p.offer_code,'')!='email_paid_trial'
-            AND p.payment_type IN ('yookassa','yookassa_qr','cards')
-            AND p.yookassa_payment_id IS NOT NULL AND p.yookassa_payment_id!=''
+            AND p.payment_type IN ('yookassa','yookassa_qr','cards','heleket','cryptobot')
+            AND {provider_expr} IS NOT NULL
             AND p.partner_verified_cents>0 AND p.paid_at>=c.bound_at
             AND NOT EXISTS(SELECT 1 FROM partner_historical_payments h WHERE h.user_id=p.user_id AND h.payment_id=p.id)
         """, (order_id,)).fetchone()
@@ -545,7 +552,7 @@ def accrue_order(conn, order_id):
     amount = int(row["partner_verified_cents"])
     # Half-up to the nearest kopek; no floats in accounting.
     reward = (amount * int(row["rate_bps"]) + 5000) // 10000
-    provider_hash = _hash(row["yookassa_payment_id"])
+    provider_hash = _hash(str(row["verified_provider_ref"]))
     existing = conn.execute("""SELECT * FROM partner_ledger WHERE kind='accrual'
         AND (payment_id=? OR provider_payment_hash=?)""", (row["id"], provider_hash)).fetchone()
     if existing:
@@ -566,11 +573,17 @@ def needs_verified_amount(order_id):
     with get_db() as conn:
         if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='partners' AND type='table'").fetchone():
             return False
-        return conn.execute("""SELECT 1 FROM payments p JOIN partner_clients c ON c.user_id=p.user_id
+        pay_cols = {row["name"] for row in conn.execute("PRAGMA table_info(payments)")}
+        provider_expr = (
+            "COALESCE(NULLIF(p.yookassa_payment_id,''), NULLIF(p.provider_payment_id,''))"
+            if "provider_payment_id" in pay_cols
+            else "NULLIF(p.yookassa_payment_id,'')"
+        )
+        return conn.execute(f"""SELECT 1 FROM payments p JOIN partner_clients c ON c.user_id=p.user_id
             WHERE p.order_id=? AND p.partner_verified_cents IS NULL
                 AND p.operation_type IN ('new','renew','upgrade','addon_device','addon_lte','addon_combined')
-                AND p.payment_type IN ('yookassa','yookassa_qr','cards')
-                AND p.yookassa_payment_id IS NOT NULL AND p.yookassa_payment_id!=''
+                AND p.payment_type IN ('yookassa','yookassa_qr','cards','heleket','cryptobot')
+                AND {provider_expr} IS NOT NULL
                 AND NOT EXISTS(SELECT 1 FROM partner_historical_payments h WHERE h.user_id=p.user_id AND h.payment_id=p.id)""",
                             (order_id,)).fetchone() is not None
 

@@ -11,7 +11,8 @@ export type Page =
   | 'email'
   | 'agreement'
 export type Product = 'economy' | 'standard' | 'family'
-export type Method = 'sbp' | 'card'
+export type Method = 'sbp' | 'card' | 'crypto' | 'cryptobot'
+export type CheckoutMethod = 'sbp' | 'crypto' | 'cryptobot'
 export type Kind = 'subscription' | 'addon' | 'trial'
 
 export interface Access {
@@ -46,7 +47,7 @@ export interface Plan {
 
 export interface Catalog {
   tariffs: Plan[]
-  payment_methods: Record<Method, boolean>
+  payment_methods: { sbp: boolean; card: boolean; crypto?: boolean; cryptobot?: boolean }
   addons: { lte_prices_rub: Record<number, number>; device_price_rub: number; max_devices: number }
 }
 
@@ -191,6 +192,7 @@ export interface Invoice {
   confirmation_url: string
   status: string
   amount_rub: number
+  payment_method?: Method
 }
 export interface PaymentResult {
   status: string
