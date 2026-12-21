@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import { Illustration } from '../components/Illustrations'
 import { CheckCircle, CaretRight, Download, LockKey, Plus } from '../components/Icons'
 import { haptic, openExternal, selectionHaptic } from '../../lib/telegram'
@@ -32,7 +32,7 @@ const clients = {
 export function ConnectScreen() {
   const {
     session: { access },
-    nav: { setLocalBack, open },
+    nav: { localBack, open },
     toast,
   } = useCabinet()
   const [device, setDevice] = useState<(typeof platforms)[number]>()
@@ -41,14 +41,17 @@ export function ConnectScreen() {
   const app = clients[client]
   const subKey = access.link
 
-  useEffect(() => {
-    if (device)
-      setLocalBack(() => () => {
-        if (importing) setImporting(false)
-        else setDevice(undefined)
-      })
-    return () => setLocalBack(null)
-  }, [device, importing, setLocalBack])
+  useLayoutEffect(() => {
+    // Keep the native button in sync with the visible step, even on consecutive taps.
+    if (!device) return
+    localBack.current = () => {
+      if (importing) setImporting(false)
+      else setDevice(undefined)
+    }
+    return () => {
+      localBack.current = null
+    }
+  }, [device, importing, localBack])
 
   function importApp() {
     if (!subKey?.import_url) return

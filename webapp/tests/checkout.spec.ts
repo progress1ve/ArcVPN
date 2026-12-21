@@ -193,10 +193,9 @@ test('Вход из бота, серверная скидка, предложе�
   }
   await page.goto('/app?screen=tariffs&offer_entry=first_purchase_discount_10')
   await expect(page.locator('.purchase-confirm')).toContainText('130,50')
-  expect(data.calls.find((c) => c.path.endsWith('trial-pre-expiry/event'))?.data).toMatchObject({
-    event: 'clicked',
-    surface: 'telegram',
-  })
+  await expect
+    .poll(() => data.calls.find((c) => c.path.endsWith('trial-pre-expiry/event'))?.data)
+    .toMatchObject({ event: 'clicked', surface: 'telegram' })
   await page.locator('.purchase-confirm').click()
   await sbpOption(page).click()
   await page.locator('.pay-now').click()

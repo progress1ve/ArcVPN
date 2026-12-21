@@ -211,6 +211,26 @@ test('Telegram, безопасные области, уведомления, и�
   await expect(page.locator('.arc-profile')).toBeVisible()
 })
 
+test('Telegram обрабатывает возврат сразу после смены шага', async ({ page }) => {
+  await telegram(page)
+  await page.goto('/app/?screen=connect')
+  await page.getByRole('button', { name: /Android/ }).click()
+  await button(page, 'К импорту подписки').click()
+  await expect(page.getByRole('heading', { name: /Откройте/ })).toBeVisible()
+  // Press back on each committed screen, including the frame before passive effects run.
+  await page.evaluate(() => {
+    const back = (window as Window & typeof globalThis & { pressBack(): void }).pressBack
+    const steps = document.querySelector('.arc-steps')!
+    const observer = new MutationObserver(() => {
+      if (steps.getAttribute('aria-label') === 'Шаг 1 из 3') observer.disconnect()
+      back()
+    })
+    observer.observe(steps, { attributes: true, attributeFilter: ['aria-label'] })
+    back()
+  })
+  await expect(page.locator('.arc-home')).toBeVisible()
+})
+
 test('Лендинг на Svelte и прежняя точка входа импорта', async ({ page, data }) => {
   await page.goto('/')
   await expect(page.locator('.landing h1')).toBeVisible()

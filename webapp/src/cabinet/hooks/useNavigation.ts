@@ -15,7 +15,7 @@ export function useNavigation() {
     percent: entry.expected,
     winback: entry.winback,
   })
-  const [localBack, setLocalBack] = useState<(() => void) | null>(null)
+  const localBack = useRef<(() => void) | null>(null)
   const [dialogOpen, setDialogOpen] = useState(false)
   const firstRender = useRef(true)
   const previousDepth = useRef(stack.length)
@@ -48,16 +48,16 @@ export function useNavigation() {
       dialog.dispatchEvent(new Event('cancel', { cancelable: true }))
       return
     }
-    if (localBack) return localBack()
+    if (localBack.current) return localBack.current()
     haptic('light')
     setStack((s) => s.slice(0, -1))
-  }, [localBack])
+  }, [])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!tg?.BackButton) return
-    setNativeBackHandler(page || dialogOpen || localBack ? back : null)
+    setNativeBackHandler(page || dialogOpen ? back : null)
     return () => setNativeBackHandler(null)
-  }, [back, page, dialogOpen, localBack])
+  }, [back, page, dialogOpen])
 
   useLayoutEffect(() => {
     window.scrollTo(0, 0)
@@ -89,7 +89,7 @@ export function useNavigation() {
     setOffer,
     buyOffer,
     back,
-    setLocalBack,
+    localBack,
     setDialogOpen,
   }
 }
