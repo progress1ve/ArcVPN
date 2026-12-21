@@ -20,6 +20,10 @@ for (const [width, height] of [[360, 600], [390, 844], [768, 745], [1280, 900], 
       expect(overflow).toEqual({ x: 0, y: 0 })
     }
 
+    await expect.poll(() => dialog.locator('.method-options img').evaluateAll((images) =>
+      images.every((image) => (image as HTMLImageElement).naturalWidth > 0),
+    )).toBe(true)
+    await expect(dialog.locator('.payment-sticker')).toHaveAttribute('data-playing', 'true')
     await expectContentFits()
     await dialog.screenshot({ path: info.outputPath('methods.png'), animations: 'disabled' })
     for (const [label, art, title] of [
