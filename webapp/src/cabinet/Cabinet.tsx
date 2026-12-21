@@ -42,8 +42,7 @@ function AccountCabinet({ session }: { session: Session }) {
   const [failed, setFailed] = useState(false)
   const attempted = useRef(false)
   const methods = session.catalog?.payment_methods
-  const trialAvailable =
-    (methods?.sbp && account?.trial_methods?.sbp) || (methods?.card && account?.trial_methods?.bank_card)
+  const trialAvailable = methods?.sbp && account?.trial_methods?.sbp
   const canTrial =
     trialAvailable &&
     account?.identity_source === 'email' &&

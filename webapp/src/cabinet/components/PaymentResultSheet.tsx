@@ -1,4 +1,4 @@
-import { Check, WarningCircle, Clock, Headphones, ArrowsClockwise, X } from '@phosphor-icons/react'
+import { Check, WarningCircle, Clock, Headset, ArrowsClockwise, X } from './Icons'
 import { useCabinet } from '../hooks/useCabinet'
 import { validBankLink } from '../hooks/usePayment'
 import { Button } from './Controls'
@@ -24,7 +24,7 @@ export function PaymentResultSheet() {
     review: [
       'Платёж на проверке',
       'Деньги получены. Поддержка проверит активацию. Повторно платить не нужно.',
-      Headphones,
+      Headset,
     ],
     canceled: ['Платёж отменён', 'Банк отменил платёж. Вы можете попробовать ещё раз.', X],
     expired: ['Срок оплаты истёк', 'Создайте новый платёж, когда будете готовы.', Clock],
@@ -42,7 +42,7 @@ export function PaymentResultSheet() {
   return (
     <Sheet title={title} close={close} className="result-sheet">
       <div className={'result-icon ' + state}>
-        <Icon size={32} />
+        <Icon width={32} height={32} />
       </div>
       <p role="status">
         {state === 'awaiting' && payment.processing

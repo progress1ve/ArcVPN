@@ -83,7 +83,7 @@ test('Профиль без Telegram, длинные значения, прос�
   await expect(page.getByText('Подписка не активна')).toBeVisible()
   await snap(page, 'expired')
   await tab(page, 'Профиль').click()
-  await expect(page.locator('.metric-id')).toContainText('450000012345678')
+  await expect(page.locator('.arc-profile')).not.toContainText('450000012345678')
   await snap(page, 'profile-long')
   await page.getByRole('button', { name: /Email alexandra/ }).click()
   await expect(button(page, 'Отвязать email')).toHaveCount(0)

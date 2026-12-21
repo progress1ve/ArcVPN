@@ -54,7 +54,6 @@
 .price-summary > strong { display: block; font-size: clamp(40px,10vw,46px); letter-spacing: -.035em; line-height: 1.15; font-weight: 600; margin: 4px 0; }
 .price-summary > span, .price-summary del, .price-summary small { color: var(--sub); font-size: 14px; }
 .purchase-note { text-align: center; }
-.method-options { display: grid; gap: 10px; }
 .method-option {
   display: flex;
   align-items: center;
@@ -84,48 +83,13 @@
   position: relative;
   margin: 0 auto 12px;
   height: clamp(68px,11dvh,100px);
+  grid-template: minmax(0,1fr) / 1fr;
   width: 146px;
 }
-.payment-emblem .mark-sbp img { width: 57px; height: 68px; }
-.payment-emblem .mark-card .card-art { scale: 1.62; }
-.payment-sparks { position: absolute; inset: 0; pointer-events: none; }
-.payment-sparks i {
-  position: absolute;
-  height: 3px;
-  width: 3px;
-  border-radius: 50%;
-  background: #eefaff;
-  opacity: 0;
-  top: 31%;
-  left: 9%;
-}
-.payment-sparks i:nth-child(2) { left: 24%; top: 16%; }
-.payment-sparks i:nth-child(3) { left: 80%; top: 22%; }
-.payment-sparks i:nth-child(4) { left: 90%; top: 61%; }
-.payment-sparks i:nth-child(5) { left: 15%; top: 75%; }
-.payment-sparks i:nth-child(6) { left: 73%; top: 84%; }
-.banknotes { position: relative; display: grid; width: 80px; height: 78px; place-items: center; transform: perspective(210px) rotateX(47deg) rotateZ(-14deg); }
-.banknotes svg { grid-area: 1 / 1; height: 83px; width: 83px; color: #62af83; }
-.banknotes svg:first-child { transform: translateY(11px); color: #427957; }
-.banknotes svg:nth-child(2) { transform: translateY(6px); color: #599b72; }
-.banknotes svg:last-child { color: #a4d873; filter: drop-shadow(0 3px #d6ef9b); }
-.banknotes::before { content: ''; position: absolute; z-index: -1; width: 67px; height: 47px; background: #335431; border-radius: 5px; box-shadow: 0 11px #386747; }
-.banknotes::after { content: ''; position: absolute; width: 13px; height: 47px; background: linear-gradient(90deg, #ffc560, #ffe097, #e8a447); box-shadow: 0 11px #97612d; }
-
-.card-art { position: relative; width: 43px; height: 43px; }
-.card-art svg { position: absolute; }
-.card-art svg:first-child { left: 0; top: -1px; color: #b7a3ff; transform: rotate(-15deg); }
-.card-art svg:last-child { bottom: -3px; right: 0; color: #72cdfd; transform: rotate(6deg); filter: drop-shadow(0 3px 4px #0006); }
-.card-art::before {
-  content: '';
-  position: absolute;
-  inset: 14px 3px 5px 8px;
-  transform: rotate(6deg);
-  background: #13314e;
-  border-radius: 4px;
-  z-index: 1;
-}
-.card-art svg:last-child { z-index: 2; }
+.payment-sticker, .payment-emblem > img { grid-area: 1 / 1; width: auto; height: 100%; aspect-ratio: 1; }
+.payment-sticker { visibility: hidden; }
+.payment-sticker[data-playing] { visibility: visible; }
+.payment-sticker[data-playing] + img { visibility: hidden; }
 .method-option .row-label strong { font-size: 17px; font-weight: 600; }
 .payment-mark { display: grid; min-width: 42px; place-items: center; flex: none; }
 .promo-entry { display: flex; gap: 9px; align-items: center; padding: 7px 9px 7px 16px; background: var(--raised); border-radius: 17px; }

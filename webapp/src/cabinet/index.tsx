@@ -1,4 +1,3 @@
-import { IconContext } from '@phosphor-icons/react'
 import { createRoot } from 'react-dom/client'
 import { Component, type ReactNode } from 'react'
 import { Cabinet } from './Cabinet'
@@ -29,9 +28,7 @@ export function mountCabinet(element: HTMLElement) {
   const root = createRoot(element)
   root.render(
     <Boundary>
-      <IconContext.Provider value={{ 'aria-hidden': true }}>
-        <Cabinet />
-      </IconContext.Provider>
+      <Cabinet />
     </Boundary>,
   )
   return root

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { EnvelopeSimple, PaperPlaneTilt } from '@phosphor-icons/react'
+import { EnvelopeSimple, PaperPlaneTilt } from '../components/Icons'
 import { openTelegram, tg } from '../../lib/telegram'
 import { Brand, Button, Problem } from '../components/Controls'
 import { api } from '../lib/api'

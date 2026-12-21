@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, type PointerEvent, type ReactNode } from 'react'
-import { ArrowLeft, X } from '@phosphor-icons/react'
+import { ArrowLeft, X } from './Icons'
 import { useCabinet } from '../hooks/useCabinet'
 import { haptic } from '../../lib/telegram'
 
@@ -121,20 +121,15 @@ export function Sheet({ title, close, back, busy = false, children, className = 
       >
         <div className="sheet-handle" aria-hidden="true" />
         {back && (
-          <button
-            className="circle sheet-back"
-            aria-label="Выбрать другой способ"
-            onClick={back}
-            disabled={busy}
-          >
-            <ArrowLeft size={21} />
+          <button className="circle sheet-back" aria-label="К способу оплаты" onClick={back} disabled={busy}>
+            <ArrowLeft width={21} height={21} />
           </button>
         )}
         <h2 id={label} tabIndex={-1}>
           {title}
         </h2>
         <button className="circle" aria-label="Закрыть" onClick={dismiss} disabled={busy}>
-          <X size={21} />
+          <X width={21} height={21} />
         </button>
       </header>
       <div className="sheet-body">{children}</div>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Illustration } from '../components/Illustrations'
-import { CheckCircle, CaretRight, Download, LockKey, Plus } from '@phosphor-icons/react'
+import { CheckCircle, CaretRight, Download, LockKey, Plus } from '../components/Icons'
 import { haptic, openExternal, selectionHaptic } from '../../lib/telegram'
 import { Header, Button } from '../components/Controls'
 import { Platform, DeviceLink } from '../components/DeviceLink'
@@ -68,7 +68,7 @@ export function ConnectScreen() {
       <Header>Подключение</Header>
       {!access.active || !subKey ? (
         <div className="connect-empty">
-          <LockKey size={36} />
+          <LockKey width={36} height={36} />
           <h2>{access.active ? 'Ссылка пока недоступна' : 'Нет активной подписки'}</h2>
           <p>
             {access.active
@@ -108,7 +108,7 @@ export function ConnectScreen() {
                       <strong>{platform[1]}</strong>
                       <small>{platform[2]}</small>
                     </span>
-                    <CaretRight size={19} />
+                    <CaretRight width={19} height={19} />
                   </button>
                 ))}
               </div>
@@ -132,7 +132,7 @@ export function ConnectScreen() {
                     <Illustration name={key} />
                     <strong>{clients[key].name}</strong>
                     <small>Поддерживается</small>
-                    {key === client && <CheckCircle size={21} weight="fill" />}
+                    {key === client && <CheckCircle width={21} height={21} />}
                   </button>
                 ))}
               </div>

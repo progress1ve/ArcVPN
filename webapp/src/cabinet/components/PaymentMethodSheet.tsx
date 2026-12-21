@@ -1,38 +1,13 @@
 import { useState } from 'react'
-import { CaretRight, CreditCard, Money, Ticket } from '@phosphor-icons/react'
+import { CaretRight, PromoTag } from './Icons'
 import { haptic, selectionHaptic } from '../../lib/telegram'
 import { useCabinet } from '../hooks/useCabinet'
-import type { ApiFailure, BankOrder, Method, Promo } from '../lib/contracts'
+import type { ApiFailure, BankOrder, Promo } from '../lib/contracts'
 import { api } from '../lib/api'
 import { dayLabel, money, monthLabel, products } from '../lib/format'
 import { Button, Legal, Metric, Problem } from './Controls'
 import { Sheet } from './Sheet'
-
-const methods = [
-  { id: 'sbp', title: 'СБП', subtitle: 'Через приложение банка' },
-  { id: 'card', title: 'Банковская карта', subtitle: 'Мир, Visa и Mastercard' },
-] as const
-
-function PaymentMark({ method }: { method?: Method }) {
-  return (
-    <span className={'payment-mark mark-' + (method || 'money')} aria-hidden="true">
-      {!method ? (
-        <span className="banknotes">
-          <Money weight="fill" size={76} />
-          <Money weight="fill" size={76} />
-          <Money weight="fill" size={76} />
-        </span>
-      ) : method === 'sbp' ? (
-        <img src={import.meta.env.BASE_URL + 'assets/payments/sbp.svg'} width="34" height="42" alt="" />
-      ) : (
-        <span className="card-art">
-          <CreditCard weight="fill" size={35} />
-          <CreditCard weight="fill" size={39} />
-        </span>
-      )}
-    </span>
-  )
-}
+import { PaymentSticker } from './PaymentSticker'
 
 const promoErrors: Record<string, string> = {
   promocode_not_found: 'Промокод не найден.',
@@ -57,18 +32,17 @@ export function PaymentMethodSheet({ order, close, initialPromo, onRemovePromo, 
   } = useCabinet()
   const subscription = order.kind === 'subscription'
   const trial = order.kind === 'trial'
-  const available = methods.filter(({ id }) => catalog?.payment_methods?.[id] === true)
-  const supports = (id: Method) => Boolean(account?.trial_methods?.[id === 'card' ? 'bank_card' : 'sbp'])
-  const choices = trial ? available.filter(({ id }) => supports(id)) : available
-  const [picked, setPicked] = useState<Method>()
+  const recurring = account?.trial_methods?.sbp === true
+  const available = catalog?.payment_methods?.sbp === true && (!trial || recurring)
+  const [picked, setPicked] = useState(false)
   const [renew, setRenew] = useState(false)
   const [error, setError] = useState('')
   const [promo, setPromo] = useState(initialPromo)
   const [promoBusy, setPromoBusy] = useState(false)
   const [code, setCode] = useState(initialPromo?.code || '')
   const [promoError, setPromoError] = useState('')
-  const method = choices.find((m) => m.id === picked)?.id
-  const choose = (next?: Method) => {
+  const confirmation = available && picked
+  const choose = (next: boolean) => {
     if (payment.busy) return
     setRenew(false)
     setError('')
@@ -76,7 +50,7 @@ export function PaymentMethodSheet({ order, close, initialPromo, onRemovePromo, 
     selectionHaptic()
   }
   const canRenew = Boolean(
-    method && supports(method) && (trial || (subscription && promo?.code !== 'ARCTRIAL20')),
+    confirmation && recurring && (trial || (subscription && promo?.code !== 'ARCTRIAL20')),
   )
   const base = trial
     ? order.trial.paid_amount_rub * 100
@@ -116,7 +90,7 @@ export function PaymentMethodSheet({ order, close, initialPromo, onRemovePromo, 
   }
 
   async function submit() {
-    if (locked || !method || !amount || invalid || (trial && !renew)) return
+    if (locked || !confirmation || !amount || invalid || (trial && !renew)) return
     if (changed) {
       setPromo(undefined)
       setRenew(false)
@@ -136,11 +110,11 @@ export function PaymentMethodSheet({ order, close, initialPromo, onRemovePromo, 
             },
           }
         : order
-    const issue = await payment.pay(selected, method, canRenew && renew)
+    const issue = await payment.pay(selected, canRenew && renew)
     if (issue) setError(issue)
     else close()
   }
-  const heading = method === 'card' ? 'Оплата картой' : method === 'sbp' ? 'Оплата по СБП' : 'Способ оплаты'
+  const heading = confirmation ? 'Оплата по СБП' : 'Способ оплаты'
   const description = subscription
     ? (order.custom ? 'Свой тариф' : products[order.plan.product_code]) +
       ' · ' +
@@ -152,22 +126,12 @@ export function PaymentMethodSheet({ order, close, initialPromo, onRemovePromo, 
     <Sheet
       title={heading}
       close={close}
-      back={method ? () => choose() : undefined}
+      back={confirmation ? () => choose(false) : undefined}
       busy={payment.busy}
       className="payment-sheet"
     >
-      <div key={method || 'methods'} className="payment-summary">
-        <div className="payment-emblem">
-          <PaymentMark method={method} />
-          <span className="payment-sparks" aria-hidden="true">
-            <i />
-            <i />
-            <i />
-            <i />
-            <i />
-            <i />
-          </span>
-        </div>
+      <div key={confirmation ? 'sbp' : 'methods'} className="payment-summary">
+        <PaymentSticker confirmation={confirmation} />
         <strong key={amount} aria-live="polite">
           <Metric value={money(amount)} />
         </strong>
@@ -178,28 +142,25 @@ export function PaymentMethodSheet({ order, close, initialPromo, onRemovePromo, 
           <p>До 3 устройств, 5 ГБ трафика обхода. Основной трафик безлимитный.</p>
         </div>
       )}
-      {!method && (
-        <div role="group" aria-label="Способы оплаты" className="method-options">
-          {choices.map(({ id, title, subtitle }) => (
-            <button
-              key={id}
-              type="button"
-              className="method-option"
-              disabled={locked || invalid}
-              onClick={() => choose(id)}
-            >
-              <PaymentMark method={id} />
-              <span className="row-label">
-                <strong>{title}</strong>
-                <small>{subtitle}</small>
-              </span>
-              <CaretRight size={17} />
-            </button>
-          ))}
-        </div>
+      {available && !confirmation && (
+        <button
+          type="button"
+          className="method-option"
+          disabled={locked || invalid}
+          onClick={() => choose(true)}
+        >
+          <span className="payment-mark" aria-hidden="true">
+            <img src={import.meta.env.BASE_URL + 'assets/payments/sbp.svg'} width="34" height="42" alt="" />
+          </span>
+          <span className="row-label">
+            <strong>СБП</strong>
+            <small>Через приложение банка</small>
+          </span>
+          <CaretRight width={19} height={19} />
+        </button>
       )}
-      {!choices.length && <Problem>Сейчас нет доступных способов оплаты. Попробуйте позже.</Problem>}
-      {subscription && (
+      {!available && <Problem>Оплата по СБП сейчас недоступна. Попробуйте позже.</Problem>}
+      {available && subscription && (
         <>
           <form
             className="promo-entry"
@@ -208,7 +169,7 @@ export function PaymentMethodSheet({ order, close, initialPromo, onRemovePromo, 
               void applyPromo()
             }}
           >
-            <Ticket size={22} />
+            <PromoTag width={22} height={22} />
             <input
               aria-label="Промокод"
               placeholder="Промокод"
@@ -271,9 +232,7 @@ export function PaymentMethodSheet({ order, close, initialPromo, onRemovePromo, 
                   dayLabel(order.trial.renewal_period_days) +
                   '. '
                 : renew
-                  ? method === 'sbp'
-                    ? 'Счёт СБП сохранится. '
-                    : 'Карта сохранится. '
+                  ? 'Счёт СБП сохранится. '
                   : 'Способ оплаты не сохраняется. '}
               {(renew || trial) && 'Отключить можно в профиле.'}
             </small>
@@ -289,7 +248,7 @@ export function PaymentMethodSheet({ order, close, initialPromo, onRemovePromo, 
         </Problem>
       )}
       {error && <Problem>{error}</Problem>}
-      {method && (
+      {confirmation && (
         <Button
           className="pay-now"
           onClick={submit}
@@ -297,7 +256,7 @@ export function PaymentMethodSheet({ order, close, initialPromo, onRemovePromo, 
             locked ||
             invalid ||
             !amount ||
-            !method ||
+            !confirmation ||
             (trial && !renew) ||
             (subscription && !promo && Boolean(code.trim()) && !changed)
           }

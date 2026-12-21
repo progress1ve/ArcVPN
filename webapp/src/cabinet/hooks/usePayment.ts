@@ -3,7 +3,7 @@ import { haptic, openPayment } from '../../lib/telegram'
 import { api } from '../lib/api'
 import { forgetParams } from '../lib/intent'
 import { readSession, saveSession } from '../lib/format'
-import type { ApiFailure, BankOrder, Kind, Method, PaymentResult } from '../lib/contracts'
+import type { ApiFailure, BankOrder, Kind, PaymentResult } from '../lib/contracts'
 
 export const pendingKey = 'arcvpn-pending-payment'
 type Pending = {
@@ -151,12 +151,12 @@ export function usePayment(owner: number, refresh: () => Promise<void>) {
     }
   }, [check, awaiting])
 
-  async function pay(data: BankOrder, method: Method, renew: boolean) {
+  async function pay(data: BankOrder, renew: boolean) {
     if (lock.current || awaiting) return 'Уже есть незавершённый платёж.'
     lock.current = true
     setBusy(true)
     try {
-      const result = await api.create(data, method, renew)
+      const result = await api.create(data, renew)
       if (!result.order_id) return 'Банк не вернул данные платежа.'
       const pending: Pending = {
         owner,

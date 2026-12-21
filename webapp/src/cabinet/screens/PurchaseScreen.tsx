@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { CheckCircle, Plus, SlidersHorizontal } from '@phosphor-icons/react'
+import { CheckCircle, Plus, SlidersHorizontal } from '../components/Icons'
 import { selectionHaptic } from '../../lib/telegram'
 import { useCabinet } from '../hooks/useCabinet'
 import { api } from '../lib/api'
@@ -227,7 +227,7 @@ function Purchase({ account, catalog, custom }: { account: Account; catalog: Cat
                     >
                       <span>
                         {monthLabel(item.period_months)}
-                        {item.id === plan?.id && <CheckCircle size={21} weight="fill" />}
+                        {item.id === plan?.id && <CheckCircle width={21} height={21} />}
                       </span>
                       <strong>
                         <Metric value={money(final)} />

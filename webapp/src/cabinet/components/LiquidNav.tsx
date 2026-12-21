@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
-import { Gift, Headset, House, User } from '@phosphor-icons/react'
+import { Gift, Headset, House, User } from './Icons'
 import { haptic, selectionHaptic } from '../../lib/telegram'
 import type { Tab } from '../lib/contracts'
 
@@ -143,7 +143,7 @@ export function LiquidNav({ value, change }: { value: Tab; change: (tab: Tab) =>
               }
             }}
           >
-            <Icon size={24} weight={i === active ? 'fill' : 'regular'} />
+            <Icon width={29} height={29} aria-hidden="true" />
           </button>
         ))}
       </div>

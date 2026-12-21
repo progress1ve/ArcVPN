@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { CaretDown, Pencil, Plus } from '@phosphor-icons/react'
+import { CaretDown, Pencil, Plus } from '../components/Icons'
 import { haptic } from '../../lib/telegram'
 import { api } from '../lib/api'
 import { useCabinet } from '../hooks/useCabinet'
@@ -177,7 +177,7 @@ export function DevicesScreen() {
                         setDraft(deviceName(device))
                       }}
                     >
-                      <Pencil size={15} />
+                      <Pencil width={15} height={15} />
                       Название
                     </button>
                     <button
@@ -195,7 +195,7 @@ export function DevicesScreen() {
           {Boolean(devices.restorable?.length) && (
             <details className="arc-group">
               <summary>
-                Отключённые устройства ({devices.restorable?.length})<CaretDown size={18} />
+                Отключённые устройства ({devices.restorable?.length})<CaretDown width={18} height={18} />
               </summary>
               {full && <p>Для восстановления нужно свободное место.</p>}
               {devices.restorable?.map((device) => (

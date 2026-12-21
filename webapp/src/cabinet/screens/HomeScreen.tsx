@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { ArrowRight, CaretRight, Devices, Broadcast, Wallet, DownloadSimple } from '@phosphor-icons/react'
+import { ArrowRight, CaretRight, Devices, Signal, Wallet, ShieldCheckmark } from '../components/Icons'
 import { daysWord } from '../../lib/format'
 import { useCabinet } from '../hooks/useCabinet'
 import { api } from '../lib/api'
@@ -56,7 +56,7 @@ export function HomeScreen({
       </div>
       <div className="arc-pair home-stats">
         <button onClick={() => nav.open('devices')}>
-          <Devices size={22} />
+          <Devices width={22} height={22} />
           <span>
             <strong>
               <Metric value={devices ? devices.devices.length + ' из ' + devices.device_limit : '—'} />
@@ -66,7 +66,7 @@ export function HomeScreen({
           </span>
         </button>
         <button onClick={() => nav.open(active ? 'addons' : 'tariffs')}>
-          <Broadcast size={22} />
+          <Signal width={22} height={22} />
           <span>
             <strong>
               <Metric value={access.lte} />
@@ -82,7 +82,7 @@ export function HomeScreen({
         <Button icon={Wallet} onClick={() => nav.open('tariffs')}>
           {active ? 'Продлить подписку' : 'Оформить подписку'}
         </Button>
-        <Button icon={DownloadSimple} variant="secondary" onClick={() => nav.open('connect')}>
+        <Button icon={ShieldCheckmark} variant="secondary" onClick={() => nav.open('connect')}>
           Подключить VPN
         </Button>
       </div>
@@ -128,14 +128,14 @@ export function HomeScreen({
         <button onClick={() => nav.switchTab('friends')}>
           <strong>Пригласи друга</strong>
           <span>
-            <ArrowRight size={21} />
+            <ArrowRight width={21} height={21} />
           </span>
           <Illustration name="gift" />
         </button>
         <button onClick={() => nav.switchTab('support')}>
           <strong>Поддержка</strong>
           <span>
-            <ArrowRight size={21} />
+            <ArrowRight width={21} height={21} />
           </span>
           <Illustration name="support" />
         </button>

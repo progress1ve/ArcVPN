@@ -1,4 +1,4 @@
-import { test, expect, button, method, tab, snap, telegram } from './fixture'
+import { test, expect, button, sbpOption, tab, snap, telegram } from './fixture'
 
 test('Для старого заказа используется только актуальная ссылка банка из API', async ({ page, data }) => {
   await telegram(page)
@@ -26,7 +26,7 @@ test('Для старого заказа используется только �
 })
 
 test('Недоступная оплата не создаёт заказ и не показывает платное предложение', async ({ page, data }) => {
-  data.catalog.payment_methods = { card: false, sbp: false }
+  data.catalog.payment_methods = { card: true, sbp: false }
   Object.assign(data.account, {
     identity_source: 'email',
     paid_trial_offer: 'available',
@@ -35,22 +35,19 @@ test('Недоступная оплата не создаёт заказ и не
   await page.goto('/app')
   await button(page, 'Продлить подписку').click()
   await page.locator('.purchase-confirm').click()
-  await expect(page.getByRole('alert')).toContainText('нет доступных способов')
+  await expect(page.getByRole('alert')).toContainText('Оплата по СБП сейчас недоступна')
   await expect(page.locator('.pay-now')).toHaveCount(0)
   await expect(page.getByRole('switch')).toHaveCount(0)
   expect(data.calls.filter((c) => c.path.startsWith('/api/payments/'))).toHaveLength(0)
 })
 
-test('СБП, карта, промокод, недоступное автопродление и возврат из банка', async ({ page, data }) => {
+test('СБП, промокод, недоступное автопродление и возврат из банка', async ({ page, data }) => {
   data.account.trial_methods = { sbp: false, bank_card: true }
   await page.goto('/app?screen=tariffs&product=standard&months=3')
   await page.locator('.purchase-confirm').click()
-  await method(page, 'sbp').click()
+  await sbpOption(page).click()
   await expect(page.getByRole('switch')).toHaveCount(0)
-  await button(page, 'Выбрать другой способ').click()
-  await method(page, 'card').click()
-  await expect(page.getByRole('switch')).not.toBeChecked()
-  await page.getByRole('switch').click()
+  await expect(page.getByRole('dialog')).not.toContainText('Банковская карта')
   await page.getByPlaceholder('Промокод').fill('bad')
   await button(page, 'Применить').click()
   await expect(page.getByText('Промокод не найден.')).toBeVisible()
@@ -60,12 +57,12 @@ test('СБП, карта, промокод, недоступное автопр�
   await expect(page.locator('.pay-now')).toContainText('360')
   await page.locator('.pay-now').click()
   await expect(page.getByRole('dialog')).toHaveAccessibleName('Ожидаем оплату')
-  expect(data.calls.find((c) => c.path.endsWith('/card'))?.data).toMatchObject({
+  expect(data.calls.find((c) => c.path.endsWith('/sbp'))?.data).toMatchObject({
     tariff_id: 6,
     devices: 3,
     lte_gb: 45,
     promocode: 'START10',
-    auto_renew: true,
+    auto_renew: false,
     custom: false,
     expected_amount_cents: 36000,
   })
@@ -104,7 +101,7 @@ test('Конструктор, выбор 1–15 устройств и устар
   await button(page, '500 ГБ').click()
   await expect(page.locator('.price-summary')).toContainText(/1\s737/)
   await page.locator('.purchase-confirm').click()
-  await method(page, 'sbp').click()
+  await sbpOption(page).click()
   await page.getByRole('switch').click()
   await page.locator('.pay-now').click()
   await expect(page.getByRole('dialog')).toHaveAccessibleName('Ожидаем оплату')
@@ -132,10 +129,10 @@ test('Докупка, отдельные цены и отмена без рек�
   await page.locator('.purchase-confirm').click()
   await expect(page.getByRole('switch')).toHaveCount(0)
   await expect(page.getByPlaceholder('Промокод')).toHaveCount(0)
-  await method(page, 'card').click()
+  await sbpOption(page).click()
   await page.locator('.pay-now').click()
   await expect(page.getByRole('dialog')).toHaveAccessibleName('Ожидаем оплату')
-  expect(data.calls.find((c) => c.path.endsWith('/card'))?.data).toEqual({
+  expect(data.calls.find((c) => c.path.endsWith('/sbp'))?.data).toEqual({
     addon: { devices: 1, lte_gb: 15 },
     expected_amount_cents: 5900,
   })
@@ -161,17 +158,17 @@ test('Оплата пробного периода только по согла�
   expect(data.free).toEqual(1)
   await page.locator('.offer').click()
   await expect(page.getByText(/Стандарт · 7 дней/)).toBeVisible()
-  await method(page, 'sbp').click()
+  await sbpOption(page).click()
   await expect(page.locator('.pay-now')).toBeDisabled()
   await page.getByRole('switch').click()
-  await button(page, 'Выбрать другой способ').click()
-  await method(page, 'card').click()
+  await button(page, 'К способу оплаты').click()
+  await sbpOption(page).click()
   await expect(page.locator('.pay-now')).toBeDisabled()
   await page.getByRole('switch').click()
   await page.locator('.pay-now').click()
   await expect(page.getByRole('dialog')).toHaveAccessibleName('Ожидаем оплату')
   expect(data.calls.find((c) => c.path.endsWith('/email-trial'))?.data).toEqual({
-    method: 'bank_card',
+    method: 'sbp',
     renewal_amount_rub: 145,
   })
   expect(data.calls.filter((c) => c.path.endsWith('/email/request'))).toHaveLength(1)
@@ -201,7 +198,7 @@ test('Вход из бота, серверная скидка, предложе�
     surface: 'telegram',
   })
   await page.locator('.purchase-confirm').click()
-  await method(page, 'sbp').click()
+  await sbpOption(page).click()
   await page.locator('.pay-now').click()
   await expect(page.getByText('Ожидаем оплату')).toBeVisible()
   expect(data.calls.find((c) => c.path.endsWith('/payments/sbp'))?.data).toMatchObject({
@@ -248,7 +245,7 @@ test('Ранняя скидка на свой тариф и промокод в�
   await expect(page.locator('.purchase-confirm')).toContainText('320')
   await expect(page.locator('.arc-plan[aria-pressed=true]')).toContainText('−20%')
   await page.locator('.purchase-confirm').click()
-  await method(page, 'sbp').click()
+  await sbpOption(page).click()
   await expect(page.locator('.pay-now')).toContainText('320')
   await expect(page.getByRole('switch')).toHaveCount(0)
   await page.locator('.pay-now').click()
@@ -259,21 +256,23 @@ test('Ранняя скидка на свой тариф и промокод в�
   })
 })
 
-test('Обновлённая цена требует нового подтверждения. Отключённый способ скрыт', async ({ page, data }) => {
-  data.catalog.payment_methods.sbp = false
+test('Обновлённая цена требует нового подтверждения, даже когда доступна только СБП', async ({
+  page,
+  data,
+}) => {
   await page.goto('/app/?screen=tariffs')
   await page.locator('.purchase-confirm').click()
   await expect(page.locator('.method-option')).toHaveCount(1)
-  await expect(page.locator('.method-option')).toContainText('Банковская карта')
-  await page.locator('.method-option').click()
+  await expect(page.locator('.method-option')).toContainText('СБП')
+  await sbpOption(page).click()
   data.priceChanged = true
   data.catalog.tariffs[5].price_rub = 415
   await page.locator('.pay-now').click()
   await expect(page.getByText(/Стоимость изменилась/)).toBeVisible()
-  expect(data.calls.filter((c) => c.path.endsWith('/payments/card'))).toHaveLength(1)
+  expect(data.calls.filter((c) => c.path.endsWith('/payments/sbp'))).toHaveLength(1)
   await page.locator('.pay-now').click()
   await expect(page.locator('.pay-now')).toContainText('415')
-  expect(data.calls.filter((c) => c.path.endsWith('/payments/card'))).toHaveLength(1)
+  expect(data.calls.filter((c) => c.path.endsWith('/payments/sbp'))).toHaveLength(1)
 })
 
 test('Прямая ссылка, импорт Happ, восстановление старого заказа и TTL', async ({ page }) => {
@@ -300,4 +299,25 @@ test('Прямая ссылка, импорт Happ, восстановление
   await page.reload()
   await expect(tab(page, 'Главная')).toBeVisible()
   await expect(page.getByRole('dialog')).toHaveCount(0)
+})
+
+test('Стикеры следуют системной настройке движения и не инициируют платёж', async ({ page, data }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto('/app?screen=tariffs')
+  await page.locator('.purchase-confirm').click()
+  const sticker = page.locator('.payment-sticker')
+  const still = page.locator('.payment-emblem > img')
+  await expect(still).toBeVisible()
+  await expect(sticker.locator('svg')).toHaveCount(0)
+  await sbpOption(page).click()
+  await expect(still).toBeVisible()
+  await expect(sticker.locator('svg')).toHaveCount(0)
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await expect(sticker.locator('svg')).toBeVisible()
+  const frame = await sticker.innerHTML()
+  await expect.poll(() => sticker.innerHTML()).not.toBe(frame)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect(sticker.locator('svg')).toHaveCount(0)
+  await expect(still).toBeVisible()
+  expect(data.calls.filter((c) => c.path.startsWith('/api/payments/'))).toHaveLength(0)
 })

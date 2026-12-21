@@ -1,14 +1,6 @@
 import { test as base, expect, type Page } from '@playwright/test'
 import { join } from 'node:path'
-import type {
-  Account,
-  Catalog,
-  Devices,
-  Message,
-  Method,
-  Notifications,
-  Status,
-} from '../src/cabinet/lib/contracts'
+import type { Account, Catalog, Devices, Message, Notifications, Status } from '../src/cabinet/lib/contracts'
 
 export { expect }
 const products = ['economy', 'standard', 'family'] as const
@@ -142,6 +134,7 @@ export const test = base.extend<{ data: ReturnType<typeof state> }>({
           return route.continue()
         }
         const method = req.method()
+        if (path === '/api/payments/card') data.issues.push('Unexpected card checkout')
         const body = req.postDataJSON() || {}
         data.calls.push({ path, method, data: body, init: Boolean(req.headers()['x-telegram-init-data']) })
         const ok = (payload: object) => route.fulfill({ json: { ok: true, ...payload } })
@@ -323,7 +316,7 @@ export const test = base.extend<{ data: ReturnType<typeof state> }>({
 export const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 export const tab = (page: Page, name: string) =>
   page.getByRole('navigation', { name: 'Навигация' }).getByRole('button', { name, exact: true })
-export const method = (page: Page, id: Method) => page.locator('.method-option').nth(id === 'sbp' ? 0 : 1)
+export const sbpOption = (page: Page) => page.getByRole('button', { name: /^СБП / })
 export async function snap(page: Page, name: string) {
   await page.evaluate(async () => {
     await document.fonts.ready

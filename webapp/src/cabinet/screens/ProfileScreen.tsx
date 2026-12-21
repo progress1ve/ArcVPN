@@ -3,14 +3,13 @@ import {
   Bell,
   Check,
   CaretRight,
-  Copy,
-  CreditCard,
+  Renewal,
   FileText,
   SignOut,
   EnvelopeSimple,
   Devices,
   PaperPlaneTilt,
-} from '@phosphor-icons/react'
+} from '../components/Icons'
 import { getUser, tg } from '../../lib/telegram'
 import { useCabinet } from '../hooks/useCabinet'
 import { pendingKey } from '../hooks/usePayment'
@@ -20,14 +19,14 @@ import { Metric, Row, Problem } from '../components/Controls'
 import { Confirm } from '../components/Sheet'
 
 export function ProfileScreen() {
-  const { session, nav, copy } = useCabinet()
-  const { account, billing, devices, access, status } = session
+  const { session, nav } = useCabinet()
+  const { account, billing, devices, access, referral } = session
   const [logout, setLogout] = useState(false)
   const [working, setWorking] = useState(false)
   const [error, setError] = useState('')
   const [failedPhoto, setFailedPhoto] = useState(false)
   const user = getUser()
-  const id = account?.telegram_id ?? status?.telegram_id ?? user?.id
+  const bonusDays = referral?.earned_days
   const username = account?.username || user?.username
   const email = account?.email_verified ? account.email : null
   const accountName = account?.identity_source === 'email' && email?.split('@')[0]
@@ -36,8 +35,6 @@ export function ProfileScreen() {
     account?.first_name ||
     username ||
     (accountName && accountName.length <= 18 ? accountName : 'Мой профиль')
-  const idText = String(id ?? '—')
-  const splitAt = Math.ceil(idText.length / 2)
   const handle =
     account?.identity_source === 'email' ? email : username && name !== username ? '@' + username : email
   const photo = !failedPhoto && /^https:\/\//.test(user?.photo_url || '') ? user.photo_url : null
@@ -92,27 +89,18 @@ export function ProfileScreen() {
                 ? 'Подписка до ' + access.shortDate
                 : 'Моя подписка'
               : 'Оформить подписку'}
-            <CaretRight size={15} />
+            <CaretRight width={15} height={15} />
           </button>
         </header>
         {!account && <Problem retry={session.refresh}>Не удалось загрузить профиль.</Problem>}
         <div className="arc-pair profile-metrics">
-          <button
-            className="metric-id"
-            aria-label="Скопировать ID"
-            disabled={id == null}
-            onClick={() => copy(String(id), 'ID скопирован')}
-          >
+          <button className="metric-bonus" onClick={() => nav.switchTab('friends')}>
             <span>
-              ID
-              <Copy size={16} />
+              Бонусы
+              <CaretRight width={16} height={16} />
             </span>
-            <strong>
-              {idText.slice(0, splitAt)}
-              <wbr />
-              {idText.slice(splitAt)}
-            </strong>
-            <small>Для поддержки</small>
+            <strong>{bonusDays == null ? '—' : <Metric value={dayLabel(bonusDays)} />}</strong>
+            <small>За друзей</small>
           </button>
           {showAge && joined && (
             <div>
@@ -134,7 +122,7 @@ export function ProfileScreen() {
               <Row icon={Bell} title="Уведомления" onClick={() => nav.open('notifications')} />
             )}
             <Row
-              icon={CreditCard}
+              icon={Renewal}
               title="Автопродление"
               detail={
                 billing
@@ -160,7 +148,10 @@ export function ProfileScreen() {
               icon={PaperPlaneTilt}
               title="Telegram"
               detail={!account ? '—' : account.identity_source === 'email' ? 'Не подключён' : 'Подключён'}
-              end={account && account.identity_source !== 'email' && <Check size={18} className="success" />}
+              end={
+                account &&
+                account.identity_source !== 'email' && <Check width={18} height={18} className="success" />
+              }
             />
           </div>
         </section>
@@ -175,7 +166,7 @@ export function ProfileScreen() {
         </section>
         {!tg?.initData && (
           <button type="button" className="logout" onClick={() => setLogout(true)}>
-            <SignOut size={20} /> Выйти из аккаунта
+            <SignOut width={20} height={20} /> Выйти из аккаунта
           </button>
         )}
       </div>

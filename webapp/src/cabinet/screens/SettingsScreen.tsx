@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Check, CreditCard, EnvelopeSimple, ChatCircle } from '@phosphor-icons/react'
+import { Check, Renewal, Calendar, Wallet, EnvelopeSimple, ChatCircle } from '../components/Icons'
 import { haptic } from '../../lib/telegram'
 import { api } from '../lib/api'
 import { useCabinet } from '../hooks/useCabinet'
@@ -146,7 +146,7 @@ export function SettingsScreen() {
                   icon={EnvelopeSimple}
                   title="Подтверждённый email"
                   detail={account.email}
-                  end={<Check size={18} className="success" />}
+                  end={<Check width={18} height={18} className="success" />}
                 />
               </div>
               {account.identity_source === 'email' ? (
@@ -185,13 +185,13 @@ export function SettingsScreen() {
         <>
           <div className="arc-group">
             <Row
-              icon={CreditCard}
+              icon={Renewal}
               title={billing.enabled ? 'Автопродление включено' : 'Автопродление выключено'}
               detail={method?.display_title || 'Способ оплаты не привязан'}
             />
             {method?.amount_cents != null && (
               <Row
-                icon={CreditCard}
+                icon={Wallet}
                 title="Сумма списания"
                 detail={
                   money(method.amount_cents) +
@@ -201,7 +201,7 @@ export function SettingsScreen() {
             )}
             {method?.next_charge_at && (
               <Row
-                icon={CreditCard}
+                icon={Calendar}
                 title="Следующее списание"
                 detail={calendar(dateFromServer(method.next_charge_at))}
               />

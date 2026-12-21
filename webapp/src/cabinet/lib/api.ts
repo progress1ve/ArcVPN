@@ -7,7 +7,6 @@ import type {
   Device,
   Devices,
   Invoice,
-  Method,
   Notifications,
   PaymentResult,
   Promo,
@@ -38,7 +37,7 @@ export const api = {
     base: number,
   ): Promise<Promo> => client.validatePromocode(id, code, devices, lte, custom, base),
   payment: (id: string): Promise<PaymentResult> => client.fetchSbpPayment(id),
-  create(order: BankOrder, method: Method, renew: boolean): Promise<Invoice> {
+  create(order: BankOrder, renew: boolean): Promise<Invoice> {
     if (import.meta.env.DEV && order.kind !== 'trial') {
       const cents = order.kind === 'addon' ? order.amount : order.binding.expectedAmountCents
       return Promise.resolve({
@@ -49,15 +48,19 @@ export const api = {
       })
     }
     if (order.kind === 'trial') {
-      return client.createEmailTrialPayment(
-        method === 'card' ? 'bank_card' : 'sbp',
-        order.trial.renewal_amount_rub,
-      )
+      return client.createEmailTrialPayment('sbp', order.trial.renewal_amount_rub)
     }
     if (order.kind === 'addon')
-      return client.createAddonPayment(order.lte, order.devices, method, order.amount)
-    const create = method === 'card' ? client.createCardPayment : client.createSbpPayment
-    return create(order.plan.id, order.devices, order.lte, order.promo, renew, order.custom, order.binding)
+      return client.createAddonPayment(order.lte, order.devices, 'sbp', order.amount)
+    return client.createSbpPayment(
+      order.plan.id,
+      order.devices,
+      order.lte,
+      order.promo,
+      renew,
+      order.custom,
+      order.binding,
+    )
   },
   restore: (device: Device) => client.restoreDevice(device),
   rename: client.renameDevice,

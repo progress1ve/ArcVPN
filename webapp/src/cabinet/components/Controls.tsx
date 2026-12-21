@@ -1,5 +1,5 @@
 import type { ButtonHTMLAttributes, ReactNode, CSSProperties } from 'react'
-import { ArrowLeft, CaretRight, Minus, Plus, type Icon } from '@phosphor-icons/react'
+import { ArrowLeft, CaretRight, Minus, Plus, type Icon } from './Icons'
 import { selectionHaptic, tg } from '../../lib/telegram'
 import { useCabinet } from '../hooks/useCabinet'
 
@@ -30,7 +30,7 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
 export function Button({ variant = 'primary', icon: Icon, className = '', children, ...props }: ButtonProps) {
   return (
     <button type="button" className={'arc-btn ' + variant + ' ' + className} {...props}>
-      {Icon && <Icon size={21} weight="regular" />}
+      {Icon && <Icon width={21} height={21} />}
       {children}
     </button>
   )
@@ -54,7 +54,7 @@ export function Header({
           onClick={nav.back}
           aria-label="Назад"
         >
-          <ArrowLeft size={22} />
+          <ArrowLeft width={22} height={22} />
         </button>
       )}
       <div>
@@ -85,13 +85,13 @@ export function Row({
   const contents = (
     <>
       <span className="row-icon">
-        <Icon size={22} weight="duotone" />
+        <Icon width={22} height={22} />
       </span>
       <span className="row-label">
         <strong>{title}</strong>
         {detail != null && <small>{detail}</small>}
       </span>
-      {end ?? (onClick && <CaretRight className="row-arrow" size={18} />)}
+      {end ?? (onClick && <CaretRight className="row-arrow" width={18} height={18} />)}
     </>
   )
   const className = 'arc-row' + (danger ? ' destructive' : '')
@@ -162,11 +162,11 @@ export function Stepper({
   return (
     <div className="arc-stepper">
       <button aria-label="Уменьшить количество устройств" disabled={value <= min} onClick={() => move(-1)}>
-        <Minus size={19} />
+        <Minus width={19} height={19} />
       </button>
       <output>{value}</output>
       <button aria-label="Увеличить количество устройств" disabled={value >= max} onClick={() => move(1)}>
-        <Plus size={19} />
+        <Plus width={19} height={19} />
       </button>
     </div>
   )

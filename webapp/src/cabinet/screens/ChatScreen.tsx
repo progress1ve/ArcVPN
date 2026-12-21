@@ -5,9 +5,9 @@ import {
   CaretRight,
   PlusCircle,
   ArrowSquareOut,
-  Headphones,
+  Headset,
   ChatCircle,
-} from '@phosphor-icons/react'
+} from '../components/Icons'
 import { haptic, selectionHaptic } from '../../lib/telegram'
 import { Header, Problem } from '../components/Controls'
 import { Sheet } from '../components/Sheet'
@@ -79,7 +79,7 @@ function Bubble({ item, previous }: { item: Message; previous?: Message }) {
         {guide && (
           <a href={guide} target="_blank" rel="noopener noreferrer">
             {guides.get(guide)}
-            <ArrowSquareOut size={14} />
+            <ArrowSquareOut width={14} height={14} />
           </a>
         )}
         {!Number.isNaN(date.getTime()) && (
@@ -243,7 +243,7 @@ export function ChatScreen({ draft, setDraft }: { draft: string; setDraft: (valu
           !messages.length &&
           !fetchError && (
             <div className="chat-empty">
-              <ChatCircle size={36} />
+              <ChatCircle width={36} height={36} />
               <h2>Чем помочь?</h2>
               <p>Напишите сообщение или выберите тему.</p>
             </div>
@@ -256,12 +256,12 @@ export function ChatScreen({ draft, setDraft }: { draft: string; setDraft: (valu
               item.id === managerId &&
               (requested ? (
                 <span className="manager-flag" role="status">
-                  <Check size={16} />
+                  <Check width={16} height={16} />
                   Менеджер приглашён
                 </span>
               ) : (
                 <button className="manager-button" onClick={request} disabled={busy}>
-                  <Headphones size={17} />
+                  <Headset width={17} height={17} />
                   Позвать менеджера
                 </button>
               ))}
@@ -283,7 +283,7 @@ export function ChatScreen({ draft, setDraft }: { draft: string; setDraft: (valu
           disabled={busy}
           onClick={() => setChoosing(true)}
         >
-          <PlusCircle size={24} />
+          <PlusCircle width={24} height={24} />
         </button>
         <textarea
           ref={area}
@@ -307,7 +307,7 @@ export function ChatScreen({ draft, setDraft }: { draft: string; setDraft: (valu
           }}
         />
         <button disabled={busy || !draft.trim()} className="circle" aria-label="Отправить">
-          <ArrowUp size={22} weight="bold" />
+          <ArrowUp width={22} height={22} />
         </button>
       </form>
       {choosing && (
@@ -325,7 +325,7 @@ export function ChatScreen({ draft, setDraft }: { draft: string; setDraft: (valu
                 }}
               >
                 <strong>{title}</strong>
-                <CaretRight size={18} />
+                <CaretRight width={18} height={18} />
               </button>
             ))}
           </div>

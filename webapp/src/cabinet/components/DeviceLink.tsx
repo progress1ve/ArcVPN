@@ -1,4 +1,4 @@
-import { Copy, Devices, TelevisionSimple } from '@phosphor-icons/react'
+import { Copy, Devices, TelevisionSimple } from './Icons'
 import { platforms } from '../lib/platforms'
 import { useCabinet } from '../hooks/useCabinet'
 import { Button } from './Controls'
@@ -11,8 +11,8 @@ export function Platform({ name, size = 23 }: { name: string; size?: number }) {
       </span>
     )
   const key = name === 'ios' || name === 'macos' || name === 'iphone' ? 'apple' : name
-  if (key === 'tv') return <TelevisionSimple size={size} />
-  if (!Object.prototype.hasOwnProperty.call(platforms, key)) return <Devices size={size} />
+  if (key === 'tv') return <TelevisionSimple width={size} height={size} />
+  if (!Object.prototype.hasOwnProperty.call(platforms, key)) return <Devices width={size} height={size} />
   const path = platforms[key as keyof typeof platforms]
   return (
     <svg viewBox={path.vb} width={size} height={size} fill="currentColor" aria-hidden="true">

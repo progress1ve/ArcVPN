@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Copy, QrCode, PaperPlaneTilt } from '@phosphor-icons/react'
+import { Copy, QrCode, PaperPlaneTilt } from '../components/Icons'
 import { haptic, openTelegram, tg } from '../../lib/telegram'
 import { dayLabel } from '../lib/format'
 import { useCabinet } from '../hooks/useCabinet'
@@ -116,7 +116,7 @@ export function ReferralScreen() {
             aria-label="Скопировать ссылку приглашения"
           >
             <span dir="ltr">{link}</span>
-            <Copy size={19} />
+            <Copy width={19} height={19} />
           </button>
           <div className="arc-actions">
             <Button icon={PaperPlaneTilt} onClick={share}>

@@ -1,4 +1,4 @@
-import { test, expect, button, method, snap, tab, telegram } from './fixture'
+import { test, expect, button, sbpOption, snap, tab, telegram } from './fixture'
 
 for (const [width, height] of [
   [360, 800],
@@ -40,9 +40,11 @@ for (const [width, height] of [
       await snap(page, 'settings')
       await page.evaluate(() => window.scrollTo(0, 0))
     }
-    await button(page, 'Скопировать ID').click()
-    await expect(page.getByRole('status')).toContainText('ID скопирован')
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(String(data.account.telegram_id))
+    await expect(page.locator('.metric-bonus')).toContainText('30 дней')
+    await expect(page.locator('.arc-profile')).not.toContainText(String(data.account.telegram_id))
+    await page.locator('.metric-bonus').click()
+    await expect(page.locator('.arc-friends')).toBeVisible()
+    await tab(page, 'Профиль').click()
     await page
       .locator('.profile-settings')
       .getByRole('button', { name: /Устройства/ })
@@ -75,6 +77,9 @@ for (const [width, height] of [
     await expect(button(page, 'Показать QR-код')).toBeFocused()
     await tab(page, 'Поддержка').click()
     await snap(page, 'support')
+    await button(page, 'Скопировать ID для поддержки').click()
+    await expect(page.getByRole('status')).toContainText('ID скопирован')
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(String(data.account.telegram_id))
     await button(page, 'Как управлять автопродлением?').click()
     await expect(page.getByText(/Откройте «Профиль»/)).toBeVisible()
     await button(page, 'Перейти в чат').click()
@@ -95,18 +100,23 @@ for (const [width, height] of [
     await snap(page, 'purchase')
     await page.locator('.purchase-confirm').click()
     await expect(page.getByRole('dialog')).toBeVisible()
+    await expect(page.locator('.method-option')).toHaveCount(1)
+    await expect(page.getByRole('dialog')).not.toContainText(/карт[аыой]|Visa|Mastercard/i)
+    await expect(page.locator('.payment-sticker svg')).toBeVisible()
     await snap(page, 'payment')
     await expect(page.locator('.pay-now')).toHaveCount(0)
-    await method(page, 'sbp').click()
+    await sbpOption(page).click()
     await expect(page.getByRole('dialog')).toHaveAccessibleName('Оплата по СБП')
+    await expect(page.locator('.payment-sticker svg')).toBeVisible()
     await snap(page, 'payment-sbp')
-    await button(page, 'Выбрать другой способ').click()
-    await method(page, 'card').click()
-    await expect(page.getByRole('dialog')).toHaveAccessibleName('Оплата картой')
+    await page.getByRole('switch').click()
+    await button(page, 'К способу оплаты').click()
+    await sbpOption(page).click()
+    await expect(page.getByRole('switch')).not.toBeChecked()
     expect(data.calls.filter((c) => c.path.startsWith('/api/payments/'))).toHaveLength(0)
     await page.getByRole('switch').click()
     await expect(page.getByRole('switch')).toBeChecked()
-    await snap(page, 'payment-card')
+    await snap(page, 'payment-renew')
     if (!desktop) {
       const grab = (await page.locator('.sheet-head').boundingBox())!
       await page.mouse.move(grab.x + grab.width / 2, grab.y + 10)

@@ -34,18 +34,10 @@
   .bubble { animation: arc-message .29s both; transform-origin: left bottom; }
   .bubble.outgoing { transform-origin: right bottom; }
 
-  .payment-summary, .method-options, .payment-sheet .pay-now, .payment-sheet .renew-row { animation: arc-arrive .27s ease-out both; }
-  .payment-emblem .payment-mark { animation: arc-emblem .57s cubic-bezier(.2,.8,.2,1.12) both; }
-  .payment-emblem .mark-sbp img { animation: arc-turn 5.3s .8s ease-in-out infinite; }
-  .payment-emblem .banknotes { animation: arc-cash 5.5s ease-in-out infinite; }
-  .payment-emblem .card-art { animation: arc-sway 4.2s ease-in-out infinite; }
+  .payment-summary, .method-option, .payment-sheet .pay-now, .payment-sheet .renew-row { animation: arc-arrive .27s ease-out both; }
   .method-option .payment-mark { animation: arc-scale .38s var(--spring); }
-  .method-option:last-child .payment-mark { animation-delay: .08s; }
   .method-option > svg { transition: transform .32s var(--spring); }
   .method-option:active > svg { transform: translateX(5px); }
-  .payment-sparks i { animation: arc-spark 2.8s .2s ease-in-out infinite; }
-  .payment-sparks i:nth-child(even) { animation-delay: 1.1s; }
-  .payment-sparks i:nth-child(3n) { animation-delay: .6s; }
 }
 
 @media (hover:hover) and (pointer:fine) and (prefers-reduced-motion: no-preference) {
@@ -66,18 +58,3 @@
 @keyframes arc-press { 50% { transform: scale(.83) translateY(2px); } }
 @keyframes arc-notice { from { opacity: 0; transform: translate(-50%,8px) scale(.94); } }
 @keyframes arc-message { from { opacity: .08; transform: scale(.96) translateY(6px); } }
-@keyframes arc-emblem { from { transform: perspective(350px) rotateY(-72deg) scale(.68); opacity: 0; } }
-@keyframes arc-turn {
-  0%,56% { transform: perspective(330px) rotateY(0); }
-  87%,100% { transform: perspective(330px) rotateY(360deg); }
-}
-@keyframes arc-cash {
-  0%,100% { transform: perspective(210px) rotateX(47deg) rotateZ(-14deg); }
-  46% { transform: translateY(-3px) perspective(210px) rotateX(36deg) rotateZ(10deg); }
-}
-@keyframes arc-sway { 50% { transform: perspective(300px) translateY(-2px) rotateY(22deg) rotateZ(-5deg); } }
-@keyframes arc-spark {
-  0% { opacity: 0; transform: translateY(8px) scale(.3); }
-  30% { opacity: .78; transform: translateY(0) scale(1); }
-  67%,100% { opacity: 0; transform: translateY(-13px) scale(.34); }
-}
