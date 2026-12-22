@@ -78,7 +78,8 @@
 .admin-links { background:var(--panel-card); border:0; border-radius:22px; overflow:hidden; }
 .admin-links a { min-height:58px; background:transparent; box-shadow:none; border-radius:0; }
 .admin-links a + a { border-top: 1px solid var(--panel-line); }
-.admin-links .admin-glyph { color:var(--panel-main); background:transparent; width:26px; }
+/* Preserve the 26px column while centring the 36px circle on the icon. */
+.admin-links .admin-glyph { color:var(--panel-main); background:transparent; margin-inline:-5px; }
 .ops-heading, .ops-refresh, .ops-pager, .ops-primary, .ops-method, .ops-search { display:flex; align-items:center; gap:10px; }
 .ops-heading { justify-content:space-between; }
 .ops-heading > div { min-width:0; }

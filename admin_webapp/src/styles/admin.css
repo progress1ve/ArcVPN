@@ -172,8 +172,8 @@ html.dark body, html.light body, html .font-sans, html .font-display {
   display: grid;
   place-items: center;
   width: 36px;
-  height: 36px;
-  border-radius: 12px;
+  aspect-ratio: 1;
+  border-radius: 50%;
   background: var(--panel-icon);
   transition: background-color .18s;
 }
