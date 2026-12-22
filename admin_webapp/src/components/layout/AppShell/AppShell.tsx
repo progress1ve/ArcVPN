@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import { useLocation, Link } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
@@ -232,34 +232,38 @@ export function AppShell({ children }: AppShellProps) {
 
           {/* Right side actions — правая колонка grid, прижата к краю, не сжимается */}
           <div className="flex shrink-0 items-center gap-2 justify-self-end">
-            <button
-              onClick={() => {
-                haptic.impact('light');
-                toggleTheme();
-              }}
-              className={cn(
-                'rounded-xl border border-dark-700/50 bg-dark-800/50 p-2 text-dark-400 transition-colors duration-200 hover:bg-dark-700 hover:text-accent-400',
-                (!canToggleTheme || location.pathname.startsWith('/admin')) && 'hidden',
-              )}
-              aria-label={
-                isDark ? t('theme.light') || 'Light mode' : t('theme.dark') || 'Dark mode'
-              }
-              title={isDark ? t('theme.light') || 'Light mode' : t('theme.dark') || 'Dark mode'}
-            >
-              {isDark ? <MoonIcon className="h-5 w-5" /> : <SunIcon className="h-5 w-5" />}
-            </button>
-            {location.pathname.startsWith('/admin') ? <ArcSupportBell /> : <TicketNotificationBell isAdmin={false} />}
-            <LanguageSwitcher />
-            <button
-              onClick={() => {
-                haptic.impact('light');
-                logout();
-              }}
-              className="rounded-xl border border-dark-700/50 bg-dark-800/50 p-2 text-dark-400 transition-colors duration-200 hover:bg-dark-700 hover:text-accent-400"
-              title={t('nav.logout')}
-            >
-              <LogoutIcon className="h-5 w-5" />
-            </button>
+            {adminPage ? <ArcSupportBell /> : (
+              <>
+                <button
+                  onClick={() => {
+                    haptic.impact('light');
+                    toggleTheme();
+                  }}
+                  className={cn(
+                    'rounded-xl border border-dark-700/50 bg-dark-800/50 p-2 text-dark-400 transition-colors duration-200 hover:bg-dark-700 hover:text-accent-400',
+                    !canToggleTheme && 'hidden',
+                  )}
+                  aria-label={
+                    isDark ? t('theme.light') || 'Light mode' : t('theme.dark') || 'Dark mode'
+                  }
+                  title={isDark ? t('theme.light') || 'Light mode' : t('theme.dark') || 'Dark mode'}
+                >
+                  {isDark ? <MoonIcon className="h-5 w-5" /> : <SunIcon className="h-5 w-5" />}
+                </button>
+                <TicketNotificationBell isAdmin={false} />
+                <LanguageSwitcher />
+                <button
+                  onClick={() => {
+                    haptic.impact('light');
+                    logout();
+                  }}
+                  className="rounded-xl border border-dark-700/50 bg-dark-800/50 p-2 text-dark-400 transition-colors duration-200 hover:bg-dark-700 hover:text-accent-400"
+                  title={t('nav.logout')}
+                >
+                  <LogoutIcon className="h-5 w-5" />
+                </button>
+              </>
+            )}
           </div>
       </ShellHeader>
 
@@ -290,7 +294,8 @@ export function AppShell({ children }: AppShellProps) {
       {/* Боковые отступы не меньше вырезов (альбомная ориентация iPhone); снизу —
           просвет под панелью: фиксированные 112px в standalone iOS не хватало,
           и низ контента уходил под неё. */}
-      <main className={cn(adminPage && 'admin-workspace', "mx-auto max-w-6xl py-6 pb-[calc(var(--mobile-nav-clearance)+0.5rem)] pl-[max(1rem,env(safe-area-inset-left,0px))] pr-[max(1rem,env(safe-area-inset-right,0px))] lg:px-6 lg:pb-8")}>
+      <main style={adminPage ? { '--ops-mobile-header': headerHeight } as CSSProperties : undefined}
+        className={cn(adminPage && 'admin-workspace', "mx-auto max-w-6xl py-6 pb-[calc(var(--mobile-nav-clearance)+0.5rem)] pl-[max(1rem,env(safe-area-inset-left,0px))] pr-[max(1rem,env(safe-area-inset-right,0px))] lg:px-6 lg:pb-8")}>
         {children}
       </main>
 

@@ -7,7 +7,7 @@ import { api } from '../lib/api'
 import { dayLabel, money, monthLabel, products } from '../lib/format'
 import { Button, Legal, Metric, Problem } from './Controls'
 import { Sheet } from './Sheet'
-import { CryptoPaymentArtwork, PaymentSticker, SbpMark } from './PaymentSticker'
+import { PaymentArtwork, PaymentSticker, SbpMark } from './PaymentSticker'
 
 const promoErrors: Record<string, string> = {
   promocode_not_found: 'Промокод не найден.',
@@ -34,9 +34,12 @@ export function PaymentMethodSheet({ order, close, initialPromo, onRemovePromo, 
   const trial = order.kind === 'trial'
   const recurring = account?.trial_methods?.sbp === true
   const sbpAvailable = catalog?.payment_methods?.sbp === true && (!trial || recurring)
+  const cardRecurring = account?.trial_methods?.bank_card === true
+  const cardAvailable = catalog?.payment_methods?.card === true && (!trial || cardRecurring)
   const cryptoAvailable = !trial && catalog?.payment_methods?.crypto === true
   const cryptobotAvailable = !trial && catalog?.payment_methods?.cryptobot === true
-  const available = sbpAvailable || cryptoAvailable || cryptobotAvailable
+  const availability = { sbp: sbpAvailable, card: cardAvailable, crypto: cryptoAvailable, cryptobot: cryptobotAvailable }
+  const available = Object.values(availability).some(Boolean)
   const [picked, setPicked] = useState<CheckoutMethod | null>(null)
   const [renew, setRenew] = useState(false)
   const [error, setError] = useState('')
@@ -44,14 +47,7 @@ export function PaymentMethodSheet({ order, close, initialPromo, onRemovePromo, 
   const [promoBusy, setPromoBusy] = useState(false)
   const [code, setCode] = useState(initialPromo?.code || '')
   const [promoError, setPromoError] = useState('')
-  const selectedMethod: CheckoutMethod | null =
-    picked === 'sbp' && sbpAvailable
-      ? 'sbp'
-      : picked === 'crypto' && cryptoAvailable
-        ? 'crypto'
-        : picked === 'cryptobot' && cryptobotAvailable
-          ? 'cryptobot'
-          : null
+  const selectedMethod = picked && availability[picked] ? picked : null
   const confirmation = Boolean(selectedMethod)
   const choose = (next: CheckoutMethod | null) => {
     if (payment.busy) return
@@ -61,7 +57,8 @@ export function PaymentMethodSheet({ order, close, initialPromo, onRemovePromo, 
     selectionHaptic()
   }
   const canRenew = Boolean(
-    selectedMethod === 'sbp' && recurring && (trial || (subscription && promo?.code !== 'ARCTRIAL20')),
+    ((selectedMethod === 'sbp' && recurring) || (selectedMethod === 'card' && cardRecurring))
+    && (trial || (subscription && promo?.code !== 'ARCTRIAL20')),
   )
   const base = trial
     ? order.trial.paid_amount_rub * 100
@@ -130,14 +127,12 @@ export function PaymentMethodSheet({ order, close, initialPromo, onRemovePromo, 
     if (issue) setError(issue)
     else close()
   }
-  const heading =
-    selectedMethod === 'sbp'
-      ? 'Оплата по СБП'
-      : selectedMethod === 'crypto'
-        ? 'Оплата Crypto'
-        : selectedMethod === 'cryptobot'
-          ? 'Оплата CryptoBot'
-          : 'Способ оплаты'
+  const heading = selectedMethod ? {
+    sbp: 'Оплата по СБП',
+    card: 'Оплата картой',
+    crypto: 'Оплата Crypto',
+    cryptobot: 'Оплата CryptoBot',
+  }[selectedMethod] : 'Способ оплаты'
   const description = subscription
     ? (order.custom ? 'Свой тариф' : products[order.plan.product_code]) +
       ' · ' +
@@ -185,6 +180,18 @@ export function PaymentMethodSheet({ order, close, initialPromo, onRemovePromo, 
               <CaretRight width={19} height={19} />
             </button>
           )}
+          {cardAvailable && (
+            <button type="button" className="method-option" disabled={locked || invalid} onClick={() => choose('card')}>
+              <span className="payment-mark" aria-hidden="true">
+                <PaymentArtwork method="card" size={42} />
+              </span>
+              <span className="row-label">
+                <strong>Банковская карта</strong>
+                <small>По номеру карты</small>
+              </span>
+              <CaretRight width={19} height={19} />
+            </button>
+          )}
           {cryptoAvailable && (
             <button
               type="button"
@@ -193,7 +200,7 @@ export function PaymentMethodSheet({ order, close, initialPromo, onRemovePromo, 
               onClick={() => choose('crypto')}
             >
               <span className="payment-mark" aria-hidden="true">
-                <CryptoPaymentArtwork method="crypto" size={42} />
+                <PaymentArtwork method="crypto" size={42} />
               </span>
               <span className="row-label">
                 <strong>Crypto</strong>
@@ -210,7 +217,7 @@ export function PaymentMethodSheet({ order, close, initialPromo, onRemovePromo, 
               onClick={() => choose('cryptobot')}
             >
               <span className="payment-mark" aria-hidden="true">
-                <CryptoPaymentArtwork method="cryptobot" size={42} />
+                <PaymentArtwork method="cryptobot" size={42} />
               </span>
               <span className="row-label">
                 <strong>CryptoBot</strong>
@@ -221,7 +228,7 @@ export function PaymentMethodSheet({ order, close, initialPromo, onRemovePromo, 
           )}
         </div>
       )}
-      {!available && <Problem>Оплата по СБП сейчас недоступна. Попробуйте позже.</Problem>}
+      {!available && <Problem>Оплата сейчас недоступна. Попробуйте позже.</Problem>}
       {available && subscription && (
         <>
           <form
@@ -294,7 +301,7 @@ export function PaymentMethodSheet({ order, close, initialPromo, onRemovePromo, 
                   dayLabel(order.trial.renewal_period_days) +
                   '. '
                 : renew
-                  ? 'Счёт СБП сохранится. '
+                  ? selectedMethod === 'card' ? 'Карта сохранится. ' : 'Счёт СБП сохранится. '
                   : 'Способ оплаты не сохраняется. '}
               {(renew || trial) && 'Отключить можно в профиле.'}
             </small>

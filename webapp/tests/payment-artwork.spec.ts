@@ -1,6 +1,6 @@
 import { test, expect } from './fixture'
 
-for (const [width, height] of [[360, 600], [390, 844], [768, 745], [1280, 900], [1440, 900]]) {
+for (const [width, height] of [[320, 568], [360, 600], [390, 844], [430, 932], [768, 745], [1280, 900], [1440, 900], [1920, 1080]]) {
   test(`Графика оплаты · ${width} × ${height}`, async ({ page, data }, info) => {
     data.catalog.payment_methods = { sbp: true, card: true, crypto: true, cryptobot: true }
     data.catalog.usd_rub_kopecks = width === 768 ? null : 8400
@@ -11,7 +11,9 @@ for (const [width, height] of [[360, 600], [390, 844], [768, 745], [1280, 900], 
     await expect(dialog.getByRole('button', { name: /Через приложение банка/ })).toBeVisible()
     await expect(dialog.getByRole('textbox', { name: 'Промокод' })).toBeVisible()
     await expect(dialog.locator('.arc-legal')).toBeInViewport({ ratio: 1 })
-    await expect(dialog.locator('.method-options .method-option')).toHaveCount(3)
+    await expect(dialog.locator('.method-options .method-option')).toHaveCount(4)
+
+    await expect(dialog.locator('.method-option .row-label strong')).toHaveText(['СБП', 'Банковская карта', 'Crypto', 'CryptoBot'])
 
     async function expectContentFits() {
       const overflow = await dialog.locator('.sheet-body').evaluate((body) => ({
@@ -29,6 +31,17 @@ for (const [width, height] of [[360, 600], [390, 844], [768, 745], [1280, 900], 
     await expect(dialog.locator('.usd-estimate')).toHaveCount(0)
     await expectContentFits()
     await dialog.screenshot({ path: info.outputPath('methods.png'), animations: 'disabled' })
+    const card = dialog.locator('[data-method="card"] img')
+    await expect.poll(() => card.evaluate(img => (img as HTMLImageElement).currentSrc)).toMatch(/pay-card-(?!still)/)
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await expect.poll(() => card.evaluate(img => (img as HTMLImageElement).currentSrc)).toContain('pay-card-still')
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
+    await dialog.getByRole('button', { name: /Банковская карта/ }).click()
+    await expect(dialog).toHaveAccessibleName('Оплата картой')
+    await expect(dialog.locator('.payment-emblem [data-method="card"]')).toBeVisible()
+    await expectContentFits()
+    await dialog.screenshot({ path: info.outputPath('card.png'), animations: 'disabled' })
+    await dialog.getByRole('button', { name: 'К способу оплаты' }).click()
     for (const [label, art, title] of [
       [/USDT/, 'orbit', 'Crypto'],
       [/Оплата криптовалютой/, 'fold', 'CryptoBot'],

@@ -51,7 +51,8 @@ export const api = {
       })
     }
     if (order.kind === 'trial') {
-      return client.createEmailTrialPayment('sbp', order.trial.renewal_amount_rub)
+      if (!renew || (method !== 'card' && method !== 'sbp')) throw new Error('trial_consent_required')
+      return client.createEmailTrialPayment(method === 'card' ? 'bank_card' : 'sbp', order.trial.renewal_amount_rub)
     }
     if (order.kind === 'addon')
       return client.createAddonPayment(order.lte, order.devices, method, order.amount)
@@ -75,7 +76,8 @@ export const api = {
         order.binding,
       )
     }
-    return client.createSbpPayment(
+    const createBankPayment = method === 'card' ? client.createCardPayment : client.createSbpPayment
+    return createBankPayment(
       order.plan.id,
       order.devices,
       order.lte,

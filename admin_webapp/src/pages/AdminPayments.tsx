@@ -28,6 +28,12 @@ function paymentAmount(row: Payment) {
   return rubles(row.amount_rub);
 }
 
+function methodOrder(key: string) {
+  if (key === 'yookassa_qr' || key === 'sbp') return 0;
+  if (['yookassa_card', 'cards', 'card', 'bank_card'].includes(key)) return 1;
+  return 2;
+}
+
 export default function AdminPayments() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -86,7 +92,8 @@ export default function AdminPayments() {
       </select>
       <select aria-label="Способ оплаты" value={method} onChange={(e) => change({ method: e.target.value })}>
         <option value="">Все способы</option>
-        {Array.from(new Set([...(result?.methods || []), method])).filter(Boolean).map((m) =>
+        {Array.from(new Set([...(result?.methods || []), method])).filter(Boolean)
+          .sort((a, b) => methodOrder(a) - methodOrder(b)).map((m) =>
           <option value={m} key={m}>{methodName(m)}</option>)}
       </select>
       {period === 'custom' && <div className="ops-dates">

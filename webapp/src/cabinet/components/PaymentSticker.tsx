@@ -10,19 +10,23 @@ import orbitStill from '../assets/pay-orbit-still.png'
 import fold from '../assets/pay-fold.webp'
 import foldStill from '../assets/pay-fold-still.png'
 
-const cryptoArtwork = {
+import card from '../assets/pay-card.webp'
+import cardStill from '../assets/pay-card-still.webp'
+
+const paymentArtwork = {
+  card: { motion: card, still: cardStill },
   crypto: { motion: orbit, still: orbitStill },
   cryptobot: { motion: fold, still: foldStill },
 }
 
-export function CryptoPaymentArtwork({
+export function PaymentArtwork({
   method,
   size,
 }: {
-  method: keyof typeof cryptoArtwork
+  method: keyof typeof paymentArtwork
   size: number
 }) {
-  const { motion, still } = cryptoArtwork[method]
+  const { motion, still } = paymentArtwork[method]
   return (
     <picture className="crypto-payment-artwork" data-method={method}>
       <source media="(prefers-reduced-motion: reduce)" srcSet={still} />
@@ -47,10 +51,10 @@ export function PaymentSticker({
   confirmation: boolean
   method?: CheckoutMethod | null
 }) {
-  if (confirmation && (method === 'crypto' || method === 'cryptobot')) {
+  if (confirmation && (method === 'card' || method === 'crypto' || method === 'cryptobot')) {
     return (
       <div className="payment-emblem" aria-hidden="true">
-        <CryptoPaymentArtwork method={method} size={96} />
+        <PaymentArtwork method={method} size={96} />
       </div>
     )
   }

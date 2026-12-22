@@ -1,3 +1,5 @@
+import card from './method-card.webp';
+import cardStill from './method-card-still.webp';
 import sbp from './method-sbp.webp';
 import sbpStill from './method-sbp-still.webp';
 import orbit from './method-orbit.webp';
@@ -10,7 +12,9 @@ const methods: Record<string, [string, string?, string?]> = {
   yookassa_qr: ['СБП', sbp, sbpStill], sbp: ['СБП', sbp, sbpStill],
   heleket: ['Crypto', orbit, orbitStill], crypto: ['Криптовалюта', orbit, orbitStill],
   cryptobot: ['CryptoBot', fold, foldStill], stars: ['Telegram Stars'],
-  yookassa_card: ['Карта'], cards: ['Карта'], yookassa: ['ЮKassa'],
+  yookassa_card: ['Карта', card, cardStill], cards: ['Карта', card, cardStill],
+  bank_card: ['Карта', card, cardStill], card: ['Карта', card, cardStill],
+  yookassa_recurring: ['Автопродление'], yookassa: ['ЮKassa'],
   balance: ['Баланс'], trial: ['Триал'], demo: ['Демо'],
 };
 export const methodName = (key: string) => methods[key]?.[0] || key || 'Не указан';

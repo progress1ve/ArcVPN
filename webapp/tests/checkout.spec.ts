@@ -26,7 +26,7 @@ test('Для старого заказа используется только �
 })
 
 test('Недоступная оплата не создаёт заказ и не показывает платное предложение', async ({ page, data }) => {
-  data.catalog.payment_methods = { card: true, sbp: false }
+  data.catalog.payment_methods = { card: false, sbp: false }
   Object.assign(data.account, {
     identity_source: 'email',
     paid_trial_offer: 'available',
@@ -35,7 +35,7 @@ test('Недоступная оплата не создаёт заказ и не
   await page.goto('/app')
   await button(page, 'Продлить подписку').click()
   await page.locator('.purchase-confirm').click()
-  await expect(page.getByRole('alert')).toContainText('Оплата по СБП сейчас недоступна')
+  await expect(page.getByRole('alert')).toContainText('Оплата сейчас недоступна')
   await expect(page.locator('.pay-now')).toHaveCount(0)
   await expect(page.getByRole('switch')).toHaveCount(0)
   expect(data.calls.filter((c) => c.path.startsWith('/api/payments/'))).toHaveLength(0)
@@ -292,6 +292,7 @@ test('Обновлённая цена требует нового подтвер
   page,
   data,
 }) => {
+  data.catalog.payment_methods = { card: false, sbp: true }
   await page.goto('/app/?screen=tariffs')
   await page.locator('.purchase-confirm').click()
   await expect(page.locator('.method-option')).toHaveCount(1)
@@ -393,4 +394,61 @@ test('Оплата через Crypto и CryptoBot без автопродлен�
   data.applied = true
   await button(page, 'Я оплатил, проверить').click()
   await expect(page.getByRole('dialog')).toHaveAccessibleName('Оплата прошла')
+})
+
+
+for (const renew of [false, true]) {
+  test('Карта и отдельное согласие на продление · ' + renew, async ({ page, data }) => {
+    data.allowCardCheckout = true
+    await page.goto('/app?screen=tariffs&product=standard&months=3')
+    await page.locator('.purchase-confirm').click()
+    await sbpOption(page).click()
+    await page.getByRole('switch').click()
+    await button(page, 'К способу оплаты').click()
+    await page.getByRole('button', { name: /Банковская карта/ }).click()
+    const toggle = page.getByRole('switch')
+    await expect(toggle).not.toBeChecked()
+    if (renew) await toggle.click()
+    await page.locator('.pay-now').click()
+    await expect(page.getByRole('dialog')).toHaveAccessibleName('Ожидаем оплату')
+    const requests = data.calls.filter(c => c.method === 'POST' && c.path.startsWith('/api/payments/'))
+    expect(requests).toHaveLength(1)
+    expect(requests[0]).toMatchObject({
+      path: '/api/payments/card', data: { auto_renew: renew, expected_amount_cents: 39900 },
+    })
+  })
+}
+
+test('Пробный период только по карте требует явного согласия', async ({ page, data }) => {
+  data.status.keys = []
+  data.catalog.payment_methods = { card: true, sbp: false }
+  Object.assign(data.account, {
+    identity_source: 'email', email_verified: true, free_trial_available: false,
+    paid_trial_offer: 'available', trial_methods: { sbp: false, bank_card: true },
+    trial_offer: { paid_amount_rub: 10, paid_days: 7, renewal_amount_rub: 145, renewal_period_days: 30 },
+  })
+  await page.goto('/app')
+  await page.getByRole('button', { name: /7 дней за 10/ }).click()
+  await page.getByRole('button', { name: /Банковская карта/ }).click()
+  await expect(page.locator('.pay-now')).toBeDisabled()
+  await page.getByRole('switch').click()
+  await page.locator('.pay-now').click()
+  await expect(page.getByRole('dialog')).toHaveAccessibleName('Ожидаем оплату')
+  expect(data.calls.find(c => c.path === '/api/payments/email-trial')?.data).toMatchObject({
+    method: 'bank_card', renewal_amount_rub: 145,
+  })
+})
+
+
+test('Докупка картой не предлагает автопродление', async ({ page, data }) => {
+  data.allowCardCheckout = true
+  await page.goto('/app/?screen=addons&addon=devices')
+  await page.locator('.purchase-confirm').click()
+  await page.getByRole('button', { name: /Банковская карта/ }).click()
+  await expect(page.getByRole('switch')).toHaveCount(0)
+  await page.locator('.pay-now').click()
+  await expect(page.getByRole('dialog')).toHaveAccessibleName('Ожидаем оплату')
+  expect(data.calls.find(c => c.path === '/api/payments/card')?.data).toEqual({
+    addon: { devices: 1, lte_gb: 0 }, expected_amount_cents: 2500,
+  })
 })

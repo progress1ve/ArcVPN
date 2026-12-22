@@ -34,7 +34,8 @@ function AccountCabinet({ session }: { session: Session }) {
   const activating = freeDay === 'starting'
   const failed = freeDay === 'failed'
   const methods = session.catalog?.payment_methods
-  const trialAvailable = methods?.sbp && account?.trial_methods?.sbp
+  const trialAvailable = (methods?.sbp && account?.trial_methods?.sbp)
+    || (methods?.card && account?.trial_methods?.bank_card)
   const canTrial =
     trialAvailable &&
     account?.identity_source === 'email' &&

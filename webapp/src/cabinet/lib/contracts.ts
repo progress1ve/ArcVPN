@@ -12,7 +12,7 @@ export type Page =
   | 'agreement'
 export type Product = 'economy' | 'standard' | 'family'
 export type Method = 'sbp' | 'card' | 'crypto' | 'cryptobot'
-export type CheckoutMethod = 'sbp' | 'crypto' | 'cryptobot'
+export type CheckoutMethod = Method
 export type Kind = 'subscription' | 'addon' | 'trial'
 
 export interface Access {

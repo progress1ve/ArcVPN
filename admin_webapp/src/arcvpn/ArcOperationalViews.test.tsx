@@ -39,11 +39,29 @@ describe('ArcVPN operator views', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Вернуться в админку' }));
     expect(await screen.findByText('Главная админка')).toBeTruthy();
   });
+  it('shows the latest author for the user, human support and AI, without wait counters', async () => {
+    calls.access.mockResolvedValue({ role: 'owner' });
+    const row = { first_name: 'Лена', status: 'open', waiting_since: '2026-01-01', last_message: 'Текст' };
+    calls.getJson.mockResolvedValue({ threads: [
+      { ...row, id: 1, last_sender: 'user' },
+      { ...row, id: 2, last_sender: 'admin', last_is_ai: 0 },
+      { ...row, id: 3, last_sender: 'admin', last_is_ai: 1 },
+    ], total: 3 });
+    mount(<ArcSupport />, '/admin/tickets', '/admin/tickets');
+    const list = (await screen.findAllByText('Текст'))[0].closest('section')!;
+    for (const author of ['Лена', 'Менеджер', 'ИИ-помощник']) {
+      expect(list.textContent).toContain('Автор · ' + author);
+    }
+    expect(list.textContent).not.toContain('Ждёт ответа');
+  });
   it('requests ticket waiting and unread order from the server', async () => {
     calls.access.mockResolvedValue({ role: 'owner' });
     calls.getJson.mockResolvedValue({ threads: [], total: 0 });
     mount(<ArcSupport />, '/admin/tickets', '/admin/tickets');
     expect(screen.queryByRole('button', { name: 'Обновить' })).toBeNull();
+    await waitFor(() => expect(calls.getJson).toHaveBeenCalledWith(
+      expect.stringContaining('order=newest'),
+    ));
     fireEvent.change(screen.getByLabelText('Фильтр обращений'), { target: { value: 'waiting' } });
     fireEvent.change(screen.getByLabelText('Порядок обращений'), {
       target: { value: 'unreviewed' },

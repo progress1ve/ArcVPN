@@ -158,7 +158,7 @@ export function usePayment(owner: number, refresh: () => Promise<void>) {
     lock.current = true
     setBusy(true)
     try {
-      const result = await api.create(data, method === 'sbp' ? renew : false, method)
+      const result = await api.create(data, (method === 'sbp' || method === 'card') && renew, method)
       if (!result.order_id) return 'Платёжный сервис не вернул данные платежа.'
       const pending: Pending = {
         owner,

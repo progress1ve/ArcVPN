@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { SectionHeading } from '@/components/admin/SectionHeading';
+import { ArrowLeft24Regular, Send24Filled } from '@fluentui/react-icons';
 import { access, getJson } from './api';
-import { adminDate, supportStatus, waitingDuration } from './profileFormat';
+import { adminDate, adminDateParts, supportStatus } from './profileFormat';
 
 const control =
   'rounded-lg border border-dark-700 bg-dark-900 px-3 py-2 text-sm text-dark-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-400 disabled:opacity-40';
@@ -18,13 +18,32 @@ const handoffReason: Record<string, string> = {
   human: 'Диалог ведёт менеджер',
   manual: 'ИИ выключен менеджером',
 };
+type ThreadPreview = {
+  first_name?: string; username?: string; last_sender?: string; last_is_ai?: number;
+  last_message_at?: string; last_message?: string; updated_at?: string;
+};
+
+function lastAuthor(row: ThreadPreview) {
+  if (row.last_sender === 'user') return row.first_name || (row.username && '@' + row.username) || 'Пользователь';
+  if (row.last_is_ai) return 'ИИ-помощник';
+  if (row.last_sender === 'admin' || row.last_sender === 'manager') return 'Менеджер';
+  return 'Нет сообщений';
+}
+
+function messageTime(row: ThreadPreview) {
+  const part = adminDateParts(row.last_message_at || row.updated_at);
+  if (!part) return '—';
+  const today = adminDateParts(new Date().toISOString());
+  return part.date === today?.date ? part.time : part.date.slice(0, 5) + ' · ' + part.time;
+}
+
 export default function ArcSupport() {
   const navigate = useNavigate();
   const { ticketId } = useParams();
   const id = Number(ticketId) || null;
   const [params] = useSearchParams();
   const [status, setStatus] = useState(params.get('status') === 'waiting' ? 'waiting' : ''),
-    [order, setOrder] = useState('waiting'),
+    [order, setOrder] = useState('newest'),
     [search, setSearch] = useState(''),
     [cursor, setCursor] = useState(0),
     [drafts, setDrafts] = useState<Record<number, string>>({}),
@@ -49,11 +68,12 @@ export default function ArcSupport() {
     enabled: !!id,
     refetchInterval: 15000,
   });
-  const refresh = () => {
+  const refresh = (threadId: number) => {
     client.invalidateQueries({ queryKey: ['arc-support-unread'] });
     client.invalidateQueries({ queryKey: ['arc-support-list'] });
-    client.invalidateQueries({ queryKey: ['arc-support-thread', id] });
+    client.invalidateQueries({ queryKey: ['arc-support-thread', threadId] });
     client.invalidateQueries({ queryKey: ['arc-user-profile'] });
+    client.invalidateQueries({ queryKey: ['ops-waiting'] });
   };
   const reply = useMutation({
     mutationFn: ({ threadId, body }: { threadId: number; body: string }) =>
@@ -63,8 +83,11 @@ export default function ArcSupport() {
       }),
     onSuccess: (_data, variables) => {
       setDrafts((prev) => ({ ...prev, [variables.threadId]: '' }));
-      if (id === variables.threadId) setNotice('Ответ отправлен в диалог пользователя.');
-      refresh();
+      if (id === variables.threadId) {
+        follow.current = true;
+        setNotice('Ответ отправлен.');
+      }
+      refresh(variables.threadId);
     },
   });
   const changeStatus = useMutation({
@@ -73,9 +96,9 @@ export default function ArcSupport() {
         method: 'PATCH',
         body: JSON.stringify({ status: value }),
       }),
-    onSuccess: () => {
-      setNotice('Статус сохранён.');
-      refresh();
+    onSuccess: (_data, variables) => {
+      if (id === variables.threadId) setNotice('Статус сохранён.');
+      refresh(variables.threadId);
     },
   });
   const thread = detail.data?.thread;
@@ -85,8 +108,8 @@ export default function ArcSupport() {
         method: 'PATCH', body: JSON.stringify({ enabled }),
       }),
     onSuccess: (_data, variables) => {
-      setNotice(variables.enabled ? 'ИИ включён для новых сообщений пользователя.' : 'ИИ выключен. Диалог ведёт менеджер.');
-      refresh();
+      if (id === variables.threadId) setNotice(variables.enabled ? 'ИИ включён для новых сообщений пользователя.' : 'ИИ выключен. Диалог ведёт менеджер.');
+      refresh(variables.threadId);
     },
   });
   useEffect(() => {
@@ -97,73 +120,105 @@ export default function ArcSupport() {
   }, [thread?.id, detail.dataUpdatedAt, client]);
   const rows = listing.data?.threads || [];
   const draft = id ? drafts[id] || '' : '';
+  const host = useRef<HTMLDivElement>(null);
+  const inbox = useRef<HTMLElement>(null);
+  const history = useRef<HTMLDivElement>(null);
+  const follow = useRef(true);
+  const paneHeight = useRef(0);
+  const lastId = detail.data?.messages?.at(-1)?.id;
+  useLayoutEffect(() => {
+    follow.current = true;
+    setNotice('');
+  }, [id]);
+  useLayoutEffect(() => {
+    const pane = history.current;
+    if (pane && follow.current) pane.scrollTop = pane.scrollHeight;
+  }, [id, lastId, notice]);
+  useLayoutEffect(() => {
+    if (inbox.current) inbox.current.scrollTop = 0;
+  }, [status, order, search, cursor]);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const root = host.current;
+    if (!viewport || !root) return;
+    const resize = () => {
+      if (viewport.scale === 1) root.style.setProperty('--ticket-height', Math.round(viewport.height) + 'px');
+    };
+    resize();
+    viewport.addEventListener('resize', resize);
+    return () => viewport.removeEventListener('resize', resize);
+  }, []);
+  useEffect(() => {
+    const pane = history.current;
+    if (!pane || typeof ResizeObserver === 'undefined') return;
+    paneHeight.current = pane.clientHeight;
+    const observer = new ResizeObserver(() => {
+      paneHeight.current = pane.clientHeight;
+      if (follow.current) pane.scrollTop = pane.scrollHeight;
+    });
+    observer.observe(pane);
+    return () => observer.disconnect();
+  }, [thread?.id]);
   return (
-    <div className="admin-support min-w-0 space-y-5 pb-12">
-      <SectionHeading
-        title="Тикеты"
-        description={listing.data ? `В очереди · ${listing.data.total} обращений` : 'Очередь поддержки'}
-        backLabel="Вернуться в админку"
-        onBack={() => navigate(id ? '/admin/tickets' : '/admin')}
-      />
-      <div className={id ? 'hidden lg:block' : ''}>
-      <div className="ops-segment ops-ticket-status" role="group" aria-label="Быстрые фильтры">
-        {[['', 'Все'], ['waiting', 'Ждут ответа'], ['handoff', 'Нужен менеджер'], ['unread', 'Новые']].map(([key, text]) =>
-          <button type="button" key={key} aria-pressed={status === key} onClick={() => { setStatus(key); setCursor(0); }}>{text}</button>)}
+    <div ref={host} className={`admin-support${id ? ' ticket-open' : ''}`}>
+      <div className="ticket-toolbar">
+        <div className="ticket-title">
+          <button type="button" className="ticket-back" aria-label="Вернуться в админку" onClick={() => navigate('/admin')}>
+            <ArrowLeft24Regular />
+          </button>
+          <h1>Тикеты</h1>
+          {listing.data && <span aria-label="Всего обращений">{listing.data.total}</span>}
+        </div>
+        <div className="admin-support-filters">
+          <input
+            aria-label="Поиск обращений"
+            className={`${control} min-w-0 flex-1`}
+            placeholder="Имя, @username или Telegram ID"
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value.replace(/^@/, ''));
+              setCursor(0);
+            }}
+          />
+          <select
+            aria-label="Фильтр обращений"
+            value={status}
+            onChange={(e) => {
+              setStatus(e.target.value);
+              setCursor(0);
+            }}
+            className={control}
+          >
+            <option value="">Все статусы</option>
+            <option value="waiting">Ждут ответа</option>
+            <option value="handoff">Нужен менеджер</option>
+            <option value="unread">Непрочитанные</option>
+            {Object.entries(supportStatus).map(([key, label]) => (
+              <option key={key} value={key}>
+                {label}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Порядок обращений"
+            className={`${control} max-w-full`}
+            value={order}
+            onChange={(e) => {
+              setOrder(e.target.value);
+              setCursor(0);
+            }}
+          >
+            <option value="newest">Свежие сверху</option>
+            <option value="created">По дате создания</option>
+            <option value="unreviewed">Давно не прочитаны</option>
+            <option value="waiting">Дольше ждут ответа</option>
+          </select>
+        </div>
       </div>
-      <div className="admin-support-filters flex flex-wrap gap-2">
-        <input
-          aria-label="Поиск обращений"
-          className={`${control} min-w-0 flex-1`}
-          placeholder="Имя, @username или Telegram ID"
-          value={search}
-          onChange={(e) => {
-            setSearch(e.target.value.replace(/^@/, ''));
-            setCursor(0);
-          }}
-        />
-        <select
-          aria-label="Фильтр обращений"
-          value={status}
-          onChange={(e) => {
-            setStatus(e.target.value);
-            setCursor(0);
-          }}
-          className={control}
-        >
-          <option value="">Все обращения</option>
-          <option value="waiting">Ждут ответа</option>
-          <option value="handoff">Нужен менеджер</option>
-          <option value="unread">Непрочитанные</option>
-          {Object.entries(supportStatus).map(([key, label]) => (
-            <option key={key} value={key}>
-              {label}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="Порядок обращений"
-          className={`${control} max-w-full`}
-          value={order}
-          onChange={(e) => {
-            setOrder(e.target.value);
-            setCursor(0);
-          }}
-        >
-          <option value="waiting">Дольше ждут ответа</option>
-          <option value="newest">Новые сообщения сначала</option>
-          <option value="unreviewed">Дольше не прочитаны</option>
-          <option value="created">Новые обращения сначала</option>
-        </select>
-      </div>
-      <details className="ops-help"><summary>Как считается ожидание</summary>
-      <p className="text-xs text-dark-400">
-        Ожидание считается от первого сообщения без ответа. Для переданных менеджеру обращений ответ
-        ИИ не завершает ожидание. Список обновляется автоматически.
-      </p>
-      </details></div>
       <div className="ops-inbox grid min-w-0 gap-4 lg:grid-cols-[minmax(320px,34%)_minmax(0,1fr)]">
         <section
           className={`${id ? 'hidden lg:block' : ''} min-w-0 overflow-hidden rounded-xl border border-dark-700 bg-dark-900/50`}
+          ref={inbox}
           aria-label="Список обращений"
         >
           {listing.isLoading && (
@@ -185,52 +240,23 @@ export default function ArcSupport() {
               key={row.id}
               onClick={() => setNotice('')}
               to={`/admin/tickets/${row.id}`}
-              className={`block min-w-0 border-b border-dark-700 p-4 hover:bg-dark-800/60 ${id === row.id ? 'bg-accent-500/10' : ''}`}
+              className="ticket-row"
               aria-current={id === row.id ? 'page' : undefined}
             >
-              <div className="flex items-center justify-between gap-2">
-                <b className="min-w-0 break-words text-sm text-dark-100">
-                  {row.first_name || row.username || `ID ${row.telegram_id}`}
-                </b>
-                {row.unread > 0 && (
-                  <span className="rounded bg-accent-500/20 px-2 py-1 text-xs text-accent-300">
-                    Новые · {row.unread}
-                  </span>
-                )}
+              <div className="ticket-line">
+                <b>{row.first_name || row.username || `ID ${row.telegram_id}`}</b>
+                {row.unread > 0 && <span className="ticket-unread" aria-label={`Непрочитанных: ${row.unread}`}>{row.unread}</span>}
+                <time title={adminDate(row.last_message_at || row.updated_at) + ' МСК'}>{messageTime(row)}</time>
               </div>
-              <p className="mt-1 text-xs text-dark-400">
-                {supportStatus[row.status]} · {row.messages_count} сообщений
-              </p>
-              {row.ai_handoff_reason && row.status !== 'closed' && (
-                <p className="mt-2 text-xs text-warning-400">{['human','manual'].includes(row.ai_handoff_reason) ? 'Диалог ведёт менеджер' : 'Нужен менеджер'}</p>
-              )}
-              {row.waiting_since && (
-                <p
-                  className="mt-2 text-xs text-warning-400"
-                  title={`Ждёт с ${adminDate(row.waiting_since)} МСК`}
-                >
-                  Ждёт ответа · {waitingDuration(row.waiting_since)}
-                </p>
-              )}
-              {row.unreviewed_since && (
-                <p
-                  className="mt-1 text-xs text-accent-300"
-                  title={`Не прочитано с ${adminDate(row.unreviewed_since)} МСК`}
-                >
-                  Не прочитано · {waitingDuration(row.unreviewed_since)}
-                </p>
-              )}
-              <p className="mt-2 line-clamp-2 break-words text-sm text-dark-300">
-                {row.last_message
-                  ? `${row.last_sender === 'user' ? 'Пользователь' : row.last_is_ai ? 'ИИ' : 'Менеджер'}: ${row.last_message}`
-                  : 'Сообщений нет'}
-              </p>
-              <time className="mt-2 block text-xs text-dark-500">
-                Последнее сообщение · {adminDate(row.last_message_at || row.updated_at)}
-              </time>
+              <div className="ticket-line ticket-meta">
+                <span>Автор · <strong>{lastAuthor(row)}</strong></span>
+                <span>{row.ai_handoff_reason && row.status !== 'closed' &&
+                  !['human', 'manual'].includes(row.ai_handoff_reason) ? 'Нужен менеджер' : supportStatus[row.status]}</span>
+              </div>
+              {row.last_message && <p>{row.last_message}</p>}
             </Link>
           ))}
-          {listing.data && (
+          {listing.data && (cursor > 0 || listing.data.next_cursor != null) && (
             <div className="flex items-center justify-between gap-2 p-3">
               <span className="text-xs text-dark-400">{listing.data.total} обращений</span>
               <div className="flex gap-1">
@@ -255,20 +281,24 @@ export default function ArcSupport() {
           )}
         </section>
         <section
-          className={`${!id ? 'hidden lg:block' : ''} min-w-0 rounded-xl border border-dark-700 bg-dark-900/50 p-4 sm:p-5`}
+          className={`${!id ? 'hidden lg:block' : ''} min-w-0 rounded-xl border border-dark-700 bg-dark-900/50 ticket-detail`}
           aria-label="Диалог поддержки"
         >
           {!id && (
             <div className="ops-next">
-              <h2>{rows.length ? 'Следующее обращение' : listing.isLoading ? 'Загрузка…' : listing.isError ? 'Очередь недоступна' : 'Обращений нет'}</h2>
+              <h2>{rows.length ? order === 'newest' ? 'Последнее сообщение' : 'Первое обращение в списке' : listing.isLoading ? 'Загрузка…' : listing.isError ? 'Очередь недоступна' : 'Обращений нет'}</h2>
               {rows.length > 0 && <>
                 <strong>{rows[0].first_name || rows[0].username || 'Пользователь'}</strong>
-                {rows[0].waiting_since && <p>Ждёт ответа · {waitingDuration(rows[0].waiting_since)}</p>}
+                <p>Автор · {lastAuthor(rows[0])} · {messageTime(rows[0])} МСК</p>
+                <p className="line-clamp-2">{rows[0].last_message}</p>
                 <Link className="ops-primary" to={'/admin/tickets/' + rows[0].id}>Открыть диалог</Link>
               </>}
             </div>
           )}
 
+          {id && !thread && <button type="button" className="ticket-back ticket-mobile" aria-label="К списку обращений" onClick={() => navigate('/admin/tickets')}>
+            <ArrowLeft24Regular />
+          </button>}
           {detail.isLoading && id && (
             <p role="status" className="p-4 text-dark-400">
               Загружаем переписку…
@@ -284,8 +314,11 @@ export default function ArcSupport() {
           )}
           {thread && (
             <>
-              <header className="flex flex-wrap items-start justify-between gap-3 border-b border-dark-700 pb-4">
-                <div>
+              <header className="ticket-person">
+                <button type="button" className="ticket-back ticket-mobile" aria-label="К списку обращений" onClick={() => navigate('/admin/tickets')}>
+                  <ArrowLeft24Regular />
+                </button>
+                <div className="min-w-0 flex-1">
                   <Link
                     className="break-words text-lg font-semibold text-accent-400"
                     to={`/admin/users/${thread.telegram_id}`}
@@ -293,8 +326,7 @@ export default function ArcSupport() {
                     {thread.first_name || thread.username || `ID ${thread.telegram_id}`} →
                   </Link>
                   <p className="mt-1 text-xs text-dark-400">
-                    {thread.username ? `@${thread.username} · ` : ''}ID {thread.telegram_id} ·{' '}
-                    {supportStatus[thread.status]}
+                    {thread.username ? `@${thread.username} · ` : ''}ID {thread.telegram_id}
                   </p>
                 </div>
                 <select
@@ -313,32 +345,33 @@ export default function ArcSupport() {
                   ))}
                 </select>
               </header>
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dark-700 p-3">
-                <div className="min-w-0 text-sm">
-                  <p className="font-medium text-dark-100">ИИ-ответчик: {thread.ai_handoff_reason ? 'выключен' : 'включён'}</p>
-                  <p className="mt-1 text-xs text-dark-400">Ответ менеджера автоматически выключает ИИ. Включение действует только для новых сообщений.</p>
-                </div>
+              <div className="ticket-ai">
+                <p title="Ответ менеджера выключает ИИ. Включение действует только для новых сообщений.">
+                  {thread.status === 'closed' ? 'Обращение закрыто' :
+                    thread.ai_handoff_reason ? handoffReason[thread.ai_handoff_reason] || 'Нужен менеджер' : 'ИИ отвечает на новые сообщения'}
+                </p>
                 <button type="button" className={`${control} shrink-0`} disabled={!canReply || changeAi.isPending || thread.status === 'closed'}
                   onClick={() => id && changeAi.mutate({ threadId: id, enabled: !!thread.ai_handoff_reason })}>
                   {changeAi.isPending ? 'Сохраняем…' : thread.ai_handoff_reason ? 'Включить ИИ' : 'Выключить ИИ'}
                 </button>
               </div>
-              {thread.ai_handoff_reason && thread.status !== 'closed' && (
-                <p className="mt-4 rounded-lg border border-warning-500/30 p-3 text-sm text-warning-400">
-                  {['human', 'manual'].includes(thread.ai_handoff_reason) ? 'Управление диалогом:' : 'Нужен менеджер:'}{' '}
-                  {handoffReason[thread.ai_handoff_reason] || 'ИИ передал обращение'}. ИИ
-                  приостановлен.
-                </p>
-              )}
               <div
-                className="my-5 max-h-[55vh] space-y-4 overflow-y-auto pr-1"
+                ref={history}
+                role="log"
+                tabIndex={0}
+                className="ticket-history"
+                onScroll={(event) => {
+                  const pane = event.currentTarget;
+                  if (paneHeight.current !== pane.clientHeight) return;
+                  follow.current = pane.scrollHeight - pane.clientHeight - pane.scrollTop < 36;
+                }}
                 aria-label="Сообщения"
               >
                 {detail.data!.messages.map((message: Record<string, any>) => (
                   <article
                     data-author={message.sender === 'user' ? 'user' : message.is_ai ? 'ai' : 'manager'}
                     key={message.id}
-                    className={`max-w-full rounded-lg border p-3 ${message.sender === 'user' ? 'border-dark-700 bg-dark-800/40' : message.is_ai ? 'border-dark-700 bg-dark-950/30' : 'border-accent-500/25 bg-accent-500/5'}`}
+                    className="p-3"
                   >
                     <div className="flex flex-wrap justify-between gap-2 text-xs">
                       <b
@@ -356,7 +389,7 @@ export default function ArcSupport() {
                             ? 'ИИ-помощник'
                             : 'Менеджер'}
                       </b>
-                      <time className="text-dark-500">{adminDate(message.created_at)} МСК</time>
+                      <time title={adminDate(message.created_at) + ' МСК'}>{messageTime({ last_message_at: message.created_at })}</time>
                     </div>
                     <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-dark-100">
                       {message.body}
@@ -365,53 +398,47 @@ export default function ArcSupport() {
                 ))}
               </div>
               <form
+                className="ticket-compose"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (id && canReply && draft.trim() && !reply.isPending) {
+                  if (id && canReply && thread.status !== 'closed' && draft.trim() && !reply.isPending) {
                     setNotice('');
                     reply.mutate({ threadId: id, body: draft.trim() });
                   }
                 }}
               >
-                <label htmlFor="manager-reply" className="text-sm font-medium text-dark-200">
-                  Ответ менеджера
-                </label>
                 <textarea
                   id="manager-reply"
+                  aria-label="Ответ менеджера"
                   value={draft}
                   disabled={!canReply || reply.isPending || thread.status === 'closed'}
                   onChange={(e) => id && setDrafts((prev) => ({ ...prev, [id]: e.target.value }))}
                   maxLength={4000}
-                  rows={4}
+                  rows={2}
                   placeholder={
-                    thread.status === 'closed'
+                    !canReply ? 'Доступно только чтение' : thread.status === 'closed'
                       ? 'Откройте обращение, чтобы ответить'
-                      : 'Сообщение пользователю…'
+                      : 'Написать ответ…'
                   }
-                  className={`${control} mt-2 w-full resize-y`}
+                  className={control}
                 />
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs text-dark-400">
-                    {canReply
-                      ? 'Ответ появится в кабинете. Пользователь Telegram получит уведомление.'
-                      : 'Для вашей роли доступны только чтение и просмотр.'}
-                  </p>
-                  <button
-                    className="ops-primary"
-                    disabled={
-                      !canReply || !draft.trim() || reply.isPending || thread.status === 'closed'
-                    }
-                  >
-                    {reply.isPending ? 'Отправляем…' : 'Отправить ответ'}
-                  </button>
-                </div>
-                {(reply.isError || changeStatus.isError || changeAi.isError) && (
-                  <p role="alert" className="mt-3 text-sm text-error-400">
+                <button
+                  type="submit"
+                  className="ops-primary"
+                  aria-label="Отправить ответ"
+                  title="Ответ появится в кабинете. Пользователь Telegram получит уведомление."
+                  disabled={!canReply || !draft.trim() || reply.isPending || thread.status === 'closed'}
+                >
+                  <Send24Filled aria-hidden />
+                  <span>{reply.isPending ? 'Отправляем…' : 'Отправить'}</span>
+                </button>
+                {([reply, changeStatus, changeAi].some(m => m.isError && m.variables?.threadId === id)) && (
+                  <p role="alert" className="text-xs text-error-400">
                     Действие не удалось. Текст ответа сохранён.
                   </p>
                 )}
                 {notice && (
-                  <p role="status" className="mt-3 text-sm text-success-400">
+                  <p role="status" className="text-xs text-success-400">
                     {notice}
                   </p>
                 )}

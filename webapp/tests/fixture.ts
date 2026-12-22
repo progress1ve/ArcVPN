@@ -95,6 +95,7 @@ export function state() {
     billing: true,
     free: 0,
     sendFails: false,
+    allowCardCheckout: false,
     priceChanged: false,
     rejectPreference: false,
     preferences: { expiry: true, traffic: false, connection: true } as Notifications,
@@ -136,7 +137,7 @@ export const test = base.extend<{ data: ReturnType<typeof state> }>({
           return route.continue()
         }
         const method = req.method()
-        if (path === '/api/payments/card') data.issues.push('Unexpected card checkout')
+        if (path === '/api/payments/card' && !data.allowCardCheckout) data.issues.push('Unexpected card checkout')
         const body = req.postDataJSON() || {}
         data.calls.push({ path, method, data: body, init: Boolean(req.headers()['x-telegram-init-data']) })
         const ok = (payload: object) => route.fulfill({ json: { ok: true, ...payload } })
