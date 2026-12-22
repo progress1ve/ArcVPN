@@ -14,11 +14,8 @@ export function parseAnswer(value: string) {
   return { label: answerNames[code.trim()] || code.trim(), comment: parts.join(':').trim() };
 }
 export function adminDate(value?: string | null) {
-  if (!value) return 'Нет данных';
-  let normalized = value.trim().replace(' ', 'T');
-  if (!/([zZ]|[+-]\d\d:\d\d)$/.test(normalized)) normalized += 'Z';
-  const date = new Date(normalized);
-  return Number.isNaN(date.getTime())
+  const date = adminUtcDate(value);
+  return !date
     ? 'Нет данных'
     : date.toLocaleString('ru-RU', {
         timeZone: 'Europe/Moscow',
@@ -29,12 +26,16 @@ export function adminDate(value?: string | null) {
         minute: '2-digit',
       });
 }
-export function adminDateParts(value?: string | null) {
+export function adminUtcDate(value?: string | null) {
   if (!value) return null;
   let normalized = value.trim().replace(' ', 'T');
   if (!/([zZ]|[+-]\d\d:\d\d)$/.test(normalized)) normalized += 'Z';
   const date = new Date(normalized);
-  if (!Number.isFinite(date.getTime())) return null;
+  return Number.isFinite(date.getTime()) ? date : null;
+}
+export function adminDateParts(value?: string | null) {
+  const date = adminUtcDate(value);
+  if (!date) return null;
   return {
     date: date.toLocaleDateString('ru-RU', { timeZone: 'Europe/Moscow' }),
     time: date.toLocaleTimeString('ru-RU', {

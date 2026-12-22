@@ -322,7 +322,11 @@ export async function getJson(path: string, init?: RequestInit): Promise<Json> {
     cache: 'no-store',
     headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
   });
-  if (!response.ok) throw new Error(`ArcVPN API ${response.status}`);
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    const data = body && { error: body.error, term_saved: body.term_saved, expires_at: body.expires_at };
+    throw Object.assign(new Error(`ArcVPN API ${response.status}`), { data });
+  }
   return response.json();
 }
 

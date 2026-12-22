@@ -23,7 +23,7 @@ def subscription_db(monkeypatch):
     connection.row_factory = sqlite3.Row
     connection.executescript(
         """
-        CREATE TABLE users (id INTEGER PRIMARY KEY, telegram_id INTEGER NOT NULL);
+        CREATE TABLE users (id INTEGER PRIMARY KEY, telegram_id INTEGER NOT NULL, is_banned INTEGER DEFAULT 0);
         CREATE TABLE vpn_keys (
             id INTEGER PRIMARY KEY,
             user_id INTEGER NOT NULL,
@@ -38,7 +38,7 @@ def subscription_db(monkeypatch):
             revoked_at TEXT,
             device_sub_id TEXT
         );
-        INSERT INTO users VALUES (1, 700001);
+        INSERT INTO users (id,telegram_id) VALUES (1, 700001);
         INSERT INTO vpn_keys VALUES (10, 1, datetime('now', '+30 days'), NULL, 'stable');
         """
     )
@@ -53,6 +53,7 @@ def subscription_db(monkeypatch):
             raise
 
     monkeypatch.setattr(api, "get_db", fake_get_db)
+    monkeypatch.setattr("database.db_webapp.get_lte_identity_by_id", lambda _: {})
     yield connection
     connection.close()
 
@@ -139,6 +140,95 @@ def test_activation_is_pushed_to_panel(client, subscription_db, monkeypatch):
 
     assert response.status_code == 200
     assert pushed == [10]
+
+
+TERM_URL = "/api/admin/users/700001/subscription"
+
+
+@pytest.fixture
+def pushes(subscription_db, monkeypatch):
+    authorize(monkeypatch)
+    sent = []
+
+    async def push(key_id):
+        row = subscription_db.execute("SELECT expires_at FROM vpn_keys WHERE id=?", (key_id,)).fetchone()
+        sent.append(row[0])
+        return True
+
+    monkeypatch.setattr(api, "push_key_to_panel", push)
+    monkeypatch.setattr(api.ASYNC_EXECUTOR, "run", run_coro)
+    return sent
+
+
+def term_payload(db, days):
+    expiry = db.execute("SELECT expires_at FROM vpn_keys").fetchone()[0]
+    return dict(action="adjust_days", days=days, expected_key_id=10, expected_expires_at=expiry)
+
+
+def test_lapsed_subscription_credits_full_period_from_now(client, subscription_db, pushes):
+    subscription_db.execute("UPDATE vpn_keys SET expires_at=datetime('now','-110 days')")
+    payload = term_payload(subscription_db, 30)
+    before = datetime.now(timezone.utc).replace(microsecond=0)
+    response = client.patch(TERM_URL, json=payload)
+    assert response.status_code == 200 and response.json["active"]
+    target = datetime.fromisoformat(response.json["expires_at"]).replace(tzinfo=timezone.utc)
+    assert before <= target - timedelta(days=30) <= datetime.now(timezone.utc)
+    assert pushes == [response.json["expires_at"]]
+    assert client.patch(TERM_URL, json=payload).status_code == 409
+    assert len(pushes) == 1
+
+
+@pytest.mark.parametrize("days", [30, -7, 1, 1095])
+def test_adjust_relative_to_existing_expiry(client, subscription_db, pushes, days):
+    payload = term_payload(subscription_db, days)
+    expected = datetime.fromisoformat(payload["expected_expires_at"]) + timedelta(days=days)
+    response = client.patch(TERM_URL, json=payload)
+    assert response.status_code == 200
+    assert pushes == [str(expected)]
+    assert subscription_db.execute("SELECT sub_id FROM vpn_keys").fetchone()[0] == "stable"
+
+
+@pytest.mark.parametrize("days", [-30, -1095, -1096, 1096, 0, 1.5, True, None])
+def test_no_invalid_or_past_expiration(client, subscription_db, pushes, days):
+    payload = term_payload(subscription_db, days)
+    response = client.patch(TERM_URL, json=payload)
+    assert response.status_code in {400, 409}
+    assert term_payload(subscription_db, days) == payload
+    assert not pushes
+
+
+def test_partial_sync_retries_the_saved_expiry_only(client, subscription_db, pushes, monkeypatch):
+    payload = term_payload(subscription_db, 30)
+    original = api.push_key_to_panel
+
+    async def unavailable(key_id):
+        return False
+
+    monkeypatch.setattr(api, "push_key_to_panel", unavailable)
+    response = client.patch(TERM_URL, json=payload)
+    assert response.status_code == 502 and response.json["term_saved"] is True
+    saved = response.json["expires_at"]
+    assert saved == term_payload(subscription_db, 30)["expected_expires_at"]
+    monkeypatch.setattr(api, "push_key_to_panel", original)
+    assert client.patch(TERM_URL, json=payload).status_code == 409
+    assert client.patch(TERM_URL, json={"action": "sync_term"}).status_code == 409
+    sync = dict(action="sync_term", expected_key_id=10, expected_expires_at=saved)
+    assert client.patch(TERM_URL, json=sync).status_code == 200
+    assert pushes == [saved]
+
+
+def test_admin_term_respects_disabled_banned_and_stale(client, subscription_db, pushes):
+    payload = term_payload(subscription_db, 5)
+    assert client.patch(TERM_URL, json={**payload, "expected_key_id": 11}).status_code == 409
+    subscription_db.execute("UPDATE users SET is_banned=1")
+    assert client.patch(TERM_URL, json=payload).json["error"] == "user_banned"
+    subscription_db.execute("UPDATE users SET is_banned=0")
+    subscription_db.execute("UPDATE vpn_keys SET panel_disabled_at=datetime('now')")
+    assert client.patch(TERM_URL, json=payload).json["error"] == "subscription_disabled"
+    assert not pushes
+    response = client.patch(TERM_URL, json={**payload, "action": "activate_days"})
+    assert response.status_code == 200 and response.json["active"]
+    assert subscription_db.execute("SELECT panel_disabled_at FROM vpn_keys").fetchone()[0] is None
 
 
 def test_viewer_cannot_mutate_subscription(client, monkeypatch):

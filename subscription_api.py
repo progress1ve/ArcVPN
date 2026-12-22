@@ -7031,27 +7031,57 @@ def api_admin_user_subscription(telegram_id: int):
     synchronize_panel = False
     reset_lte_username = ""
     synchronize_lte = False
+    term_action = action in {"adjust_days", "activate_days", "sync_term"}
     with get_db() as conn:
-        row = conn.execute("""SELECT vk.id,vk.expires_at,vk.user_id FROM vpn_keys vk JOIN users u ON u.id=vk.user_id
+        if term_action and not conn.in_transaction:
+            conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("""SELECT vk.id,vk.expires_at,vk.user_id,vk.panel_disabled_at FROM vpn_keys vk JOIN users u ON u.id=vk.user_id
             WHERE u.telegram_id=? ORDER BY (vk.expires_at>datetime('now')) DESC,vk.expires_at DESC,vk.id DESC LIMIT 1""", (telegram_id,)).fetchone()
         if not row:
             return _api_error("subscription_not_found", 404)
         key_id = int(row["id"])
         metadata: dict[str, Any] = {"action": action}
-        if action == "adjust_days":
-            try: days = int(payload.get("days"))
-            except (TypeError, ValueError): return _api_error("invalid_days", 400)
-            if days == 0 or not -1095 <= days <= 1095:
-                return _api_error("invalid_days", 400)
-            conn.execute("UPDATE vpn_keys SET expires_at=datetime(expires_at, ? || ' days') WHERE id=?", (f"{days:+d}", key_id))
-            metadata["days"] = days
-            synchronize_panel = True
-        elif action == "activate_days":
-            try: days = int(payload.get("days"))
-            except (TypeError, ValueError): return _api_error("invalid_days", 400)
-            if not 1 <= days <= 1095: return _api_error("invalid_days", 400)
-            conn.execute("UPDATE vpn_keys SET expires_at=datetime('now', ? || ' days'),panel_disabled_at=NULL WHERE id=?", (f"+{days}", key_id))
-            metadata["days"] = days
+        if term_action:
+            # Compare the version the operator actually saw, under the same write lock.
+            # Older clients do not send a version, except that a sync always needs one.
+            if (action == "sync_term" or "expected_key_id" in payload or "expected_expires_at" in payload):
+                if (payload.get("expected_key_id") != key_id
+                        or payload.get("expected_expires_at") != row["expires_at"]):
+                    return _api_error("subscription_changed", 409)
+            if conn.execute("SELECT is_banned FROM users WHERE id=?", (row["user_id"],)).fetchone()[0]:
+                return _api_error("user_banned", 409)
+            if row["panel_disabled_at"] and action != "activate_days":
+                return _api_error("subscription_disabled", 409)
+
+            now = datetime.now(timezone.utc).replace(microsecond=0)
+            try:
+                current = datetime.fromisoformat(row["expires_at"].replace("Z", "+00:00"))
+                if current.tzinfo is None:
+                    current = current.replace(tzinfo=timezone.utc)
+                current = current.astimezone(timezone.utc)
+            except (TypeError, ValueError, AttributeError):
+                return _api_error("invalid_expiry", 409)
+            if action == "sync_term":
+                if current <= now:
+                    return _api_error("term_would_expire", 409)
+            else:
+                days = payload.get("days")
+                if (type(days) is not int or days == 0 or abs(days) > 1095
+                        or (action == "activate_days" and days < 0)):
+                    return _api_error("invalid_days", 400)
+                base = now if action == "activate_days" else max(current, now)
+                try:
+                    target = base + timedelta(days=days)
+                except OverflowError:
+                    return _api_error("invalid_expiry", 409)
+                if target <= now:
+                    return _api_error("term_would_expire", 409)
+                conn.execute(
+                    "UPDATE vpn_keys SET expires_at=?,panel_disabled_at=NULL WHERE id=?",
+                    (target.strftime("%Y-%m-%d %H:%M:%S"), key_id),
+                )
+                metadata.update(days=days, previous_expiry=row["expires_at"],
+                                new_expiry=target.isoformat(), from_now=base == now)
             synchronize_panel = True
         elif action == "disable":
             conn.execute("UPDATE vpn_keys SET expires_at=datetime('now'),panel_disabled_at=datetime('now') WHERE id=?", (key_id,))
@@ -7164,7 +7194,7 @@ def api_admin_user_subscription(telegram_id: int):
                 disable_key_on_panel(key_id) if action == "disable" else push_key_to_panel(key_id),
                 timeout=15,
             )
-            if panel_synced and (synchronize_lte or action in {"activate_days", "adjust_days", "disable"}):
+            if panel_synced and (synchronize_lte or term_action or action == "disable"):
                 ASYNC_EXECUTOR.run(sync_lte_settings(), timeout=25)
         except Exception:
             logger.exception("Admin subscription panel synchronization failed")
@@ -7178,6 +7208,9 @@ def api_admin_user_subscription(telegram_id: int):
                 )
             except Exception:
                 logger.exception("Admin subscription panel-sync failure audit failed")
+            if term_action:
+                return _api_error("panel_sync_failed", 502, term_saved=True,
+                                  expires_at=result["expires_at"], panel_synced=False)
             return _api_error("panel_sync_failed", 502)
     _append_admin_audit_best_effort("subscription.manage", "success", actor_id=str(_admin_telegram_id() or "password-session"), target_type="vpn_key", target_id=str(key_id), metadata=metadata)
     return _api_no_store(jsonify({

@@ -223,13 +223,14 @@ export default function ArcUserProfile() {
           <Fact label="Первая подписка">
             <DateValue value={summary.first_subscription_at} />
           </Fact>
-          <Fact label="Действует до">
+          <Fact label={active ? 'Действует до' : 'Дата окончания'}>
             <DateValue value={current?.expires_at} />
           </Fact>
         </dl>
         {id && current && <ArcSubscriptionEditor key={id} id={id} devices={user.device_limit}
           quota={Number(user.lte_base_quota_gb ?? user.lte_quota_gb)}
-          onSaved={() => { void query.refetch(); }} />}
+          subscription={{ id: current.id, expiresAt: current.expires_at, disabled: !!current.panel_disabled_at }}
+          onSaved={async () => !(await query.refetch()).isError} />}
       </section>
       <nav aria-label="Разделы карточки" className="flex flex-wrap gap-2">
         {tabs.map((item) => (
