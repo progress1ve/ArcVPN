@@ -1,3 +1,6 @@
+# Тикеты и банковская карта · 22.12.2026
+На pl-control опубликован caeb1d12, изменены только две клиентские сборки. Тикеты по умолчанию сортируются по newest, заголовок и поле ответа остаются в окне. Стиль списков в workspace.css с нативным fallback. В PaymentMethodSheet после СБП снова есть карта, согласие отдельное. Стикеры pay-card и method-card имеют неподвижные варианты. Перед сборкой проверить webapp/tests/payment-artwork.spec.ts, checkout.spec.ts и ArcOperationalViews.test.tsx. Проверки на тестовых данных в .codex/stages/current.md.
+
 # Панель, «Друг», импорт и подсветка · 22.12.2026
 На pl-control после 7e3c2e9e и d87ec9ed схема 84. Новые стили админки в admin_webapp/src/styles/workspace.css, недельные итоги и методы в arcvpn/WeekSummary и MethodMark. Временный доступ зарегистрированного аккаунта в database/account_friend_access.py, отдельные гостевые ссылки не затронуты. При частичном успехе использовать sync_term. Согласованная разовая выдача по имени уже выполнена и проверена, не повторять. В subscription_pages.py общая оболочка Happ и INCY, два локальных WebP в webapp/public/assets/arc-flow. Подсветка кабинета home-light.webp согласована с палитрой баннера. Сборки Vite готовить вне дерева, сохранять прежние файлы. Подробности и границы проверок в .codex/stages/current.md.
 
