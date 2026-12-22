@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { resolveAdminBackTarget } from '@/components/admin/AdminBackButton';
+import { Link, useLocation, useNavigate, useParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { SectionHeading } from '@/components/admin/SectionHeading';
 import { getJson } from './api';
+import { MethodMark } from './MethodMark';
 import { ArcSubscriptionEditor } from './ArcSubscriptionEditor';
 import {
   adminDate,
@@ -72,10 +74,10 @@ function Metric({
   return (
     <button
       onClick={onClick}
-      className={`${panel} min-w-0 text-left transition-colors hover:border-accent-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-400`}
+      className={`ops-fact ${panel} min-w-0 text-left transition-colors hover:border-accent-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-400`}
     >
-      <span className="block min-h-10 text-sm text-dark-300">{label}</span>
-      <strong className="mt-3 block break-words text-2xl font-semibold tabular-nums leading-tight text-dark-50">
+      <span className="block text-sm text-dark-300">{label}</span>
+      <strong className="mt-2 block break-words text-2xl font-semibold tabular-nums leading-tight text-dark-50">
         {value}
       </strong>
       <span className="mt-2 block text-xs leading-relaxed text-dark-300">
@@ -103,6 +105,8 @@ function Amount({ payment }: { payment: Row }) {
 
 export default function ArcUserProfile() {
   const navigate = useNavigate();
+  const location = useLocation();
+  const backTarget = resolveAdminBackTarget(location.state, '/admin/users');
   const { id } = useParams();
   const [tab, setTab] = useState('Сводка');
   const [period, setPeriod] = useState(7);
@@ -135,13 +139,13 @@ export default function ArcUserProfile() {
         (Number(id) > 0 ? `Пользователь ${id}` : 'Клиент сайта')
       }
       description={`${headerUser?.username ? `@${headerUser.username} · ` : ''}${Number(id) > 0 ? `Telegram ID ${id}` : `Клиент сайта · ID ${headerUser?.id ?? id}`}`}
-      backLabel="Вернуться к пользователям"
-      onBack={() => navigate('/admin/users')}
+      backLabel={backTarget.startsWith('/admin/payments') ? 'Вернуться к платежам' : 'Вернуться к пользователям'}
+      onBack={() => navigate(backTarget)}
     />
   );
   if (query.isLoading)
     return (
-      <main className="min-w-0 space-y-5 pb-12">
+      <main className="ops-profile min-w-0 space-y-5 pb-12">
         {heading}
         <p role="status" className="p-8 text-dark-300">
           Загружаем данные пользователя…
@@ -188,6 +192,7 @@ export default function ArcUserProfile() {
       : null;
   const subscriptionStatus = current?.panel_disabled_at
     ? 'Доступ отключён'
+    : current?.is_friend ? 'Друг'
     : active
       ? 'Подписка действует'
       : current
@@ -200,7 +205,7 @@ export default function ArcUserProfile() {
         ? 'Сейчас онлайн'
         : 'Сейчас не в сети';
   return (
-    <main className="min-w-0 space-y-5 pb-12">
+    <main className="ops-profile min-w-0 space-y-5 pb-12">
       {heading}
       <section className={panel} aria-label="Главное о пользователе">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-dark-700 pb-4">
@@ -213,10 +218,10 @@ export default function ArcUserProfile() {
         </div>
         <dl className="mt-2 grid grid-cols-2 gap-x-6 gap-y-1 lg:grid-cols-[1.3fr_1fr_1fr]">
           <Fact label="Тариф" className="col-span-2 lg:col-span-1">
-            {current?.plan_name || 'Подписки нет'}
+            {current?.is_friend ? 'Друг' : current?.plan_name || current?.tariff_name || 'Подписки нет'}
             {current && (
               <small className="mt-2 block text-sm font-normal text-dark-300">
-                До {user.device_limit} устройств · {user.lte_quota_gb} ГБ LTE
+                Устройств {deviceCount} из {user.device_limit} · {user.lte_quota_gb} ГБ LTE
               </small>
             )}
           </Fact>
@@ -227,9 +232,9 @@ export default function ArcUserProfile() {
             <DateValue value={current?.expires_at} />
           </Fact>
         </dl>
-        {id && current && <ArcSubscriptionEditor key={id} id={id} devices={user.device_limit}
+        {id && <ArcSubscriptionEditor key={id} id={id} devices={user.device_limit}
           quota={Number(user.lte_base_quota_gb ?? user.lte_quota_gb)}
-          subscription={{ id: current.id, expiresAt: current.expires_at, disabled: !!current.panel_disabled_at }}
+          subscription={{ id: current?.id ?? 0, expiresAt: current?.expires_at ?? '', disabled: !!current?.panel_disabled_at }}
           onSaved={async () => !(await query.refetch()).isError} />}
       </section>
       <nav aria-label="Разделы карточки" className="flex flex-wrap gap-2">
@@ -249,7 +254,7 @@ export default function ArcUserProfile() {
           </button>
         ))}
       </nav>
-      <section className={tab === 'Сводка' ? 'space-y-4' : panel} aria-label={tab}>
+      <section key={tab} className={tab === 'Сводка' ? 'space-y-4' : panel} aria-label={tab}>
         {tab === 'Сводка' && (
           <>
             <div
@@ -265,7 +270,7 @@ export default function ArcUserProfile() {
               <Metric
                 label="Основной трафик"
                 value={gigabytes(mainBytes)}
-                caption="Текущий счётчик · расход по датам"
+                caption="Расход по датам"
                 onClick={() => onTab('Трафик')}
               />
               <Metric
@@ -277,7 +282,7 @@ export default function ArcUserProfile() {
               <Metric
                 label="Устройства"
                 value={`${deviceCount} / ${user.device_limit}`}
-                caption="Зарегистрировано / лимит"
+                caption="Управление устройствами"
                 onClick={() => onTab('Устройства')}
               />
             </div>
@@ -366,7 +371,7 @@ export default function ArcUserProfile() {
                     className="mt-3 flex flex-wrap justify-between gap-2 border-t border-dark-700 pt-3"
                     key={sub.id}
                   >
-                    <span>{sub.plan_name}</span>
+                    <span>{sub.is_friend ? 'Друг' : sub.plan_name || sub.tariff_name}</span>
                     <span className="text-sm text-dark-400">
                       {sub.panel_disabled_at ? 'Отключена' : sub.active ? 'Действует' : 'Истекла'} ·
                       до {adminDate(sub.expires_at)}
@@ -402,16 +407,7 @@ export default function ArcUserProfile() {
                     </h3>
                     <p className="mt-1 text-xs text-dark-400">
                       {adminDate(payment.paid_at)} ·{' '}
-                      {(
-                        {
-                          yookassa_qr: 'СБП',
-                          yookassa_card: 'Карта',
-                          balance: 'С баланса',
-                          crypto: 'Криптовалюта',
-                          stars: 'Telegram Stars',
-                          trial: 'Триал',
-                        } as Record<string, string>
-                      )[payment.payment_type] || payment.payment_type}
+                      <MethodMark method={payment.payment_type} />
                     </p>
                   </div>
                   <div className="sm:text-right">

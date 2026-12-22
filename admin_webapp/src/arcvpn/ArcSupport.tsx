@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { SectionHeading } from '@/components/admin/SectionHeading';
 import { access, getJson } from './api';
@@ -22,7 +22,8 @@ export default function ArcSupport() {
   const navigate = useNavigate();
   const { ticketId } = useParams();
   const id = Number(ticketId) || null;
-  const [status, setStatus] = useState(''),
+  const [params] = useSearchParams();
+  const [status, setStatus] = useState(params.get('status') === 'waiting' ? 'waiting' : ''),
     [order, setOrder] = useState('waiting'),
     [search, setSearch] = useState(''),
     [cursor, setCursor] = useState(0),
@@ -100,10 +101,15 @@ export default function ArcSupport() {
     <div className="admin-support min-w-0 space-y-5 pb-12">
       <SectionHeading
         title="Тикеты"
-        description="Переписка пользователей, ответы ИИ и работа менеджера"
+        description={listing.data ? `В очереди · ${listing.data.total} обращений` : 'Очередь поддержки'}
         backLabel="Вернуться в админку"
-        onBack={() => navigate('/admin')}
+        onBack={() => navigate(id ? '/admin/tickets' : '/admin')}
       />
+      <div className={id ? 'hidden lg:block' : ''}>
+      <div className="ops-segment ops-ticket-status" role="group" aria-label="Быстрые фильтры">
+        {[['', 'Все'], ['waiting', 'Ждут ответа'], ['handoff', 'Нужен менеджер'], ['unread', 'Новые']].map(([key, text]) =>
+          <button type="button" key={key} aria-pressed={status === key} onClick={() => { setStatus(key); setCursor(0); }}>{text}</button>)}
+      </div>
       <div className="admin-support-filters flex flex-wrap gap-2">
         <input
           aria-label="Поиск обращений"
@@ -111,7 +117,7 @@ export default function ArcSupport() {
           placeholder="Имя, @username или Telegram ID"
           value={search}
           onChange={(e) => {
-            setSearch(e.target.value);
+            setSearch(e.target.value.replace(/^@/, ''));
             setCursor(0);
           }}
         />
@@ -149,11 +155,13 @@ export default function ArcSupport() {
           <option value="created">Новые обращения сначала</option>
         </select>
       </div>
+      <details className="ops-help"><summary>Как считается ожидание</summary>
       <p className="text-xs text-dark-400">
         Ожидание считается от первого сообщения без ответа. Для переданных менеджеру обращений ответ
         ИИ не завершает ожидание. Список обновляется автоматически.
       </p>
-      <div className="grid min-w-0 gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
+      </details></div>
+      <div className="ops-inbox grid min-w-0 gap-4 lg:grid-cols-[minmax(320px,34%)_minmax(0,1fr)]">
         <section
           className={`${id ? 'hidden lg:block' : ''} min-w-0 overflow-hidden rounded-xl border border-dark-700 bg-dark-900/50`}
           aria-label="Список обращений"
@@ -186,7 +194,7 @@ export default function ArcSupport() {
                 </b>
                 {row.unread > 0 && (
                   <span className="rounded bg-accent-500/20 px-2 py-1 text-xs text-accent-300">
-                    {row.unread} новых
+                    Новые · {row.unread}
                   </span>
                 )}
               </div>
@@ -251,13 +259,16 @@ export default function ArcSupport() {
           aria-label="Диалог поддержки"
         >
           {!id && (
-            <p className="py-12 text-center text-sm text-dark-400">Выберите обращение из списка.</p>
+            <div className="ops-next">
+              <h2>{rows.length ? 'Следующее обращение' : listing.isLoading ? 'Загрузка…' : listing.isError ? 'Очередь недоступна' : 'Обращений нет'}</h2>
+              {rows.length > 0 && <>
+                <strong>{rows[0].first_name || rows[0].username || 'Пользователь'}</strong>
+                {rows[0].waiting_since && <p>Ждёт ответа · {waitingDuration(rows[0].waiting_since)}</p>}
+                <Link className="ops-primary" to={'/admin/tickets/' + rows[0].id}>Открыть диалог</Link>
+              </>}
+            </div>
           )}
-          {id && (
-            <Link to="/admin/tickets" className="mb-4 block text-sm text-accent-400 lg:hidden">
-              ← Все обращения
-            </Link>
-          )}
+
           {detail.isLoading && id && (
             <p role="status" className="p-4 text-dark-400">
               Загружаем переписку…
@@ -325,6 +336,7 @@ export default function ArcSupport() {
               >
                 {detail.data!.messages.map((message: Record<string, any>) => (
                   <article
+                    data-author={message.sender === 'user' ? 'user' : message.is_ai ? 'ai' : 'manager'}
                     key={message.id}
                     className={`max-w-full rounded-lg border p-3 ${message.sender === 'user' ? 'border-dark-700 bg-dark-800/40' : message.is_ai ? 'border-dark-700 bg-dark-950/30' : 'border-accent-500/25 bg-accent-500/5'}`}
                   >
@@ -381,11 +393,11 @@ export default function ArcSupport() {
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                   <p className="text-xs text-dark-400">
                     {canReply
-                      ? 'Ответ сохраняется в кабинете; для Telegram-аккаунта отправляется уведомление.'
+                      ? 'Ответ появится в кабинете. Пользователь Telegram получит уведомление.'
                       : 'Для вашей роли доступны только чтение и просмотр.'}
                   </p>
                   <button
-                    className={`${control} border-accent-500 text-accent-300`}
+                    className="ops-primary"
                     disabled={
                       !canReply || !draft.trim() || reply.isPending || thread.status === 'closed'
                     }

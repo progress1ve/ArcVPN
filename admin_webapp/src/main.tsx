@@ -4,6 +4,7 @@ import { installEncodingSurrogateGuard } from './utils/installEncodingSurrogateG
 import { i18nReady } from './i18n';
 import './styles/globals.css';
 import './styles/admin.css';
+import './styles/workspace.css';
 import Root from './arcvpn/ArcAdminRoot';
 
 installEncodingSurrogateGuard();

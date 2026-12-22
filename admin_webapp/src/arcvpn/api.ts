@@ -336,6 +336,7 @@ export const access = (): Promise<Json> =>
     : getJson('/api/admin/access');
 export const login = (password: string): Promise<Json> =>
   getJson('/api/admin/login', { method: 'POST', body: JSON.stringify({ password }) });
+export function resetOverview() { overviewCache = null; }
 export function getOverview(): Promise<Json> {
   if (!overviewCache || Date.now() - overviewCachedAt >= OVERVIEW_CACHE_MS) {
     overviewCachedAt = Date.now();
@@ -381,9 +382,10 @@ export async function getUsers(params: Record<string, unknown> = {}): Promise<Js
     cursor: String(params.offset || 0),
     limit: String(params.limit || 20),
   });
+  if (params.totals) query.set('totals', '1');
   if (params.search) query.set('q', String(params.search));
   if (String(params.status || '').startsWith('dormant_') || params.status === 'never_online') query.set('sort', 'oldest_activity');
-  if (['active', 'inactive', 'online', 'dormant_7', 'dormant_30', 'dormant_90', 'never_online'].includes(String(params.status || ''))) {
+  if (['friend', 'trial', 'active', 'inactive', 'online', 'dormant_7', 'dormant_30', 'dormant_90', 'never_online'].includes(String(params.status || ''))) {
     query.set('status', String(params.status));
   }
   const sortMap: Record<string, string> = {
@@ -513,13 +515,13 @@ export function userListItem(row: Json): Json {
     first_name: row.first_name || null,
     last_name: null,
     full_name: row.first_name || row.username || 'Без имени',
-    status: 'active',
+    status: row.blocked ? 'blocked' : 'active',
     balance_kopeks: 0,
     balance_rubles: 0,
     created_at: row.created_at,
     last_activity: row.last_online_at || null,
     has_subscription: Boolean(row.expires_at),
-    subscription_status: isTrial ? 'trial' : active ? 'active' : 'expired',
+    subscription_status: row.account_friend ? 'friend' : isTrial ? 'trial' : active ? 'active' : 'expired',
     friend_subscription_id: row.friend_subscription_id ?? null,
     subscription_is_trial: isTrial,
     subscription_end_date: row.expires_at || null,
@@ -527,7 +529,7 @@ export function userListItem(row: Json): Json {
     tariff_name: null,
     traffic_used_gb: asGb(row.main_used_bytes),
     traffic_limit_gb: 0,
-    device_limit: 2,
+    device_limit: row.device_limit ?? null,
     days_remaining:
       active && row.expires_at
         ? Math.max(0, Math.ceil((new Date(row.expires_at).getTime() - Date.now()) / 86400000))
@@ -586,7 +588,8 @@ export function dashboardStats(data: Json): Json {
       total,
       active,
       trial,
-      paid: Number(data.subscriptions?.paid ?? Math.max(0, active - trial)),
+      friends: Number(data.subscriptions?.friends ?? 0),
+      paid: Number(data.subscriptions?.paid ?? Math.max(0, active - trial - Number(data.subscriptions?.friends ?? 0))),
       first_paid_today: Number(data.subscriptions?.first_paid_today ?? 0),
       expired: Number(data.subscriptions?.expired || Math.max(0, total - active)),
       purchased_today: Number(data.business?.payments?.day?.orders || 0),
@@ -835,18 +838,18 @@ export async function syncStatus(telegramId: number): Promise<Json> {
   };
 }
 export async function usersStats(): Promise<Json> {
-  const [overview, listing] = await Promise.all([getOverview(), getUsers({ limit: 100 })]);
+  const [overview, listing] = await Promise.all([getOverview(), getUsers({ limit: 10, totals: true })]);
   return {
     total_users: Number(listing.total || 0),
-    active_users: listing.users.filter((u: Json) => u.active).length,
-    blocked_users: 0,
+    active_users: listing.totals?.active ?? null,
+    blocked_users: listing.totals?.blocked ?? null,
     deleted_users: 0,
     new_today: Number(overview.users?.day || 0),
     new_week: Number(overview.users?.week || 0),
     new_month: Number(overview.users?.month || 0),
     users_with_subscription: Number(overview.subscriptions?.total || 0),
     users_with_active_subscription: Number(overview.subscriptions?.active || 0),
-    users_with_trial: 0,
+    users_with_trial: overview.subscriptions?.trial ?? null,
     users_with_expired_subscription: Number(overview.subscriptions?.expired || 0),
     total_balance_kopeks: 0,
     total_balance_rubles: 0,

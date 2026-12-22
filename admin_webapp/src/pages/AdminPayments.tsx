@@ -1,603 +1,131 @@
-import {SectionHeading} from '@/components/admin/SectionHeading';
-import { useState, useEffect } from 'react';
-import { useLocation, useNavigate } from 'react-router';
+import { useEffect, useState } from 'react';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
+import { useQuery } from '@tanstack/react-query';
+import { ArrowClockwise24Regular, Search24Regular } from '@fluentui/react-icons';
+import { SectionHeading } from '@/components/admin/SectionHeading';
 import { backTo } from '@/components/admin';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useTranslation } from 'react-i18next';
-import { adminPaymentsApi, type SearchStats } from '../api/adminPayments';
-import { DateField } from '../components/DateField';
-import { useCurrency } from '../hooks/useCurrency';
-import type { PendingPayment, PaginatedResponse } from '../types';
-import { usePlatform } from '../platform/hooks/usePlatform';
-import { StatCard } from '@/components/stats';
-import {
-  SearchIcon,
-  CalendarIcon,
-  RefreshIcon,
-  CheckCircleIcon,
-  ChartBarIcon,
-  ClockIcon,
-  XCircleIcon,
-} from '@/components/icons';
+import { adminModuleJson } from '@/arcvpn/api';
+import { adminDateParts, rubles } from '@/arcvpn/profileFormat';
+import { MethodMark, methodName } from '@/arcvpn/MethodMark';
+import { WeekSummary, type WeekData } from '@/arcvpn/WeekSummary';
 
-interface StatusBadgeProps {
-  status: string;
-}
+type Payment = {
+  id: number; order_id: string; payment_type: string; status: string; tariff_name: string;
+  amount_rub: number; amount_stars: number; amount_cents: number; telegram_id: number;
+  first_name?: string; username?: string; paid_at?: string; paid_at_iso?: string;
+};
+type Registry = WeekData & { items: Payment[]; pages: number; total: number; methods: string[] };
+const states = { all: 'Все', successful: 'Оплачено', waiting: 'В ожидании', closed: 'Не прошли' };
+const labels: Record<string, string> = {
+  paid: 'Оплачено', succeeded: 'Оплачено', pending: 'Ожидание', waiting: 'Ожидание',
+  waiting_for_capture: 'Подтверждение', processing: 'В обработке', cancelled: 'Отменено',
+  canceled: 'Отменено', failed: 'Ошибка', expired: 'Истекло', refunded: 'Возврат',
+};
 
-function StatusBadge({ status }: StatusBadgeProps) {
-  const styles: Record<string, string> = {
-    paid: 'bg-success-500/20 text-success-400',
-    pending: 'bg-warning-500/20 text-warning-400',
-    cancelled: 'bg-error-500/20 text-error-400',
-  };
-
-  const normalized = status.toLowerCase();
-  const match = Object.keys(styles).find((key) => normalized.includes(key));
-
-  return (
-    <span
-      className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${match ? styles[match] : 'bg-dark-700/50 text-dark-300'}`}
-    >
-      {status}
-    </span>
-  );
+function paymentAmount(row: Payment) {
+  if (row.payment_type === 'stars') return row.amount_stars + ' Stars';
+  if (row.payment_type === 'crypto' && !row.amount_rub) return (row.amount_cents / 100).toFixed(2) + ' USD';
+  return rubles(row.amount_rub);
 }
 
 export default function AdminPayments() {
-  const { t } = useTranslation();
   const navigate = useNavigate();
   const location = useLocation();
-  const queryClient = useQueryClient();
-  const { formatAmount, currencySymbol } = useCurrency();
-  const { capabilities } = usePlatform();
-
-  const [searchInput, setSearchInput] = useState('');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<string>('all');
-  const [periodFilter, setPeriodFilter] = useState<string>('24h');
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
-  const [showDateRange, setShowDateRange] = useState(false);
-  const [methodFilter, setMethodFilter] = useState<string>('');
-  const [page, setPage] = useState(1);
-  const [checkingPaymentId, setCheckingPaymentId] = useState<string | null>(null);
-
-  // Debounce search input (300ms)
+  const [params, setParams] = useSearchParams();
+  const text = params.get('search') || '';
+  const [search, setSearch] = useState(text);
+  const status = params.get('status') || 'all';
+  const period = params.get('period') || 'week';
+  const page = Math.max(1, Number(params.get('page')) || 1);
+  const method = params.get('method') || '';
+  const from = params.get('date_from') || '';
+  const to = params.get('date_to') || '';
+  const invalid = period === 'custom' && !!from && !!to && from > to;
+  function change(fields: Record<string, string>) {
+    setParams((old) => {
+      const next = new URLSearchParams(old);
+      next.delete('page');
+      for (const [k,v] of Object.entries(fields)) v ? next.set(k,v) : next.delete(k);
+      return next;
+    }, { replace: true });
+  }
+  useEffect(() => { setSearch(text); }, [text]);
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setSearchQuery(searchInput);
-      setPage(1);
-    }, 300);
+    if (search.trim() === text) return;
+    const timer = setTimeout(() => change({ search: search.trim() }), 300);
     return () => clearTimeout(timer);
-  }, [searchInput]);
-
-  // Reset page on filter changes
-  useEffect(() => {
-    setPage(1);
-  }, [statusFilter, periodFilter, methodFilter, dateFrom, dateTo]);
-
-  // Auto-refresh only when filters are at defaults and no search
-  const isDefaultFilters =
-    !searchQuery && statusFilter === 'all' && periodFilter === '24h' && !methodFilter;
-
-  // Shared query params
-  const queryParams = {
-    search: searchQuery || undefined,
-    status_filter: statusFilter,
-    method_filter: methodFilter || undefined,
-    period: periodFilter === 'custom' ? undefined : periodFilter,
-    date_from: periodFilter === 'custom' && dateFrom ? dateFrom : undefined,
-    date_to: periodFilter === 'custom' && dateTo ? dateTo : undefined,
-  };
-
-  // Fetch payments
-  const {
-    data: payments,
-    isLoading,
-    isError,
-    refetch,
-  } = useQuery<PaginatedResponse<PendingPayment>>({
-    queryKey: ['admin-payments-search', queryParams, page],
-    queryFn: () =>
-      adminPaymentsApi.searchPayments({
-        ...queryParams,
-        page,
-        per_page: 20,
-      }),
-    refetchInterval: isDefaultFilters ? 30000 : false,
+  }, [search, text]);
+  const query = new URLSearchParams({ status, period, page: String(page), per_page: '25' });
+  if (text) query.set('search', text);
+  if (method) query.set('method', method);
+  if (from) query.set('date_from', from);
+  if (to) query.set('date_to', to);
+  const listing = useQuery({
+    queryKey: ['ops-payments', query.toString()],
+    queryFn: () => adminModuleJson('/api/admin/payments?' + query, {
+      items: [], methods: [], total: 0, pages: 0, weekly: [], daily: [],
+    }) as Promise<Registry>,
+    enabled: !invalid, refetchInterval: 60000,
   });
-
-  // Fetch stats
-  const { data: stats } = useQuery<SearchStats>({
-    queryKey: ['admin-payments-search-stats', queryParams],
-    queryFn: () => adminPaymentsApi.getSearchStats(queryParams),
-    refetchInterval: isDefaultFilters ? 30000 : false,
-  });
-
-  // Check payment mutation
-  const checkPaymentMutation = useMutation({
-    mutationFn: ({ method, paymentId }: { method: string; paymentId: number }) =>
-      adminPaymentsApi.checkPaymentStatus(method, paymentId),
-    onSuccess: async () => {
-      await refetch();
-      queryClient.invalidateQueries({ queryKey: ['admin-payments-search-stats'] });
-    },
-    onSettled: () => {
-      setCheckingPaymentId(null);
-    },
-  });
-
-  const handleCheckPayment = (payment: PendingPayment) => {
-    setCheckingPaymentId(`${payment.method}_${payment.id}`);
-    checkPaymentMutation.mutate({ method: payment.method, paymentId: payment.id });
-  };
-
-  const handleResetSearch = () => {
-    setSearchInput('');
-    setSearchQuery('');
-    setPage(1);
-  };
-
-  const handleStatusCardClick = (status: string) => {
-    setStatusFilter(statusFilter === status ? 'all' : status);
-  };
-
-  const handlePeriodChange = (period: string) => {
-    if (period === 'custom') {
-      setPeriodFilter('custom');
-      setShowDateRange(true);
-    } else {
-      setPeriodFilter(period);
-      setShowDateRange(false);
-    }
-  };
-
-  // Get unique methods from stats for filter dropdown
-  const methodOptions = stats?.by_method ? Object.keys(stats.by_method) : [];
-
-  // Period filter options
-  const periodOptions = [
-    { value: '24h', label: t('admin.payments.period24h') },
-    { value: '7d', label: t('admin.payments.period7d') },
-    { value: '30d', label: t('admin.payments.period30d') },
-    { value: 'all', label: t('admin.payments.periodAll') },
-  ];
-
-  // Status filter options
-  const statusOptions = [
-    { value: 'all', label: t('admin.payments.statusAll') },
-    { value: 'pending', label: t('admin.payments.statusPending') },
-    { value: 'paid', label: t('admin.payments.statusPaid') },
-    { value: 'cancelled', label: t('admin.payments.statusCancelled') },
-  ];
-
-  return (
-    <div className="animate-fade-in space-y-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <SectionHeading title={t('admin.payments.title')} description={t('admin.payments.description')} onBack={capabilities.hasBackButton?undefined:()=>navigate('/admin')}/>
-        <button onClick={() => refetch()} className="admin-refresh" aria-label={t('common.refresh')}>
-          <RefreshIcon className="h-4 w-4" />
-          <span>{t('common.refresh')}</span>
-        </button>
-      </div>
-
-      {/* Search bar */}
-      <div>
-        <div className="relative">
-          <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-dark-500">
-            <SearchIcon />
-          </div>
-          <input
-            type="text"
-            value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
-            placeholder={t('admin.payments.searchPlaceholder')}
-            className="w-full rounded-xl border border-dark-700 bg-dark-800 py-3 pl-10 pr-4 text-dark-100 placeholder-dark-500 transition-colors focus:border-accent-500 focus:outline-none focus:ring-1 focus:ring-accent-500"
-          />
-        </div>
-        <p className="mt-1.5 text-xs text-dark-500">{t('admin.payments.searchHint')}</p>
-      </div>
-
-      {/* Search result banner */}
-      {searchQuery && (
-        <div className="flex items-center justify-between rounded-xl border border-accent-500/30 bg-accent-500/10 px-4 py-3">
-          <span className="text-sm text-accent-300">
-            {t('admin.payments.searchResults', {
-              query: searchQuery,
-              count: payments?.total ?? 0,
-            })}
-          </span>
-          <button
-            onClick={handleResetSearch}
-            className="ml-3 rounded-lg px-3 py-1 text-sm text-accent-400 transition-colors hover:bg-accent-500/20"
-          >
-            {t('admin.payments.resetSearch')}
-          </button>
-        </div>
-      )}
-
-      {/* Filters row */}
-      <div className="space-y-3">
-        {/* Status filter pills */}
-        <div className="flex flex-wrap items-center gap-2">
-          {statusOptions.map((option) => (
-            <button
-              key={option.value}
-              onClick={() => setStatusFilter(option.value)}
-              aria-pressed={statusFilter === option.value}
-              className={`admin-filter rounded-lg px-3 py-1.5 text-sm transition-all ${
-                statusFilter === option.value
-                  ? 'bg-accent-500 text-on-accent'
-                  : 'bg-dark-800 text-dark-300 hover:bg-dark-700'
-              }`}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Period filter pills + Method filter */}
-        <div className="flex flex-wrap items-center gap-2">
-          {periodOptions.map((option) => (
-            <button
-              key={option.value}
-              onClick={() => handlePeriodChange(option.value)}
-              aria-pressed={periodFilter === option.value}
-              className={`admin-filter rounded-lg px-3 py-1.5 text-sm transition-all ${
-                periodFilter === option.value
-                  ? 'bg-accent-500 text-on-accent'
-                  : 'bg-dark-800 text-dark-300 hover:bg-dark-700'
-              }`}
-            >
-              {option.label}
-            </button>
-          ))}
-          <button
-            onClick={() => handlePeriodChange('custom')}
-            aria-pressed={periodFilter === 'custom'}
-            className={`admin-filter flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm transition-all ${
-              periodFilter === 'custom'
-                ? 'bg-accent-500 text-on-accent'
-                : 'bg-dark-800 text-dark-300 hover:bg-dark-700'
-            }`}
-          >
-            <CalendarIcon className="h-4 w-4" />
-            {t('admin.payments.periodCustom')}
-          </button>
-
-          {/* Method filter dropdown */}
-          {methodOptions.length > 0 && (
-            <select
-              value={methodFilter}
-              onChange={(e) => setMethodFilter(e.target.value)}
-              className="rounded-lg border border-dark-700 bg-dark-800 px-3 py-1.5 text-sm text-dark-300 transition-colors focus:border-accent-500 focus:outline-none"
-            >
-              <option value="">{t('admin.payments.allMethods')}</option>
-              {methodOptions.map((method) => (
-                <option key={method} value={method}>
-                  {method}
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
-      </div>
-
-      {/* Date range panel */}
-      {showDateRange && (
-        <div className="flex flex-wrap items-end gap-3 rounded-xl border border-accent-500/30 bg-accent-500/5 p-4">
-          <div className="flex-1">
-            <label className="mb-1 block text-xs text-dark-400">
-              {t('admin.payments.dateFrom')}
-            </label>
-            <DateField
-              value={dateFrom}
-              max={dateTo}
-              onChange={setDateFrom}
-              className="flex w-full items-center gap-2 rounded-lg border border-dark-700 bg-dark-800 px-3 py-2 text-sm text-dark-100 transition-colors hover:border-accent-500"
-            />
-          </div>
-          <div className="flex-1">
-            <label className="mb-1 block text-xs text-dark-400">{t('admin.payments.dateTo')}</label>
-            <DateField
-              value={dateTo}
-              min={dateFrom}
-              onChange={setDateTo}
-              className="flex w-full items-center gap-2 rounded-lg border border-dark-700 bg-dark-800 px-3 py-2 text-sm text-dark-100 transition-colors hover:border-accent-500"
-            />
-          </div>
-          <button onClick={() => refetch()} className="btn-primary px-4 py-2 text-sm">
-            {t('admin.payments.applyDate')}
-          </button>
-        </div>
-      )}
-
-      {/* Stats cards */}
-      {stats && (
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <button
-            type="button"
-            onClick={() => handleStatusCardClick('all')}
-            className={`rounded-xl text-left transition-all ${
-              statusFilter === 'all' ? 'ring-2 ring-accent-500' : ''
-            }`}
-          >
-            <StatCard
-              label={t('admin.payments.totalCount')}
-              value={stats.total}
-              icon={<ChartBarIcon className="h-5 w-5" />}
-              tone="accent"
-            />
-          </button>
-          <button
-            type="button"
-            onClick={() => handleStatusCardClick('pending')}
-            className={`rounded-xl text-left transition-all ${
-              statusFilter === 'pending' ? 'ring-2 ring-warning-500' : ''
-            }`}
-          >
-            <StatCard
-              label={t('admin.payments.pendingCount')}
-              value={stats.pending}
-              icon={<ClockIcon className="h-5 w-5" />}
-              tone="warning"
-            />
-          </button>
-          <button
-            type="button"
-            onClick={() => handleStatusCardClick('paid')}
-            className={`rounded-xl text-left transition-all ${
-              statusFilter === 'paid' ? 'ring-2 ring-success-500' : ''
-            }`}
-          >
-            <StatCard
-              label={t('admin.payments.paidCount')}
-              value={stats.paid}
-              icon={<CheckCircleIcon className="h-5 w-5" />}
-              tone="success"
-            />
-          </button>
-          <button
-            type="button"
-            onClick={() => handleStatusCardClick('cancelled')}
-            className={`rounded-xl text-left transition-all ${
-              statusFilter === 'cancelled' ? 'ring-2 ring-error-500' : ''
-            }`}
-          >
-            <StatCard
-              label={t('admin.payments.cancelledCount')}
-              value={stats.cancelled}
-              icon={<XCircleIcon className="h-5 w-5" />}
-              tone="error"
-            />
-          </button>
-        </div>
-      )}
-
-      {/* Payments list */}
-      <div className="card">
-        {isError ? (
-          <div className="py-12 text-center">
-            <div className="text-dark-400">{t('common.error')}</div>
-            <button onClick={() => refetch()} className="btn-secondary mt-3">
-              {t('common.retry')}
-            </button>
-          </div>
-        ) : isLoading ? (
-          <div className="flex items-center justify-center py-12">
-            <div className="h-8 w-8 animate-spin rounded-full border-2 border-accent-500 border-t-transparent" />
-          </div>
-        ) : payments?.items && payments.items.length > 0 ? (
-          <div className="space-y-3">
-            {payments.items.map((payment) => {
-              const paymentKey = `${payment.method}_${payment.id}`;
-              const isChecking = checkingPaymentId === paymentKey;
-              const isCancelled = payment.status.toLowerCase().includes('cancel');
-
-              return (
-                <div
-                  key={paymentKey}
-                  className="rounded-xl border border-dark-700/30 bg-dark-800/30 p-4"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-4">
-                    <div className="min-w-0 flex-1">
-                      {/* Status badge + method */}
-                      <div className="mb-2 flex flex-wrap items-center gap-2">
-                        <StatusBadge status={payment.status_text} />
-                        <span className="font-semibold text-dark-100">
-                          {payment.method_display}
-                        </span>
-                        {payment.is_paid && (
-                          <span className="rounded-full bg-success-500/20 px-2 py-0.5 text-xs font-medium text-success-400">
-                            {t('admin.payments.paid')}
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Amount */}
-                      <div
-                        className={`text-lg font-semibold ${
-                          isCancelled ? 'text-dark-500 line-through opacity-60' : 'text-dark-50'
-                        }`}
-                      >
-                        {formatAmount(payment.amount_rubles)} {currencySymbol}
-                      </div>
-
-                      {/* Invoice ID */}
-                      <div className="mt-1 text-sm text-dark-400">
-                        <code className="font-mono text-accent-400">{payment.identifier}</code>
-                      </div>
-
-                      {/* User info */}
-                      {(payment.user_username ||
-                        payment.user_telegram_id ||
-                        payment.user_email) && (
-                        <div className="mt-2 text-sm text-dark-400">
-                          <span className="text-dark-500">{t('admin.payments.user')}:</span>{' '}
-                          {payment.user_telegram_id ? (
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                navigate(`/admin/users/${payment.user_telegram_id}`, backTo(location));
-                              }}
-                              className="inline-flex items-center gap-1 transition-colors hover:underline"
-                            >
-                              {payment.user_username && (
-                                <span className="text-accent-400">@{payment.user_username}</span>
-                              )}
-                              {payment.user_username &&
-                                (payment.user_telegram_id || payment.user_email) && (
-                                  <span className="text-dark-500"> &middot; </span>
-                                )}
-                              {payment.user_telegram_id && (
-                                <span className="text-accent-300">
-                                  TG: {payment.user_telegram_id}
-                                </span>
-                              )}
-                              {!payment.user_telegram_id && payment.user_email && (
-                                <span className="text-accent-300">{payment.user_email}</span>
-                              )}
-                            </button>
-                          ) : (
-                            <>
-                              {payment.user_username && (
-                                <span className="text-dark-200">@{payment.user_username}</span>
-                              )}
-                              {payment.user_username &&
-                                (payment.user_telegram_id || payment.user_email) && (
-                                  <span className="text-dark-500"> &middot; </span>
-                                )}
-                              {payment.user_telegram_id && (
-                                <span className="text-dark-300">
-                                  TG: {payment.user_telegram_id}
-                                </span>
-                              )}
-                              {!payment.user_telegram_id && payment.user_email && (
-                                <span className="text-dark-300">{payment.user_email}</span>
-                              )}
-                            </>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Timestamp */}
-                      <div className="mt-1 text-xs text-dark-500">
-                        {payment.created_at ? new Date(payment.created_at).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' }) : '—'}
-                      </div>
-                    </div>
-
-                    {/* Action buttons */}
-                    <div className="flex flex-col gap-2">
-                      {payment.payment_url && (
-                        <a
-                          href={payment.payment_url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="btn-secondary px-3 py-1.5 text-xs"
-                        >
-                          {t('admin.payments.openLink')}
-                        </a>
-                      )}
-                      {payment.is_checkable && (
-                        <button
-                          onClick={() => handleCheckPayment(payment)}
-                          disabled={isChecking}
-                          className="btn-primary px-3 py-1.5 text-xs"
-                        >
-                          {isChecking ? (
-                            <span className="flex items-center gap-1">
-                              <svg className="h-3 w-3 animate-spin" viewBox="0 0 24 24" fill="none">
-                                <circle
-                                  className="opacity-25"
-                                  cx="12"
-                                  cy="12"
-                                  r="10"
-                                  stroke="currentColor"
-                                  strokeWidth="4"
-                                />
-                                <path
-                                  className="opacity-75"
-                                  fill="currentColor"
-                                  d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
-                                />
-                              </svg>
-                              {t('admin.payments.checking')}
-                            </span>
-                          ) : (
-                            t('admin.payments.checkStatus')
-                          )}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Show result after check */}
-                  {checkPaymentMutation.isSuccess &&
-                    checkPaymentMutation.variables?.paymentId === payment.id &&
-                    checkPaymentMutation.variables?.method === payment.method && (
-                      <div
-                        className={`mt-3 rounded-lg p-2 text-sm ${
-                          checkPaymentMutation.data?.status_changed
-                            ? 'border border-success-500/30 bg-success-500/10 text-success-400'
-                            : 'bg-dark-700/30 text-dark-400'
-                        }`}
-                      >
-                        {checkPaymentMutation.data?.message}
-                      </div>
-                    )}
-                  {checkPaymentMutation.isError &&
-                    checkPaymentMutation.variables?.paymentId === payment.id &&
-                    checkPaymentMutation.variables?.method === payment.method && (
-                      <div className="mt-3 rounded-lg border border-error-500/30 bg-error-500/10 p-2 text-sm text-error-400">
-                        {t('admin.payments.checkError')}
-                      </div>
-                    )}
-                </div>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="py-12 text-center">
-            <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-dark-800">
-              <CheckCircleIcon className="h-8 w-8 text-dark-500" />
-            </div>
-            <div className="text-dark-400">{t('admin.payments.noPayments')}</div>
-          </div>
-        )}
-
-        {/* Pagination */}
-        {payments && payments.pages > 1 && (
-          <div className="mt-4 flex flex-wrap items-center gap-3 text-sm text-dark-500">
-            <button
-              type="button"
-              onClick={() => setPage((prev) => Math.max(1, prev - 1))}
-              disabled={payments.page <= 1}
-              className={`btn-secondary min-w-[100px] flex-1 text-xs sm:flex-none sm:text-sm ${
-                payments.page <= 1 ? 'cursor-not-allowed opacity-50' : ''
-              }`}
-            >
-              {t('admin.payments.prev')}
-            </button>
-            <div className="flex-1 text-center">
-              {t('balance.page', {
-                current: payments.page,
-                total: payments.pages,
-              })}
-            </div>
-            <button
-              type="button"
-              onClick={() => setPage((prev) => Math.min(payments.pages, prev + 1))}
-              disabled={payments.page >= payments.pages}
-              className={`btn-secondary min-w-[100px] flex-1 text-xs sm:flex-none sm:text-sm ${
-                payments.page >= payments.pages ? 'cursor-not-allowed opacity-50' : ''
-              }`}
-            >
-              {t('admin.payments.next')}
-            </button>
-          </div>
-        )}
-      </div>
+  const result = listing.data;
+  return <div className="ops-payments">
+    <div className="ops-heading">
+      <SectionHeading title="Платежи" description="История операций · МСК" onBack={() => navigate('/admin')} />
+      <button type="button" className="ops-refresh" aria-label="Обновить платежи" disabled={listing.isFetching || invalid}
+        onClick={() => listing.refetch()}><ArrowClockwise24Regular /><span>Обновить</span></button>
     </div>
-  );
+    <WeekSummary data={result} />
+    <div className="ops-filters">
+      <label className="ops-search"><Search24Regular />
+        <input type="search" aria-label="Поиск платежей" value={search} maxLength={100}
+          placeholder="Заказ, ID, @имя или почта" onChange={(e) => setSearch(e.target.value.replace(/^@/, ''))} />
+      </label>
+      <select aria-label="Период" value={period} onChange={(e) => change({ period: e.target.value, date_from: '', date_to: '' })}>
+        <option value="24h">За 24 часа</option><option value="week">За 7 дней</option>
+        <option value="30d">За 30 дней</option><option value="all">Всё время</option><option value="custom">Выбрать даты</option>
+      </select>
+      <select aria-label="Способ оплаты" value={method} onChange={(e) => change({ method: e.target.value })}>
+        <option value="">Все способы</option>
+        {Array.from(new Set([...(result?.methods || []), method])).filter(Boolean).map((m) =>
+          <option value={m} key={m}>{methodName(m)}</option>)}
+      </select>
+      {period === 'custom' && <div className="ops-dates">
+        <label>С<input type="date" value={from} max={to} onChange={(e) => change({ date_from: e.target.value })} /></label>
+        <label>По<input type="date" value={to} min={from} onChange={(e) => change({ date_to: e.target.value })} /></label>
+      </div>}
+      <div className="ops-segment" role="group" aria-label="Статус платежа">
+        {Object.entries(states).map(([key, title]) =>
+          <button type="button" key={key} aria-pressed={status === key} onClick={() => change({ status: key })}>{title}</button>)}
+      </div>
+      {(status !== 'all' || method || period !== 'week' || text) &&
+        <button className="ops-reset" type="button" onClick={() => { setSearch(''); setParams({}); }}>Сбросить</button>}
+    </div>
+    {invalid ? <p role="alert">Конец периода раньше начала.</p> : listing.isError
+      ? <p role="alert">Не удалось загрузить платежи. Обновите список.</p>
+      : !result ? <p role="status">Загружаем платежи…</p> : <>
+        <div className="ops-results" role="status">Операций · {result.total}</div>
+        <div className="ops-ledger" key={query.toString()}>
+          {result.items.map((row) => {
+            const stamp = adminDateParts(row.paid_at_iso || row.paid_at);
+            const buyer = row.username ? '@' + row.username : row.first_name || String(row.telegram_id);
+            return <article className="ops-payment" key={row.id}>
+              <div>{row.telegram_id ? <Link to={'/admin/users/' + row.telegram_id} {...backTo(location)}>{buyer}</Link> : buyer}
+                <small>{row.order_id} · {stamp ? stamp.date + ' в ' + stamp.time : 'Без даты'}</small>
+              </div>
+              <span className="ops-product">{row.tariff_name || 'Покупка'}</span>
+              <MethodMark method={row.payment_type} />
+              <div className="ops-amount"><strong>{paymentAmount(row)}</strong>
+                <small data-state={row.status}>{labels[row.status] || row.status}</small>
+              </div>
+            </article>;
+          })}
+          {!result.items.length && <p className="ops-empty">По этим условиям платежей нет.</p>}
+        </div>
+        {(page > 1 || result.pages > 1) && <div className="ops-pager">
+          <button disabled={page <= 1} onClick={() => change({ page: String(page - 1) })}>Назад</button>
+          <span>{page} / {result.pages || 1}</span>
+          <button disabled={page >= result.pages} onClick={() => change({ page: String(page + 1) })}>Далее</button>
+        </div>}
+      </>}
+  </div>;
 }

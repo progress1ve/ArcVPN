@@ -22,8 +22,10 @@ def paid_subscriber_stats(conn, now_utc='now', *, admin_telegram_ids=()):
             SELECT 1 FROM users u
             WHERE u.id = p.user_id AND u.telegram_id IN ({placeholders})
         )"""
+    from database.account_friend_access import active_sql
+    gift = active_sql(conn, 'k.user_id', 'datetime(?1)')
     active = conn.execute(f"""SELECT COUNT(DISTINCT k.user_id) FROM vpn_keys k
-        WHERE datetime(k.expires_at)>datetime(?) {exclude_trial}
+        WHERE datetime(k.expires_at)>datetime(?) {exclude_trial} AND NOT ({gift})
           AND EXISTS(SELECT 1 FROM payments p WHERE p.user_id=k.user_id AND {PAYMENT} {exclude_admin})""",
         (now_utc, *admin_ids)).fetchone()[0]
     first = conn.execute(f"""WITH first_payment AS (

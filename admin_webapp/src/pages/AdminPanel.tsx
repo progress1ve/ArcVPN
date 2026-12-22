@@ -1,16 +1,18 @@
+import { WeekSummary } from '@/arcvpn/WeekSummary';
+import { adminModuleJson, getJson } from '@/arcvpn/api';
 import { useMemo, memo } from 'react';
 import { Link } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { usePermissionStore } from '@/store/permissions';
-import { statsApi, type SystemInfo, type DashboardStats } from '@/api/admin';
+import { statsApi, type DashboardStats } from '@/api/admin';
 import { useAnimatedNumber } from '@/hooks/useAnimatedNumber';
 import { useTelegramSDK } from '@/hooks/useTelegramSDK';
 import {
   ChartMultiple24Regular, Payment24Regular, DataTrending24Regular, ArrowTrending24Regular,
   Wallet24Regular, People24Regular, Headset24Regular, DocumentText24Regular, Send24Regular,
   PeopleTeam24Regular, Share24Regular, Server24Regular, AddCircle24Regular,
-  ChevronRight24Regular, Clock24Regular, Bot24Regular, Timer24Regular, PersonAvailable24Regular,
+  ChevronRight24Regular, Timer24Regular, PersonAvailable24Regular,
 } from '@fluentui/react-icons';
 import {
   ArrowUpIcon,
@@ -348,17 +350,6 @@ const sections: AdminSection[] = [
 
 // ─── Helpers ───
 
-function formatUptime(seconds: number): string {
-  const d = Math.floor(seconds / 86400);
-  const h = Math.floor((seconds % 86400) / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  if (d > 0) return `${d}д ${h}ч ${m}м`;
-  if (h > 0) return `${h}ч ${m}м`;
-  return `${m}м`;
-}
-
-// ─── Animated Stat Number ───
-
 function AnimatedStat({ value, suffix }: { value: number; suffix?: string }) {
   const animated = useAnimatedNumber(value);
   return (
@@ -372,30 +363,34 @@ function AnimatedStat({ value, suffix }: { value: number; suffix?: string }) {
 // ─── Stats Bar ───
 
 interface StatsBarProps {
-  systemInfo: SystemInfo | null;
+  waiting?: number;
+  buyers?: number;
   dashboardStats: DashboardStats | null;
   loading: boolean;
 }
 
-const StatsBar = memo(function StatsBar({ systemInfo, dashboardStats, loading }: StatsBarProps) {
+const StatsBar = memo(function StatsBar({ waiting, buyers, dashboardStats, loading }: StatsBarProps) {
   const { t } = useTranslation();
 
   const stats = useMemo(() => {
-    const uptime = systemInfo?.uptime_seconds ?? 0;
     const trial = dashboardStats?.subscriptions.trial;
     const paid = dashboardStats?.subscriptions.paid;
     const firstPaidToday = dashboardStats?.subscriptions.first_paid_today ?? 0;
 
     return [
       {
-        icon: <Clock24Regular />,
-        label: t('admin.panel.statsUptime'),
-        value: uptime > 0 ? formatUptime(uptime) : '—',
+        icon: <Headset24Regular />,
+        label: 'Ждут ответа',
+        numericValue: waiting,
+        value: '—',
+        href: waiting === undefined ? undefined : '/admin/tickets?status=waiting',
       },
       {
-        icon: <Bot24Regular />,
-        label: t('admin.panel.statsBot'),
-        value: systemInfo?.bot_version ?? '--',
+        icon: <Payment24Regular />,
+        label: 'Покупателей за 7 дн.',
+        numericValue: buyers,
+        value: '—',
+        href: buyers === undefined ? undefined : '/admin/payments?status=successful',
       },
       {
         icon: <PersonAvailable24Regular />,
@@ -407,6 +402,7 @@ const StatsBar = memo(function StatsBar({ systemInfo, dashboardStats, loading }:
         icon: <Timer24Regular />,
         label: t('admin.panel.statsTrials'),
         numericValue: trial,
+        href: '/admin/users?status=trial',
         value: '—',
       },
       {
@@ -416,8 +412,15 @@ const StatsBar = memo(function StatsBar({ systemInfo, dashboardStats, loading }:
         value: '—',
         delta: firstPaidToday > 0 ? `+${firstPaidToday}` : undefined,
       },
+      {
+        icon: <PeopleTeam24Regular />,
+        label: 'Друзья',
+        numericValue: dashboardStats?.subscriptions.friends,
+        href: '/admin/users?status=friend',
+        value: '—',
+      },
     ];
-  }, [systemInfo, dashboardStats, t]);
+  }, [waiting, buyers, dashboardStats, t]);
 
   return (
     <dl className="admin-metrics" aria-busy={loading}>
@@ -425,7 +428,7 @@ const StatsBar = memo(function StatsBar({ systemInfo, dashboardStats, loading }:
         <div key={stat.label} className="admin-metric">
           <dt>
             {stat.icon}
-            <span>{stat.label}</span>
+            {stat.href ? <Link to={stat.href}>{stat.label}</Link> : <span>{stat.label}</span>}
           </dt>
           <dd>
             {loading ? '…' : stat.numericValue !== undefined ? (
@@ -479,11 +482,12 @@ export default function AdminPanel() {
 
   // System info + dashboard stats — polled every 60s via React Query
   // (replaces the manual setInterval + useState + cancelled-flag pattern).
-  const systemInfoQuery = useQuery<SystemInfo>({
-    queryKey: ['admin-panel-system-info'] as const,
-    queryFn: () => statsApi.getSystemInfo(),
-    refetchInterval: 60_000,
-    refetchOnWindowFocus: false,
+  const waitingQuery = useQuery({
+    queryKey: ['ops-waiting'],
+    queryFn: () => getJson('/api/admin/support/threads?status=waiting&limit=1'),
+    enabled: hasPermission('tickets:read'),
+    refetchInterval: 30000,
+    retry: false,
   });
   const dashboardStatsQuery = useQuery<DashboardStats>({
     queryKey: ['admin-panel-dashboard-stats'] as const,
@@ -492,18 +496,28 @@ export default function AdminPanel() {
     refetchOnWindowFocus: false,
   });
 
-  const systemInfo = systemInfoQuery.data ?? null;
+  const payments = useQuery({
+    queryKey: ['ops-overview-payments'],
+    queryFn: () => adminModuleJson('/api/admin/payments?summary_only=1', {}),
+    enabled: hasPermission('payments:read'),
+    refetchInterval: 60_000,
+  });
+  const buyers = payments.data?.weekly?.find((week: { previous: number }) => !week.previous)?.buyers;
   const dashboardStats = dashboardStatsQuery.data ?? null;
   // "loading" only counts the very first fetch — once we have any data, render it.
-  const loading = systemInfoQuery.isLoading || dashboardStatsQuery.isLoading;
+  const loading = dashboardStatsQuery.isLoading;
 
   return (
     <div className="admin-hub" style={{
       paddingTop: safeTop > 0 ? safeTop : 'env(safe-area-inset-top, 0px)',
       paddingBottom: safeBottom > 0 ? safeBottom : 'env(safe-area-inset-bottom, 0px)',
     }}>
-      <h1>{t('admin.panel.title')}</h1>
-      <StatsBar systemInfo={systemInfo} dashboardStats={dashboardStats} loading={loading} />
+      <div className="ops-heading">
+        <h1>{t('admin.panel.title')}</h1>
+        {hasPermission('users:read') && <Link className="ops-primary ops-find" to="/admin/users"><People24Regular />Найти пользователя</Link>}
+      </div>
+      <WeekSummary data={payments.data} compact />
+      <StatsBar waiting={waitingQuery.data?.total} buyers={payments.data?.weekly ? buyers ?? 0 : undefined} dashboardStats={dashboardStats} loading={loading} />
       <div className="admin-sections">
         {columns.map((column, i) => (
           <div className="admin-column" key={i}>

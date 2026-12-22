@@ -6,7 +6,7 @@ def payment_amounts(row):
     kind = row.get('payment_type') or ''
     amount = Decimal(str(row.get('amount_cents') or 0))
     provider = bool(row.get('yookassa_payment_id'))
-    rub = amount / 100 if provider else amount if kind in ('yookassa', 'yookassa_qr', 'cards', 'balance') else Decimal(0)
+    rub = amount / 100 if provider or kind in ('heleket', 'cryptobot', 'yookassa_card') else amount if kind in ('yookassa', 'yookassa_qr', 'cards', 'balance') else Decimal(0)
     return {'rub': float(rub), 'usd': float(amount / 100) if kind == 'crypto' else 0,
             'stars': int(row.get('amount_stars') or 0) if kind == 'stars' else 0}
 
@@ -45,6 +45,9 @@ def profile_facts(conn, user_id, subscriptions):
                 latest_by_key.setdefault(int(target), row)
     for sub in subscriptions:
         purchase = latest_by_key.get(int(sub['id']))
+        if sub.get('is_friend'):
+            sub.update(is_trial=False, plan_kind='friend', plan_name='Друг', plan_purchase=None)
+            continue
         if not purchase and conn.execute('SELECT 1 FROM trial_entitlements WHERE vpn_key_id=?', (sub['id'],)).fetchone():
             sub['is_trial'] = True
         custom = purchase and (purchase.get('is_custom_tariff') or any(

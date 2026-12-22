@@ -106,3 +106,9 @@ def test_support_filter_paging_sender_and_actual_counts(client, detail_db):
     assert client.get('/api/admin/support/threads?status=invalid').status_code==400
     detail_db.execute("UPDATE users SET first_name='Айгуль' WHERE id=1")
     assert client.get('/api/admin/support/threads?q=айгуль').get_json()['total']==1
+
+
+def test_profile_display_keeps_ruble_amount_for_current_methods():
+    from bot.services.admin_profile import payment_amounts
+    for method in ('heleket', 'cryptobot'):
+        assert payment_amounts({'payment_type': method, 'amount_cents': 39900})['rub'] == 399

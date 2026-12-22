@@ -53,7 +53,7 @@ export default function AdminFriendSubscriptions() {
     catch { setError('Не удалось скопировать. Выделите ссылку под QR-кодом.'); }
   };
   return <div className="mx-auto max-w-4xl space-y-6 pb-12">
-    <header className="flex items-center gap-3"><button aria-label="Назад к пользователям" className={field + ' !w-auto'} onClick={() => navigate('/admin/users')}><BackIcon /></button><div><h1 className="text-xl font-bold">Доступ для друзей</h1><p className="text-sm text-dark-400">Временная подписка через CDN · удаляется по окончании срока</p></div></header>
+    <header className="flex items-center gap-3"><button aria-label="Назад к пользователям" className={field + ' !w-auto'} onClick={() => navigate('/admin/users')}><BackIcon /></button><div><h1 className="text-xl font-bold">Гостевые ссылки</h1><p className="text-sm text-dark-400">Отдельная ссылка без аккаунта. Для зарегистрированного пользователя откройте «Друг» в его карточке.</p></div></header>
     <form onSubmit={create} className="space-y-4 rounded-2xl border border-dark-700 p-5">
       <h2 className="font-semibold">Создать подписку</h2>
       <label className="block text-sm">Название<input className={field + ' mt-2'} value={label} maxLength={80} required placeholder="Например, друзья — выходные" onChange={e => { setLabel(e.target.value); setRequestId(crypto.randomUUID()); }} disabled={busy} /></label>

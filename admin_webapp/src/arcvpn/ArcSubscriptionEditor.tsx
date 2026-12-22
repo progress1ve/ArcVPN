@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { FriendGrant } from './FriendGrant';
 import { getJson } from './api';
 import { SubscriptionTerm, type Subscription } from './SubscriptionTerm';
 
@@ -26,6 +27,7 @@ export function ArcSubscriptionEditor({
     queryFn: () => getJson(path),
     retry: false,
   });
+  const [gift, setGift] = useState(!subscription.id);
   const [open, setOpen] = useState(false);
   const [tariff, setTariff] = useState('');
   const [deviceLimit, setDeviceLimit] = useState(String(devices));
@@ -93,8 +95,21 @@ export function ArcSubscriptionEditor({
         Управление подпиской
       </button>
       <div hidden={!open} className="arc-subscription-tools mt-3 space-y-4">
+        {subscription.id > 0 && !subscription.disabled && (
+          <div className="ops-segment" role="group" aria-label="Управление доступом">
+            <button type="button" disabled={busy} aria-pressed={!gift} onClick={() => setGift(false)}>Срок и лимиты</button>
+            <button type="button" disabled={busy} aria-pressed={gift} onClick={() => setGift(true)}>Друг</button>
+          </div>
+        )}
+        {!subscription.disabled && (
+          <div hidden={!gift}>
+            <FriendGrant path={path} subscription={subscription} busy={busy} setBusy={setBusy}
+              quota={quota} visible={open && gift} blocked={catalog.data.gift_blocked} onSaved={onSaved} />
+          </div>
+        )}
+        <div hidden={gift && !subscription.disabled}>
         <SubscriptionTerm
-          open={open}
+          open={open && !gift}
           path={path}
           subscription={subscription}
           busy={busy}
@@ -176,6 +191,7 @@ export function ArcSubscriptionEditor({
             {message}
           </p>
         )}
+        </div>
       </div>
     </div>
   );

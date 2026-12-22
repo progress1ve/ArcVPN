@@ -137,16 +137,21 @@ def get_subscriptions_stats(*, admin_telegram_ids=()) -> Dict[str, Any]:
         # Истёкших
         expired_count = total_count - active_count
 
+        from database.account_friend_access import active_sql
+        gift = active_sql(conn, "vk.user_id")
+        friend_count = int(conn.execute(
+            f"SELECT COUNT(DISTINCT vk.user_id) FROM vpn_keys vk WHERE {gift}"
+        ).fetchone()[0])
         trial_count = 0
         has_trial_table = conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='trial_entitlements'"
         ).fetchone()
         if has_trial_table:
-            trial_count = int(conn.execute("""
+            trial_count = int(conn.execute(f"""
                 SELECT COUNT(DISTINCT te.user_id)
                 FROM trial_entitlements te
                 JOIN vpn_keys vk ON vk.id=te.vpn_key_id
-                WHERE te.status='active' AND vk.expires_at>datetime('now')
+                WHERE te.status='active' AND vk.expires_at>datetime('now') AND NOT ({gift})
             """).fetchone()[0])
 
         from database.paid_subscriber_stats import paid_subscriber_stats
@@ -160,6 +165,7 @@ def get_subscriptions_stats(*, admin_telegram_ids=()) -> Dict[str, Any]:
             'active': active_count,
             'expired': expired_count,
             'trial': trial_count,
+            'friends': friend_count,
             **paid_counts,
         }
 

@@ -285,6 +285,7 @@ export interface SubscriptionStats {
   trial: number;
   paid: number;
   first_paid_today?: number;
+  friends?: number;
   expired: number;
   purchased_today: number;
   purchased_week: number;

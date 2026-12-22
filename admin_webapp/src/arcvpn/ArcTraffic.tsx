@@ -171,7 +171,8 @@ export default function ArcTraffic() {
             <div className="rounded-xl border border-dark-700 bg-dark-900/50 p-4">
               <p className="text-xs text-dark-400">Всего · все пользователи</p>
               <p className="mt-1 text-2xl font-semibold text-dark-100">
-                {gigabytes(data.groups.main.bytes + data.groups.lte.bytes)}
+                {Number.isFinite(data.groups.main.bytes) && Number.isFinite(data.groups.lte.bytes)
+                  ? gigabytes(data.groups.main.bytes + data.groups.lte.bytes) : 'Нет данных'}
               </p>
             </div>
           </section>

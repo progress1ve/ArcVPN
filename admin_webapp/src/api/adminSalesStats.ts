@@ -12,12 +12,11 @@ export interface SalesStatsParams {
 
 export interface SalesSummary {
   total_revenue_kopeks: number;
-  manual_topup_kopeks: number;
+  topup_kopeks: number;
   active_subscriptions: number;
   active_trials: number;
   new_trials: number;
   new_paid_subscriptions: number;
-  expired_subscriptions: number;
   trial_to_paid_conversion: number;
   renewals_count: number;
   addon_revenue_kopeks: number;
@@ -40,7 +39,6 @@ export interface TrialsStats {
   total_trials: number;
   total_registrations: number;
   conversion_rate: number;
-  avg_trial_duration_days: number;
   by_provider: ProviderBreakdownItem[];
   daily: DailyTrialItem[];
 }
@@ -83,17 +81,6 @@ export interface SalesStats {
 
 // ============ Renewals ============
 
-export interface RenewalPeriodStats {
-  count: number;
-  revenue_kopeks: number;
-}
-
-export interface RenewalChange {
-  absolute: number;
-  percent: number;
-  trend: 'up' | 'down' | 'stable';
-}
-
 export interface DailyRenewalItem {
   date: string;
   count: number;
@@ -103,9 +90,6 @@ export interface RenewalsStats {
   total_renewals: number;
   total_revenue_kopeks: number;
   renewal_rate: number;
-  current_period: RenewalPeriodStats;
-  previous_period: RenewalPeriodStats;
-  change: RenewalChange;
   daily: DailyRenewalItem[];
 }
 
@@ -184,9 +168,13 @@ export interface PaymentHealth {
 
 // ============ API ============
 
-type RawSale = { id: number; user_id: number; payment_type: string | null; operation_type: string | null; status: string; period_days: number | null; created_at: string; paid_at: string | null; tariff_id: number | null; tariff_name: string; amount_rub: number };
+type RawSale = { id: number; user_id: number; payment_type: string | null; operation_type: string | null; status: string; period_days: number | null; created_at: string; paid_at: string | null; tariff_id: number | null; tariff_name: string; amount_rub: number;
+  addon_kind?: string; addon_units?: number; addon_lte_gb?: number; addon_device_units?: number;
+  offer_code?: string; sale_day?: string; amount_cents?: number; amount_stars?: number;
+};
 type SalesRaw = {
   payments: RawSale[];
+  truncated?: boolean;
   active_subscriptions: number;
   trial_stats: {
     total_trials: number;
@@ -204,20 +192,44 @@ async function loadRaw(params: SalesStatsParams): Promise<SalesRaw> {
   if (params.days !== undefined) query.set('days', String(params.days));
   if (params.start_date) query.set('start_date', params.start_date);
   if (params.end_date) query.set('end_date', params.end_date);
-  return adminModuleJson(`/api/admin/sales-stats?${query}`, { active_subscriptions: 2, trial_stats: { total_trials: 0, converted_trials: 0, active_trials: 0, total_registrations: 0, registered_trial_users: 0, trial_daily: [], registration_daily: [], by_provider: [] }, payments: [{ id: 1, user_id: 1, payment_type: 'cards', operation_type: 'new', status: 'paid', period_days: 30, created_at: '2026-09-14T12:00:00Z', paid_at: '2026-09-14T12:00:00Z', tariff_id: 1, tariff_name: 'Стандарт', amount_rub: 399 }] }) as Promise<SalesRaw>;
+  const result = await adminModuleJson(`/api/admin/sales-stats?${query}`, { active_subscriptions: 2, trial_stats: { total_trials: 0, converted_trials: 0, active_trials: 0, total_registrations: 0, registered_trial_users: 0, trial_daily: [], registration_daily: [], by_provider: [] }, payments: [{ id: 1, user_id: 1, payment_type: 'cards', operation_type: 'new', status: 'paid', period_days: 30, created_at: '2026-09-14T12:00:00Z', paid_at: '2026-09-14T12:00:00Z', tariff_id: 1, tariff_name: 'Стандарт', amount_rub: 399 }] }) as SalesRaw;
+  if (result.truncated) throw new Error('Для точного отчёта выберите меньший период');
+  return result;
 }
-const paid = (rows: RawSale[]) => rows.filter((p) => ['paid', 'succeeded'].includes(p.status));
-const kopeks = (rows: RawSale[]) => Math.round(rows.reduce((sum, p) => sum + Number(p.amount_rub || 0), 0) * 100);
-const day = (p: RawSale) => String(p.paid_at || p.created_at).slice(0, 10);
+const paid = (rows: RawSale[]) => rows.filter((p) => ['paid', 'succeeded'].includes(p.status)
+  && !['trial', 'demo'].includes(p.payment_type || '')
+  && (p.amount_rub > 0 || Number(p.amount_stars) > 0 || Number(p.amount_cents) > 0));
+const kopeks = (rows: RawSale[]) => rows.reduce((sum, p) => sum + Math.round((p.amount_rub || 0) * 100), 0);
+const day = (p: RawSale) => p.sale_day || String(p.paid_at || p.created_at).slice(0, 10);
+const addon = (p: RawSale) => !!p.addon_kind || !!p.operation_type?.startsWith('addon_');
+const subscription = (p: RawSale) => !addon(p) && ['new', 'renew', 'renewal', 'upgrade'].includes(p.operation_type || '');
+const renewal = (p: RawSale) => p.operation_type === 'renew' || p.operation_type === 'renewal';
+const topup = (p: RawSale) => p.operation_type === 'topup';
+
+function grouped<T>(rows: T[], key: (row: T) => string) {
+  const groups = new Map<string, T[]>();
+  for (const row of rows) {
+    const id = key(row);
+    if (!groups.has(id)) groups.set(id, []);
+    groups.get(id)!.push(row);
+  }
+  return [...groups];
+}
 
 export const salesStatsApi = {
   getSummary: async (params: SalesStatsParams = {}): Promise<SalesSummary> => {
-    const raw = await loadRaw(params); const successful = paid(raw.payments); const sales = successful.filter((p) => p.payment_type !== 'trial');
+    const raw = await loadRaw(params);
+    const successful = paid(raw.payments);
+    const sales = successful.filter((p) => !topup(p));
     const trials = raw.trial_stats;
-    const newPaid = new Set(sales.filter((p) => p.operation_type === 'new').map((p) => p.user_id)).size;
-    const renewals = sales.filter((p) => p.operation_type === 'renew').length;
-    const addons = sales.filter((p) => p.operation_type?.startsWith('addon_'));
-    return { total_revenue_kopeks: kopeks(sales), manual_topup_kopeks: 0, active_subscriptions: raw.active_subscriptions, active_trials: trials.active_trials, new_trials: trials.total_trials, new_paid_subscriptions: newPaid, expired_subscriptions: 0, trial_to_paid_conversion: trials.total_trials ? Math.round(trials.converted_trials / trials.total_trials * 1000) / 10 : 0, renewals_count: renewals, addon_revenue_kopeks: kopeks(addons) };
+    const newPaid = new Set(sales.filter((p) => p.operation_type === 'new' && p.offer_code !== 'email_paid_trial').map((p) => p.user_id));
+    return {
+      total_revenue_kopeks: kopeks(sales), topup_kopeks: kopeks(successful.filter(topup)),
+      active_subscriptions: raw.active_subscriptions, active_trials: trials.active_trials,
+      new_trials: trials.total_trials, new_paid_subscriptions: newPaid.size,
+      trial_to_paid_conversion: trials.total_trials ? Math.round(trials.converted_trials / trials.total_trials * 1000) / 10 : 0,
+      renewals_count: sales.filter(renewal).length, addon_revenue_kopeks: kopeks(sales.filter(addon)),
+    };
   },
 
   getTrials: async (params: SalesStatsParams = {}): Promise<TrialsStats> => {
@@ -229,28 +241,69 @@ export const salesStatsApi = {
       current.trials = row.trials;
       daily.set(row.date, current);
     }
-    return { total_trials: stats.total_trials, total_registrations: stats.total_registrations, conversion_rate: stats.total_registrations ? Math.round(stats.registered_trial_users / stats.total_registrations * 1000) / 10 : 0, avg_trial_duration_days: 0, by_provider: stats.by_provider, daily: [...daily.values()].sort((a,b) => a.date.localeCompare(b.date)) };
+    return { total_trials: stats.total_trials, total_registrations: stats.total_registrations, conversion_rate: stats.total_registrations ? Math.round(stats.registered_trial_users / stats.total_registrations * 1000) / 10 : 0, by_provider: stats.by_provider, daily: [...daily.values()].sort((a,b) => a.date.localeCompare(b.date)) };
   },
 
   getSales: async (params: SalesStatsParams = {}): Promise<SalesStats> => {
-    const rows = paid((await loadRaw(params)).payments).filter((p) => p.payment_type !== 'trial'); const byTariff = new Map<string,{id:number,count:number}>(); const byPeriod = new Map<number,number>(); const daily = new Map<string,{count:number,revenue:number}>(); for (const p of rows) { const tariff=byTariff.get(p.tariff_name)||{id:Number(p.tariff_id||0),count:0}; tariff.count++; byTariff.set(p.tariff_name,tariff); const period=Number(p.period_days||0); byPeriod.set(period,(byPeriod.get(period)||0)+1); const d=daily.get(day(p))||{count:0,revenue:0}; d.count++; d.revenue+=Math.round(Number(p.amount_rub||0)*100); daily.set(day(p),d); }
-    const by_tariff=[...byTariff].map(([tariff_name,x])=>({tariff_id:x.id,tariff_name,count:x.count})); const top=[...by_tariff].sort((a,b)=>b.count-a.count)[0];
-    return { total_sales: rows.length,total_revenue_kopeks:kopeks(rows),avg_order_kopeks:rows.length?Math.round(kopeks(rows)/rows.length):0,top_tariff_name:top?.tariff_name||'—',by_tariff,by_period:[...byPeriod].map(([period_days,count])=>({period_days,count})),daily:[...daily].map(([date,x])=>({date,count:x.count,revenue_kopeks:x.revenue})),daily_by_tariff:rows.map(p=>({date:day(p),tariff_name:p.tariff_name,count:1})) };
+    const rows = paid((await loadRaw(params)).payments).filter(subscription);
+    const by_tariff = grouped(rows, p => p.tariff_name)
+      .map(([tariff_name, items]) => ({ tariff_name, tariff_id: items[0].tariff_id || 0, count: items.length }))
+      .sort((a, b) => b.count - a.count);
+    const days = grouped(rows, day);
+    const rub = rows.filter(p => p.amount_rub > 0);
+    return {
+      total_sales: rows.length, total_revenue_kopeks: kopeks(rows),
+      avg_order_kopeks: rub.length ? Math.round(kopeks(rub) / rub.length) : 0,
+      top_tariff_name: by_tariff[0]?.tariff_name || '—', by_tariff,
+      by_period: grouped(rows, p => String(p.period_days || 0)).map(([days, items]) => ({ period_days: Number(days), count: items.length })),
+      daily: days.map(([date, items]) => ({ date, count: items.length, revenue_kopeks: kopeks(items) })),
+      daily_by_tariff: days.flatMap(([date, items]) => grouped(items, p => p.tariff_name)
+        .map(([tariff_name, group]) => ({ date, tariff_name, count: group.length }))),
+    };
   },
 
   getRenewals: async (params: SalesStatsParams = {}): Promise<RenewalsStats> => {
-    const rows=paid((await loadRaw(params)).payments).filter(p=>p.payment_type!=='trial'); const seen=new Set<number>(); const renewals=rows.filter(p=>{const old=seen.has(p.user_id);seen.add(p.user_id);return old;}); const current={count:renewals.length,revenue_kopeks:kopeks(renewals)}; return {total_renewals:current.count,total_revenue_kopeks:current.revenue_kopeks,renewal_rate:rows.length?Math.round(current.count/rows.length*1000)/10:0,current_period:current,previous_period:{count:0,revenue_kopeks:0},change:{absolute:current.count,percent:current.count?100:0,trend:current.count?'up':'stable'},daily:[...new Set(renewals.map(day))].map(date=>({date,count:renewals.filter(p=>day(p)===date).length}))};
+    const rows = paid((await loadRaw(params)).payments).filter(subscription);
+    const renewals = rows.filter(renewal);
+    return {
+      total_renewals: renewals.length, total_revenue_kopeks: kopeks(renewals),
+      renewal_rate: rows.length ? Math.round(renewals.length / rows.length * 1000) / 10 : 0,
+      daily: grouped(renewals, day).map(([date, items]) => ({ date, count: items.length })),
+    };
   },
 
   getAddons: async (params: SalesStatsParams = {}): Promise<AddonsStats> => {
-    void params; return { total_purchases:0,total_gb_purchased:0,addon_revenue_kopeks:0,device_purchases:0,device_revenue_kopeks:0,by_package:[],daily:[],daily_devices:[] };
+    const rows = paid((await loadRaw(params)).payments).filter(addon);
+    const gb = (p: RawSale) => Number(p.addon_lte_gb || ((p.addon_kind === 'lte' || p.operation_type === 'addon_lte') && p.addon_units) || 0);
+    const volume = (items: RawSale[]) => items.reduce((sum, row) => sum + gb(row), 0);
+    const traffic = rows.filter(p => gb(p) > 0);
+    const devices = rows.filter(p => Number(p.addon_device_units) > 0 || p.addon_kind === 'device' || p.operation_type === 'addon_device');
+    return {
+      total_purchases: rows.length, total_gb_purchased: volume(traffic),
+      addon_revenue_kopeks: kopeks(rows), device_purchases: devices.length,
+      device_revenue_kopeks: kopeks(devices.filter(p => !gb(p) && p.operation_type !== 'addon_combined')),
+      by_package: grouped(traffic, p => String(gb(p))).map(([size, items]) => ({ traffic_gb: Number(size), count: items.length })),
+      daily: grouped(traffic, day).map(([date, items]) => ({ date, count: items.length, total_gb: volume(items) })),
+      daily_devices: grouped(devices, day).map(([date, items]) => ({ date, count: items.length })),
+    };
   },
 
   getDeposits: async (params: SalesStatsParams = {}): Promise<DepositsStats> => {
-    const rows=paid((await loadRaw(params)).payments).filter(p=>p.payment_type==='balance'); const by=new Map<string,{count:number,amount:number}>(); for(const p of rows){const key=p.payment_type||'balance';const x=by.get(key)||{count:0,amount:0};x.count++;x.amount+=Math.round(Number(p.amount_rub||0)*100);by.set(key,x);} return {total_deposits:rows.length,total_amount_kopeks:kopeks(rows),avg_deposit_kopeks:rows.length?Math.round(kopeks(rows)/rows.length):0,by_method:[...by].map(([method,x])=>({method,count:x.count,amount_kopeks:x.amount})),daily:rows.map(p=>({date:day(p),count:1,amount_kopeks:Math.round(Number(p.amount_rub||0)*100)})),daily_by_method:rows.map(p=>({date:day(p),method:p.payment_type||'balance',amount_kopeks:Math.round(Number(p.amount_rub||0)*100)}))};
+    const rows = paid((await loadRaw(params)).payments).filter(topup);
+    const method = (p: RawSale) => p.payment_type || 'unknown';
+    const days = grouped(rows, day);
+    const rub = rows.filter(p => p.amount_rub > 0);
+    return {
+      total_deposits: rows.length, total_amount_kopeks: kopeks(rows),
+      avg_deposit_kopeks: rub.length ? Math.round(kopeks(rub) / rub.length) : 0,
+      by_method: grouped(rows, method).map(([method, items]) => ({ method, count: items.length, amount_kopeks: kopeks(items) })),
+      daily: days.map(([date, items]) => ({ date, count: items.length, amount_kopeks: kopeks(items) })),
+      daily_by_method: days.flatMap(([date, items]) => grouped(items, method)
+        .map(([method, group]) => ({ date, method, amount_kopeks: kopeks(group) }))),
+    };
   },
 
   getPaymentHealth: async (params: SalesStatsParams = {}): Promise<PaymentHealth> => {
-    const rows=(await loadRaw(params)).payments.filter(p=>p.payment_type!=='trial'); const success=paid(rows); const methods=[...new Set(rows.map(p=>p.payment_type||'unknown'))]; return {total_attempts:rows.length,total_paid:success.length,success_rate:rows.length?Math.round(success.length/rows.length*1000)/10:0,failed_purchases:rows.length-success.length,by_gateway:methods.map(method=>{const all=rows.filter(p=>(p.payment_type||'unknown')===method);const ok=paid(all);return {method,total:all.length,paid:ok.length,success_rate:all.length?Math.round(ok.length/all.length*1000)/10:0};})};
+    const rows=(await loadRaw(params)).payments.filter(p=>!['trial','demo'].includes(p.payment_type || '')); const success=paid(rows); const methods=[...new Set(rows.map(p=>p.payment_type||'unknown'))]; return {total_attempts:rows.length,total_paid:success.length,success_rate:rows.length?Math.round(success.length/rows.length*1000)/10:0,failed_purchases:rows.filter(p => ['canceled','cancelled','failed','expired','refunded'].includes(p.status)).length,by_gateway:methods.map(method=>{const all=rows.filter(p=>(p.payment_type||'unknown')===method);const ok=paid(all);return {method,total:all.length,paid:ok.length,success_rate:all.length?Math.round(ok.length/all.length*1000)/10:0};})};
   },
 };

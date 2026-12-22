@@ -7,7 +7,6 @@ import { SALES_STATS } from '../../constants/salesStats';
 import { useCurrency } from '../../hooks/useCurrency';
 import { BanknotesIcon, PercentIcon, RepeatIcon } from '../../components/icons';
 import { StatCard } from '../stats';
-import { TREND_STYLES } from '../stats/constants';
 
 import { SimpleAreaChart } from './SimpleAreaChart';
 import { StatsTabSkeleton } from './StatsTabSkeleton';
@@ -40,8 +39,6 @@ export function RenewalsTab({ params }: RenewalsTabProps) {
     value: item.count,
   }));
 
-  const trendStyle = TREND_STYLES[data.change.trend] ?? TREND_STYLES.stable;
-
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -52,7 +49,7 @@ export function RenewalsTab({ params }: RenewalsTabProps) {
           tone="success"
         />
         <StatCard
-          label={t('admin.salesStats.renewals.rate')}
+          label="Доля продлений в продажах подписок"
           value={`${data.renewal_rate}%`}
           icon={<PercentIcon className="h-5 w-5" />}
           tone="accent"
@@ -63,35 +60,6 @@ export function RenewalsTab({ params }: RenewalsTabProps) {
           icon={<BanknotesIcon className="h-5 w-5" />}
           tone="success"
         />
-      </div>
-
-      <div className="bento-card">
-        <h4 className="mb-3 text-sm font-semibold text-dark-200">
-          {t('admin.salesStats.renewals.comparison')}
-        </h4>
-        <div className="grid grid-cols-2 gap-3">
-          <div className="rounded-xl bg-dark-800/30 p-3">
-            <div className="text-xs text-dark-500">
-              {t('admin.salesStats.renewals.currentPeriod')}
-            </div>
-            <div className="mt-1 flex items-baseline gap-2">
-              <span className="text-base font-semibold text-dark-100 sm:text-lg">
-                {data.current_period.count}
-              </span>
-              <span className={`text-sm font-medium ${trendStyle.className}`}>
-                {trendStyle.arrow} {Math.abs(data.change.percent)}%
-              </span>
-            </div>
-          </div>
-          <div className="rounded-xl bg-dark-800/30 p-3">
-            <div className="text-xs text-dark-500">
-              {t('admin.salesStats.renewals.previousPeriod')}
-            </div>
-            <div className="mt-1 text-base font-semibold text-dark-400 sm:text-lg">
-              {data.previous_period.count}
-            </div>
-          </div>
-        </div>
       </div>
 
       <SimpleAreaChart

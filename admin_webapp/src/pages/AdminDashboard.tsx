@@ -1,3 +1,4 @@
+import { MethodMark } from '@/arcvpn/MethodMark';
 import { AcquisitionStats } from '@/components/admin/AcquisitionStats';
 import { useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
@@ -213,6 +214,7 @@ export default function AdminDashboard() {
   const hasPermission = usePermissionStore((state) => state.hasPermission);
 
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+  const [section, setSection] = useState(0);
   const [showAllNodes, setShowAllNodes] = useState(false);
   const [referrersTab, setReferrersTab] = useState<'earnings' | 'invited'>('earnings');
 
@@ -326,13 +328,18 @@ export default function AdminDashboard() {
         </button>
       </div>
 
-      <AcquisitionStats />
+      <div className="ops-segment" role="group" aria-label="Раздел статистики">
+        {['Обзор','Привлечение','Платежи','Система'].map((name,i) =>
+          <button type="button" key={name} aria-pressed={section === i} onClick={() => setSection(i)}>{name}</button>)}
+      </div>
+      {section === 1 && <AcquisitionStats />}
 
+      {section === 0 && <div className="ops-analytics space-y-5">
       {/* Main Stats Grid */}
       <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
         <StatCard
           label={t('adminDashboard.stats.usersOnline')}
-          value={stats?.nodes.total_users_online || 0}
+          value={stats?.online_users ?? '—'}
           icon={<UsersOnlineIcon className="h-5 w-5" />}
           tone="success"
         />
@@ -357,6 +364,8 @@ export default function AdminDashboard() {
         />
       </div>
 
+      </div>}
+      {section === 3 && <div className="ops-analytics space-y-5">
       {/* Nodes Section */}
       <div className="rounded-xl border border-dark-700 bg-dark-800/30 p-5">
         <div className="mb-4 flex items-center justify-between">
@@ -417,6 +426,8 @@ export default function AdminDashboard() {
         )}
       </div>
 
+      </div>}
+      {section === 0 && <div className="ops-analytics space-y-5">
       {/* Revenue and Subscriptions */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {/* Revenue Chart */}
@@ -465,6 +476,10 @@ export default function AdminDashboard() {
 
           <div className="space-y-4">
             <div className="grid grid-cols-2 gap-4">
+              <StatCard label="Впервые оплатили сегодня" value={stats?.subscriptions.first_paid_today ?? 0}
+                icon={<CreditCardIcon className="h-5 w-5" />} tone="neutral" />
+              <StatCard label="Друзья" value={stats?.subscriptions.friends ?? 0}
+                icon={<SparklesIcon className="h-5 w-5" />} tone="neutral" />
               <StatCard
                 label={t('adminDashboard.subscriptions.active')}
                 value={stats?.subscriptions.active || 0}
@@ -533,6 +548,8 @@ export default function AdminDashboard() {
         </div>
       </div>
 
+      </div>}
+      {section === 0 && <div className="ops-analytics space-y-5">
       {/* Tariff Stats */}
       {stats?.tariff_stats && stats.tariff_stats.tariffs.length > 0 && (
         <div className="rounded-xl border border-dark-700 bg-dark-800/30 p-5">
@@ -608,6 +625,8 @@ export default function AdminDashboard() {
         </div>
       )}
 
+      </div>}
+      {section === 1 && <div className="ops-analytics space-y-5">
       {/* Extended Stats Grid */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {/* Top Referrers */}
@@ -804,6 +823,11 @@ export default function AdminDashboard() {
         )}
       </div>
 
+      </div>}
+      {section === 2 && <div className="ops-analytics space-y-5">
+      <button className="ops-primary" onClick={() => navigate('/admin/payments')}>Открыть все платежи</button>
+      {extendedQuery.isError && <p role="alert">Не удалось загрузить последние платежи.</p>}
+      {payments?.payments.length === 0 && <p>Платежей пока нет.</p>}
       {/* Recent Payments */}
       {payments && payments.payments.length > 0 && (
         <div className="rounded-xl border border-dark-700 bg-dark-800/30 p-4 sm:p-5">
@@ -892,7 +916,7 @@ export default function AdminDashboard() {
                       </span>
                     </td>
                     <td className="px-2 py-3">
-                      <span className="text-xs text-dark-400">{payment.payment_method || '-'}</span>
+                      <span className="text-xs text-dark-400"><MethodMark method={payment.payment_method || ''} /></span>
                     </td>
                     <td className="px-2 py-3 text-right">
                       <span className="text-xs text-dark-400">
@@ -938,7 +962,7 @@ export default function AdminDashboard() {
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-xs text-dark-500">
-                  <span>{payment.payment_method || '-'}</span>
+                  <span><MethodMark method={payment.payment_method || ''} /></span>
                   <span>
                     {new Date(payment.created_at).toLocaleString('ru-RU', {
                       timeZone: 'Europe/Moscow',
@@ -955,6 +979,8 @@ export default function AdminDashboard() {
         </div>
       )}
 
+      </div>}
+      {section === 3 && <div className="ops-analytics space-y-5">
       {/* System Info */}
       {systemInfo && (
         <div className="rounded-xl border border-dark-700 bg-dark-800 p-4">
@@ -997,6 +1023,7 @@ export default function AdminDashboard() {
           </div>
         </div>
       )}
+      </div>}
     </div>
   );
 }

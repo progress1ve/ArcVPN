@@ -48,6 +48,7 @@ from bot.utils.key_generator import generate_link
 from bot.utils.telegram_webapp import get_telegram_id
 import config
 from database.connection import DB_PATH, get_db
+from database import account_friend_access as friend_access
 from database.db_autoselect import choose_autoselect_country
 from database.db_webapp import DeviceLimitReached, get_lte_identity, get_user_entitlements
 from database.db_servers import get_server_by_id
@@ -7030,12 +7031,18 @@ def api_admin_delete_friend_subscription(guest_id):
     return _api_no_store(jsonify({'ok': True}))
 
 
-@app.route('/api/admin/users/<int:telegram_id>/subscription', methods=['GET', 'PATCH'])
+@app.route('/api/admin/users/<int(signed=True):telegram_id>/subscription', methods=['GET', 'PATCH'])
 def api_admin_user_subscription(telegram_id: int):
     if not _admin_authorized("subscriptions.manage"):
         return _api_error("admin_forbidden", 403)
     if request.method == "GET":
-        return _api_no_store(jsonify(ok=True, tariffs=[
+        blocked = None
+        with get_db() as conn:
+            try:
+                friend_access.validate_gift(conn, telegram_id)
+            except friend_access.GiftError as error:
+                blocked = error.code
+        return _api_no_store(jsonify(ok=True, gift_blocked=blocked, tariffs=[
             {field: t[field] for field in ("id", "name", "duration_days", "device_limit", "lte_quota_gb")}
             for t in get_all_tariffs()
         ]))
@@ -7046,17 +7053,39 @@ def api_admin_user_subscription(telegram_id: int):
     synchronize_panel = False
     reset_lte_username = ""
     synchronize_lte = False
-    term_action = action in {"adjust_days", "activate_days", "sync_term"}
+    gift = action == "grant_friend"
+    term_action = gift or action in {"adjust_days", "activate_days", "sync_term"}
+    prepared = None
+    if gift and payload.get("expected_key_id") == 0:
+        from bot.services.account_gift import prepare_identity
+        with get_db() as conn:
+            try:
+                uid, _ = friend_access.validate_gift(conn, telegram_id, payload)
+            except friend_access.GiftError as error:
+                return _api_error(error.code, error.status)
+        try:
+            prepared = ASYNC_EXECUTOR.run(prepare_identity(uid, payload["device_limit"]), timeout=25)
+        except Exception:
+            return _api_error("identity_unavailable", 502)
     with get_db() as conn:
         if term_action and not conn.in_transaction:
             conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("""SELECT vk.id,vk.expires_at,vk.user_id,vk.panel_disabled_at FROM vpn_keys vk JOIN users u ON u.id=vk.user_id
             WHERE u.telegram_id=? ORDER BY (vk.expires_at>datetime('now')) DESC,vk.expires_at DESC,vk.id DESC LIMIT 1""", (telegram_id,)).fetchone()
+        metadata: dict[str, Any] = {"action": action}
+        if gift:
+            try:
+                row = friend_access.save_gift(conn, telegram_id, payload, prepared)
+            except friend_access.GiftError as error:
+                return _api_error(error.code, error.status)
         if not row:
             return _api_error("subscription_not_found", 404)
         key_id = int(row["id"])
-        metadata: dict[str, Any] = {"action": action}
-        if term_action:
+        if gift:
+            synchronize_panel = True
+            metadata.update(days=payload["days"], devices=payload["device_limit"], lte_quota_gb=payload.get("lte_quota_gb"),
+                            previous_expiry=payload["expected_expires_at"], new_expiry=row["expires_at"])
+        elif term_action:
             # Compare the version the operator actually saw, under the same write lock.
             # Older clients do not send a version, except that a sync always needs one.
             if (action == "sync_term" or "expected_key_id" in payload or "expected_expires_at" in payload):
@@ -7095,6 +7124,10 @@ def api_admin_user_subscription(telegram_id: int):
                     "UPDATE vpn_keys SET expires_at=?,panel_disabled_at=NULL WHERE id=?",
                     (target.strftime("%Y-%m-%d %H:%M:%S"), key_id),
                 )
+                if friend_access.enabled(conn):
+                    conn.execute("""UPDATE account_friend_access SET expires_at=?
+                        WHERE vpn_key_id=? AND expires_at>datetime('now') AND ? > datetime('now')""",
+                        (target.strftime("%Y-%m-%d %H:%M:%S"), key_id, row["expires_at"]))
                 metadata.update(days=days, previous_expiry=row["expires_at"],
                                 new_expiry=target.isoformat(), from_now=base == now)
             synchronize_panel = True
@@ -7224,7 +7257,7 @@ def api_admin_user_subscription(telegram_id: int):
             except Exception:
                 logger.exception("Admin subscription panel-sync failure audit failed")
             if term_action:
-                return _api_error("panel_sync_failed", 502, term_saved=True,
+                return _api_error("panel_sync_failed", 502, term_saved=True, key_id=key_id,
                                   expires_at=result["expires_at"], panel_synced=False)
             return _api_error("panel_sync_failed", 502)
     _append_admin_audit_best_effort("subscription.manage", "success", actor_id=str(_admin_telegram_id() or "password-session"), target_type="vpn_key", target_id=str(key_id), metadata=metadata)
@@ -7329,7 +7362,9 @@ def api_admin_user_detail(telegram_id: int):
         if not user:
             return _api_error("user_not_found", 404)
         user_id = int(user["id"])
-        subscriptions = [dict(row) for row in conn.execute("""SELECT vk.id,vk.custom_name,vk.tariff_id,
+        is_friend = friend_access.active_sql(conn, "vk.user_id")
+        subscriptions = [dict(row) for row in conn.execute(f"""SELECT vk.id,vk.custom_name,vk.tariff_id,
+            ({is_friend} AND vk.expires_at>datetime('now')) AS is_friend,
             vk.expires_at,vk.created_at,vk.traffic_used,vk.traffic_limit,vk.online_devices,
             vk.last_online_at,vk.panel_disabled_at,t.name AS tariff_name,s.name AS server_name,
             EXISTS(SELECT 1 FROM trial_entitlements te
@@ -7622,6 +7657,10 @@ def api_admin_users():
                 where.append("0=1")
         else:
             where.append("online_devices>0")
+    elif status == "friend":
+        where.append("account_friend=1")
+    elif status == "trial":
+        where.append("active_trial=1 AND account_friend=0")
     elif status in {"dormant_7", "dormant_30", "dormant_90", "never_online"}:
         if status == "never_online":
             where.append("last_online_at IS NULL")
@@ -7682,6 +7721,9 @@ def api_admin_users():
         base_sql = f"""WITH customer_rows AS (
           SELECT u.id,u.telegram_id,u.username,{name_expr} AS first_name,u.created_at,
             {friend_id} AS friend_subscription_id,
+            {"u.is_banned" if "is_banned" in user_columns else "0"} AS blocked,
+            {friend_access.active_sql(conn, "u.id")} AS account_friend,
+            {"u.device_limit" if "device_limit" in user_columns else "NULL"} AS device_limit,
             EXISTS(SELECT 1 FROM vpn_keys vk WHERE vk.user_id=u.id AND vk.expires_at>datetime('now')) AS active,
             COALESCE((SELECT SUM(vk.online_devices) FROM vpn_keys vk WHERE vk.user_id=u.id),0) AS online_devices,
             (SELECT MAX(vk.last_online_at) FROM vpn_keys vk WHERE vk.user_id=u.id) AS last_online_at,
@@ -7699,7 +7741,12 @@ def api_admin_users():
               AND COALESCE(p.offer_code,'')!='email_paid_trial'),0) AS paid_rub
           FROM users u {guest_join} {guest_filter}
         ) SELECT * FROM customer_rows {where_sql}"""
-        total = int(conn.execute(f"SELECT COUNT(*) FROM ({base_sql})", params).fetchone()[0])
+        totals = None
+        if request.args.get("totals") == "1":
+            totals = dict(conn.execute(f"""SELECT COUNT(*) total, COALESCE(SUM(active),0) active,
+                COALESCE(SUM(blocked),0) blocked FROM ({base_sql})""", params).fetchone())
+        total = totals["total"] if totals is not None else int(conn.execute(
+            f"SELECT COUNT(*) FROM ({base_sql})", params).fetchone()[0])
         rows = [dict(row) for row in conn.execute(
             f"{base_sql} ORDER BY {order_sql} LIMIT ? OFFSET ?", [*params, limit, offset]
         ).fetchall()]
@@ -7718,7 +7765,7 @@ def api_admin_users():
             row['lte_usage'] = 'unknown'
     next_cursor = offset + len(rows) if offset + len(rows) < total else None
     return _api_no_store(jsonify({
-        "ok": True, "users": rows, "total": total,
+        "ok": True, "users": rows, "total": total, "totals": totals,
         "cursor": offset, "next_cursor": next_cursor, "limit": limit,
         "presence_source": "remnawave" if presence_authoritative else "database_fallback",
     }))
@@ -7882,28 +7929,64 @@ def api_admin_payments_registry():
     date_to = _clean_text(request.args.get("date_to"), 32)
     where = ["COALESCE(p.payment_type,'')!='trial'"]
     params = []
-    if search:
-        where.append("(lower(COALESCE(p.order_id,'')) LIKE ? OR lower(COALESCE(u.username,'')) LIKE ? OR CAST(u.telegram_id AS TEXT) LIKE ?)")
-        params.extend([f"%{search}%"] * 3)
-    if status and status != "all":
+    if status == "successful":
+        where.append("p.status IN ('paid','succeeded')")
+    elif status == "closed":
+        where.append("p.status IN ('cancelled','canceled','failed','expired')")
+    elif status == "waiting":
+        where.append("p.status IN ('pending','waiting','waiting_for_capture','processing')")
+    elif status and status != "all":
         where.append("lower(COALESCE(p.status,''))=?")
         params.append(status)
     if method:
         where.append("lower(COALESCE(p.payment_type,''))=?")
         params.append(method)
     modifiers = {"24h": "-1 day", "7d": "-7 days", "30d": "-30 days"}
-    if period in modifiers:
+    if period == 'week':
+        where.append("p.paid_at>=datetime('now','+3 hours','start of day','-6 days','-3 hours')")
+    elif period in modifiers:
         where.append("p.paid_at>=datetime('now',?)")
         params.append(modifiers[period])
     if date_from:
-        where.append("p.paid_at>=?")
+        where.append("p.paid_at>=datetime(?,'-3 hours')")
         params.append(date_from)
     if date_to:
-        where.append("p.paid_at<=datetime(?,'+1 day')")
+        where.append("p.paid_at<datetime(?,'+1 day','-3 hours')")
         params.append(date_to)
-    where_sql = " AND ".join(where)
     amount_sql = _admin_payment_rub_sql()
     with get_db() as conn:
+        if search:
+            fields = ["p.order_id", "u.username", "CAST(u.telegram_id AS TEXT)"]
+            if any(c["name"] == "email" for c in conn.execute("PRAGMA table_info(users)")):
+                fields.append("u.email")
+            where.append("(" + " OR ".join(f"instr(lower(COALESCE({f},'')),?)>0" for f in fields) + ")")
+            params.extend([search] * len(fields))
+        where_sql = " AND ".join(where)
+        # Seven calendar days in Moscow, independent of filters and pagination.
+        paid_filter = f"""p.paid_at<=datetime('now') AND p.status IN ('paid','succeeded')
+            AND COALESCE(p.payment_type,'') NOT IN ('trial','demo')
+            AND COALESCE(p.operation_type,'')!='topup'
+            AND (({amount_sql})>0 OR (p.payment_type IN ('crypto','stars') AND
+                 (p.amount_stars>0 OR p.amount_cents>0)))"""
+        weekly = [dict(row) for row in conn.execute(f"""
+            SELECT CASE WHEN p.paid_at>=datetime('now','+3 hours','start of day','-6 days','-3 hours') THEN 0 ELSE 1 END AS previous,
+                COUNT(*) orders, COUNT(DISTINCT p.user_id) buyers,
+                ROUND(SUM({amount_sql}),2) rub,
+                SUM(CASE WHEN p.payment_type='stars' THEN COALESCE(p.amount_stars,0) ELSE 0 END) stars,
+                ROUND(SUM(CASE WHEN p.payment_type='crypto' THEN p.amount_cents/100.0 ELSE 0 END),2) usd,
+                MAX(p.paid_at) latest
+            FROM payments p
+            WHERE p.paid_at>=datetime('now','+3 hours','start of day','-13 days','-3 hours') AND {paid_filter}
+            GROUP BY previous""")]
+        daily = [dict(row) for row in conn.execute(f"""
+            SELECT date(p.paid_at,'+3 hours') day,COUNT(*) orders,ROUND(SUM({amount_sql}),2) rub
+            FROM payments p WHERE p.paid_at >= datetime('now','+3 hours','start of day','-6 days','-3 hours')
+            AND {paid_filter}
+            GROUP BY day""")]
+        methods = [r[0] for r in conn.execute("""SELECT DISTINCT lower(payment_type)
+            FROM payments WHERE payment_type IS NOT NULL AND payment_type NOT IN ('trial','') ORDER BY 1""")]
+        if request.args.get("summary_only") == "1":
+            return _api_no_store(jsonify(ok=True, weekly=weekly, daily=daily))
         total = int(conn.execute(f"SELECT COUNT(*) FROM payments p JOIN users u ON u.id=p.user_id WHERE {where_sql}", params).fetchone()[0])
         rows = [dict(row) for row in conn.execute(f"""
             SELECT p.id,p.order_id,p.payment_type,p.operation_type,p.period_days,p.offer_code,p.is_custom_tariff,
@@ -7928,7 +8011,7 @@ def api_admin_payments_registry():
         """, params).fetchall()]
     return _api_no_store(jsonify({"ok": True, "items": rows, "total": total,
         "page": page, "per_page": per_page, "pages": (total + per_page - 1) // per_page,
-        "stats": stats_rows}))
+        "stats": stats_rows, "weekly": weekly, "methods": methods, "daily": daily}))
 
 
 @app.route('/api/admin/sales-stats', methods=['GET'])
@@ -7944,14 +8027,16 @@ def api_admin_sales_stats():
     def period_filter(column: str) -> tuple[str, list[str]]:
         clauses, values = ["1=1"], []
         if start:
-            clauses.append(f"datetime({column})>=datetime(?)"); values.append(start)
+            boundary = "datetime(?,'-3 hours')" if re.fullmatch(r"\d{4}-\d{2}-\d{2}", start) else "datetime(?)"
+            clauses.append(f"datetime({column})>={boundary}")
+            values.append(start)
         elif days:
             clauses.append(f"datetime({column})>=datetime('now',?)"); values.append(f"-{days} days")
         if end:
             # Date-picker days include the whole final day; a datetime end is
             # an exclusive boundary (used for previous-period comparisons).
             if re.fullmatch(r"\d{4}-\d{2}-\d{2}", end):
-                clauses.append(f"datetime({column})<datetime(?,'+1 day')")
+                clauses.append(f"datetime({column})<datetime(?,'+1 day','-3 hours')")
             else:
                 clauses.append(f"datetime({column})<datetime(?)")
             values.append(end)
@@ -7964,9 +8049,10 @@ def api_admin_sales_stats():
     with get_db() as conn:
         payments = [dict(row) for row in conn.execute(f"""
             SELECT p.id,p.user_id,p.payment_type,p.operation_type,p.status,p.period_days,p.paid_at AS created_at,p.paid_at,
+                   date(p.paid_at,'+3 hours') AS sale_day,p.amount_cents,p.amount_stars,p.offer_code,
                    p.tariff_id,p.is_custom_tariff,p.requested_device_limit,p.requested_lte_quota_gb,p.addon_kind,p.addon_units,p.addon_lte_gb,p.addon_device_units,t.device_limit AS tariff_device_limit,t.lte_quota_gb AS tariff_lte_quota_gb,COALESCE(t.name,'Без тарифа') tariff_name,{amount_sql} amount_rub
             FROM payments p LEFT JOIN tariffs t ON t.id=p.tariff_id
-            WHERE {payment_where} ORDER BY p.paid_at,p.id LIMIT 10000
+            WHERE {payment_where} ORDER BY p.paid_at,p.id LIMIT 10001
         """, payment_params).fetchall()]
         from bot.services.payment_labels import payment_label
         for payment in payments:
@@ -7980,13 +8066,14 @@ def api_admin_sales_stats():
             SELECT COUNT(*) total, SUM(CASE WHEN {paid_trial_sql} THEN 1 ELSE 0 END) converted
             FROM trial_entitlements te WHERE te.activated_at IS NOT NULL AND {trial_where}
         """, trial_params).fetchone())
-        active_trials = int(conn.execute("""SELECT COUNT(*) FROM trial_entitlements te
+        active_trials = int(conn.execute(f"""SELECT COUNT(*) FROM trial_entitlements te
             JOIN vpn_keys vk ON vk.id=te.vpn_key_id
-            WHERE te.status='active' AND vk.expires_at>datetime('now')""").fetchone()[0])
+            WHERE te.status='active' AND vk.expires_at>datetime('now')
+            AND NOT ({friend_access.active_sql(conn, "te.user_id")})""").fetchone()[0])
         trial_daily = [dict(row) for row in conn.execute(f"""
-            SELECT date(te.activated_at) date,COUNT(*) trials FROM trial_entitlements te
+            SELECT date(te.activated_at,'+3 hours') date,COUNT(*) trials FROM trial_entitlements te
             WHERE te.activated_at IS NOT NULL AND {trial_where}
-            GROUP BY date(te.activated_at) ORDER BY date
+            GROUP BY date(te.activated_at,'+3 hours') ORDER BY date
         """, trial_params).fetchall()]
         registration_count = int(conn.execute(f"SELECT COUNT(*) FROM users u WHERE {registration_where}", registration_params).fetchone()[0])
         registered_trial_users = int(conn.execute(f"""
@@ -7995,8 +8082,8 @@ def api_admin_sales_stats():
                         WHERE te.user_id=u.id AND te.activated_at IS NOT NULL)
         """, registration_params).fetchone()[0])
         registration_daily = [dict(row) for row in conn.execute(f"""
-            SELECT date(u.created_at) date,COUNT(*) registrations FROM users u
-            WHERE {registration_where} GROUP BY date(u.created_at) ORDER BY date
+            SELECT date(u.created_at,'+3 hours') date,COUNT(*) registrations FROM users u
+            WHERE {registration_where} GROUP BY date(u.created_at,'+3 hours') ORDER BY date
         """, registration_params).fetchall()]
         trial_providers = [dict(row) for row in conn.execute(f"""
             SELECT COALESCE(NULLIF(u.identity_source,''),'telegram') provider,COUNT(*) count
@@ -8004,7 +8091,8 @@ def api_admin_sales_stats():
             WHERE te.activated_at IS NOT NULL AND {trial_where}
             GROUP BY provider ORDER BY count DESC
         """, trial_params).fetchall()]
-    return _api_no_store(jsonify({"ok": True, "payments": payments,
+    return _api_no_store(jsonify({"ok": True, "payments": payments[:10000],
+                                  "truncated": len(payments) > 10000,
                                   "active_subscriptions": active_subscriptions,
                                   "trial_stats": {
                                       "total_trials": int(trial_cohort["total"] or 0),

@@ -28,7 +28,7 @@ def _add_column(conn: sqlite3.Connection, table: str, column_def: str) -> None:
 
 
 # Текущая версия схемы БД
-LATEST_VERSION = 83
+LATEST_VERSION = 84
 
 
 def get_current_version() -> int:
@@ -2734,6 +2734,18 @@ def migration_83(conn):
     )
 
 
+def migration_84(conn):
+    """Temporary complimentary access for registered accounts, separate from guest links."""
+    conn.execute("""CREATE TABLE IF NOT EXISTS account_friend_access (
+        user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        vpn_key_id INTEGER NOT NULL REFERENCES vpn_keys(id) ON DELETE CASCADE,
+        expires_at DATETIME NOT NULL,
+        granted_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        last_purchase INTEGER NOT NULL,
+        purchase_count INTEGER NOT NULL
+    )""")
+
+
 MIGRATIONS = {
     1: migration_1,
     2: migration_2,
@@ -2818,6 +2830,7 @@ MIGRATIONS = {
     81: migration_81,
     82: migration_82,
     83: migration_83,
+    84: migration_84,
 }
 
 

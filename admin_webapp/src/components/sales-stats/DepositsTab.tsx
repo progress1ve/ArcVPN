@@ -10,7 +10,7 @@ import { useCurrency } from '../../hooks/useCurrency';
 import { BanknotesIcon, CardIcon, WalletIcon } from '../../components/icons';
 import { StatCard } from '../stats';
 
-import PaymentMethodIcon from '../PaymentMethodIcon';
+import { MethodMark, methodName } from '@/arcvpn/MethodMark';
 
 import { BreakdownList } from './BreakdownList';
 import { SimpleAreaChart } from './SimpleAreaChart';
@@ -38,9 +38,9 @@ export function DepositsTab({ params }: DepositsTabProps) {
     () =>
       data?.by_method.map((item) => ({
         key: item.method,
-        label: METHOD_LABELS[item.method] || item.method,
+        label: METHOD_LABELS[item.method] || methodName(item.method),
         value: item.amount_kopeks / SALES_STATS.KOPEKS_DIVISOR,
-        icon: <PaymentMethodIcon method={item.method} className="h-5 w-5 shrink-0" />,
+        icon: <MethodMark method={item.method} iconOnly />,
       })) ?? [],
     [data?.by_method],
   );
@@ -58,7 +58,7 @@ export function DepositsTab({ params }: DepositsTabProps) {
     () =>
       data?.daily_by_method.map((i) => ({
         date: i.date,
-        key: METHOD_LABELS[i.method] || i.method,
+        key: METHOD_LABELS[i.method] || methodName(i.method),
         value: i.amount_kopeks / SALES_STATS.KOPEKS_DIVISOR,
       })) ?? [],
     [data?.daily_by_method],

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { useCurrency } from '../hooks/useCurrency';
@@ -66,9 +66,9 @@ function UserRow({ user, onClick, formatAmount }: UserRowProps) {
 
       {/* Info - flex column on mobile, row on desktop */}
       <div className="min-w-0 flex-1">
-        {Number(user.online_devices || 0) === 0 && <p className="mb-1 text-xs text-dark-400">{user.last_activity ? `Последнее подключение: ${new Date(user.last_activity.endsWith('Z') || /[+-]\d\d:\d\d$/.test(user.last_activity) ? user.last_activity : user.last_activity.replace(' ', 'T') + 'Z').toLocaleString('ru-RU')}` : 'Подключений пока нет'}</p>}
+        {Number(user.online_devices || 0) === 0 && <p className="ops-seen text-xs text-dark-400">{user.last_activity ? `Последнее подключение: ${new Date(user.last_activity.endsWith('Z') || /[+-]\d\d:\d\d$/.test(user.last_activity) ? user.last_activity : user.last_activity.replace(' ', 'T') + 'Z').toLocaleString('ru-RU')}` : 'Подключений пока нет'}</p>}
         {/* Name and username */}
-        <div className="mb-1 flex flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-2">
+        <div className="ops-name mb-1 flex flex-col gap-0.5 sm:flex-row sm:items-center sm:gap-2">
           <span className="truncate font-medium text-dark-100">{user.full_name}</span>
           {user.username && (
             <span className="truncate text-xs text-dark-500 sm:text-xs">@{user.username}</span>
@@ -79,8 +79,7 @@ function UserRow({ user, onClick, formatAmount }: UserRowProps) {
         <div className="mt-1 flex flex-wrap items-center gap-1.5">
           {user.lte_online && <span title="На ноде замечены CDN-соединения к обычным сервисам за последние 3 минуты. Фоновые проверки исключены." className="rounded-full border border-accent-500/40 bg-accent-500/15 px-2 py-0.5 text-xs font-medium text-accent-400">Обход глушилок</span>}
           {user.lte_usage === 'probe' && <span className="text-xs text-dark-400">CDN · только проверки</span>}
-          {user.lte_usage === 'unknown' && <span title="Нет свежей серверной классификации или клиент использует старую цель проверок. Обновите подписку." className="text-xs text-dark-400">CDN · нет данных</span>}
-          {user.friend_subscription_id && <span className="text-xs text-accent-400">Доступ для друзей</span>}
+          {user.friend_subscription_id && <span className="text-xs text-accent-400">Гостевая ссылка</span>}
           {user.friend_subscription_id && user.subscription_end_date && (
             <span className="text-xs text-dark-400">
               {'До '}{new Date(user.subscription_end_date.replace(' ', 'T') + 'Z').toLocaleDateString('ru-RU')}
@@ -92,14 +91,14 @@ function UserRow({ user, onClick, formatAmount }: UserRowProps) {
               className={`rounded-full border px-2 py-0.5 text-xs ${
                 user.subscription_status === 'active'
                   ? 'border-success-500/30 bg-success-500/20 text-success-400'
-                  : user.subscription_status === 'trial'
+                  : ['friend','trial'].includes(user.subscription_status)
                     ? 'border-accent-500/30 bg-accent-500/20 text-accent-400'
                     : user.subscription_status === 'limited'
                       ? 'border-warning-500/30 bg-warning-500/20 text-warning-400'
                       : 'border-warning-500/30 bg-warning-500/20 text-warning-400'
               }`}
             >
-              {user.subscription_status === 'active'
+              {user.subscription_status === 'friend' ? 'Друг' : user.subscription_status === 'active'
                 ? t('admin.users.status.subscription')
                 : user.subscription_status === 'trial'
                   ? t('admin.users.status.trial')
@@ -160,7 +159,9 @@ export default function AdminUsers() {
   const { capabilities } = usePlatform();
 
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<string>('');
+  const [params] = useSearchParams();
+  const status = params.get('status');
+  const [statusFilter, setStatusFilter] = useState<string>(status === 'trial' || status === 'friend' ? status : '');
   const [sortBy, setSortBy] = useState<string>('created_at');
   const [offset, setOffset] = useState(0);
 
@@ -170,7 +171,7 @@ export default function AdminUsers() {
     queryKey: ['admin-users', offset, limit, sortBy, search, statusFilter] as const,
     queryFn: () => {
       const params: Record<string, unknown> = { offset, limit, sort_by: sortBy };
-      if (search) params.search = search;
+      if (search) params.search = search.trim().replace(/^@/, '');
       if (statusFilter) params.status = statusFilter;
       return adminUsersApi.getUsers(params as Parameters<typeof adminUsersApi.getUsers>[0]);
     },
@@ -225,8 +226,12 @@ export default function AdminUsers() {
         </button>
       </div>
 
-      <button onClick={() => navigate('/admin/friend-subscriptions')} className="admin-friends"><UserPlusIcon /> Доступ для друзей</button>
+      <button onClick={() => navigate('/admin/friend-subscriptions')} className="admin-friends"><UserPlusIcon /> Гостевые ссылки</button>
 
+      <div className="ops-segment ops-users-status" role="group" aria-label="Доступ пользователей">
+        {[['', 'Все'], ['active', 'Активные'], ['trial', 'Триал'], ['friend', 'Друзья']].map(([key, title]) =>
+          <button type="button" key={key} aria-pressed={statusFilter === key} onClick={() => { setStatusFilter(key); setOffset(0); }}>{title}</button>)}
+      </div>
       {/* Stats */}
       {stats && (
         <div className="admin-user-stats mb-6 grid grid-cols-3 gap-2 sm:gap-3">
@@ -238,7 +243,7 @@ export default function AdminUsers() {
           />
           <StatCard
             label="С подпиской"
-            value={stats.users_with_active_subscription}
+            value={stats.active_users ?? stats.users_with_active_subscription}
             icon={<SubscriptionIcon className="h-5 w-5" />}
             tone="accent"
           />
@@ -252,7 +257,7 @@ export default function AdminUsers() {
       )}
 
       {/* Filters */}
-      <div className="mb-4 flex flex-col gap-3">
+      <div className="ops-user-filters mb-4 flex flex-col gap-3">
         {/* Search fields row */}
         <div className="flex flex-col gap-3 sm:flex-row">
           <form onSubmit={handleSearch} className="flex-1">
@@ -286,6 +291,8 @@ export default function AdminUsers() {
             className="rounded-xl border border-dark-700 bg-dark-800 px-3 py-2 text-dark-100"
           >
             <option value="">{t('admin.users.filters.allStatuses')}</option>
+            <option value="friend">Друг</option>
+            <option value="trial">Пробный доступ</option>
             <option value="online">Сейчас онлайн</option>
             <option value="dormant_7">Не подключались 7 дней</option>
             <option value="dormant_30">Не подключались 30 дней</option>
@@ -313,9 +320,10 @@ export default function AdminUsers() {
         </div>
       </div>
 
+      <div className="ops-results" role="status">{loading ? 'Поиск…' : 'Найдено · ' + total}</div>
       {/* Users list */}
-      <div className="mb-4 space-y-2">
-        {loading ? (
+      <div className="ops-user-list mb-4">
+        {usersQuery.isError ? <p role="alert" className="p-4">Не удалось загрузить пользователей. Обновите список.</p> : loading ? (
           <SkeletonGroup className="space-y-3">
             <Skeleton variant="card" count={3} className="h-16" />
           </SkeletonGroup>

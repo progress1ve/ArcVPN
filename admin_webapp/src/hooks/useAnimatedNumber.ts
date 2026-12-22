@@ -10,6 +10,11 @@ export function useAnimatedNumber(target: number, duration = 1200): number {
   const rafRef = useRef<number>(0);
 
   useEffect(() => {
+    if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+      currentRef.current = target;
+      setValue(target);
+      return;
+    }
     const start = currentRef.current;
     const startTime = performance.now();
 

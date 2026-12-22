@@ -6,7 +6,7 @@ import { salesStatsApi } from '../../api/adminSalesStats';
 import { METHOD_LABELS } from '../../constants/paymentMethods';
 import { SALES_STATS } from '../../constants/salesStats';
 import { CardIcon, PercentIcon, WarningIcon } from '../../components/icons';
-import PaymentMethodIcon from '../PaymentMethodIcon';
+import { MethodMark, methodName } from '@/arcvpn/MethodMark';
 import { StatCard } from '../stats';
 import { StatsTabSkeleton } from './StatsTabSkeleton';
 
@@ -78,11 +78,11 @@ export function PaymentHealthTab({ params }: PaymentHealthTabProps) {
           <div className="space-y-3">
             {data.by_gateway.map((g) => (
               <div key={g.method} className="flex items-center gap-3">
-                <PaymentMethodIcon method={g.method} className="h-5 w-5 shrink-0" />
+                <MethodMark method={g.method} iconOnly />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-baseline justify-between gap-2">
                     <span className="truncate text-sm text-dark-200">
-                      {METHOD_LABELS[g.method] || g.method}
+                      {METHOD_LABELS[g.method] || methodName(g.method)}
                     </span>
                     <span className="shrink-0 text-xs text-dark-500">
                       {g.paid}/{g.total}

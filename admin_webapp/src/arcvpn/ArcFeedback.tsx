@@ -52,7 +52,7 @@ export default function ArcFeedback() {
           ].map(([kind, label, filter]) => (
             <button
               key={kind}
-              className="rounded-xl border border-dark-700 bg-dark-900/50 p-4 text-left hover:border-accent-400"
+              className="ops-fact rounded-xl border border-dark-700 bg-dark-900/50 p-4 text-left hover:border-accent-400"
               onClick={() => {
                 setAnswer(filter);
                 setCursor(0);

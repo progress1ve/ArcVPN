@@ -42,8 +42,13 @@ function getPreviousPeriodParams(period: {
   endDate?: string;
 }): SalesStatsParams | null {
   if (period.startDate && period.endDate) {
+    const datesOnly = period.startDate.length === 10 && period.endDate.length === 10;
     const start = new Date(period.startDate).getTime();
-    const length = new Date(period.endDate).getTime() - start;
+    const length = new Date(period.endDate).getTime() - start + (datesOnly ? 86_400_000 : 0);
+    if (datesOnly) return {
+      start_date: new Date(start - length).toISOString().slice(0, 10),
+      end_date: new Date(start - 86_400_000).toISOString().slice(0, 10),
+    };
     return {
       start_date: new Date(start - length).toISOString(),
       end_date: new Date(start).toISOString(),
@@ -61,7 +66,7 @@ function getPreviousPeriodParams(period: {
 }
 
 function computeDelta(current: number, previous: number): Delta | null {
-  if (previous === 0) return current === 0 ? null : { percent: 100, trend: 'up' };
+  if (previous === 0) return null;
   const percent = Math.round(((current - previous) / previous) * 1000) / 10;
   return { percent, trend: percent > 0 ? 'up' : percent < 0 ? 'down' : 'stable' };
 }
@@ -92,6 +97,7 @@ export default function AdminSalesStats() {
     data: summary,
     isLoading: summaryLoading,
     isError: summaryError,
+    error: summaryFailure,
   } = useQuery({
     queryKey: ['sales-stats', 'summary', params],
     queryFn: () => salesStatsApi.getSummary(params),
@@ -117,22 +123,9 @@ export default function AdminSalesStats() {
       newPaid: computeDelta(summary.new_paid_subscriptions, prevSummary.new_paid_subscriptions),
       renewals: computeDelta(summary.renewals_count, prevSummary.renewals_count),
       addonRevenue: computeDelta(summary.addon_revenue_kopeks, prevSummary.addon_revenue_kopeks),
-      manualTopup: computeDelta(summary.manual_topup_kopeks, prevSummary.manual_topup_kopeks),
+      manualTopup: computeDelta(summary.topup_kopeks, prevSummary.topup_kopeks),
     };
   }, [summary, prevSummary]);
-
-  // Active-subscriptions trend = net change over the period (new paid − expired),
-  // shown relative to the count at the start of the period. The active count
-  // itself is a "right now" snapshot, so a plain period-over-period delta would
-  // always be zero — this shows real growth/shrinkage instead.
-  const activeDelta = useMemo<Delta | null>(() => {
-    if (!summary) return null;
-    const net = summary.new_paid_subscriptions - summary.expired_subscriptions;
-    if (net === 0) return null;
-    const base = summary.active_subscriptions - net;
-    const percent = base > 0 ? Math.round((Math.abs(net) / base) * 1000) / 10 : 100;
-    return { percent, trend: net > 0 ? 'up' : 'down' };
-  }, [summary]);
 
   const tabs: { id: TabId; label: string }[] = [
     { id: 'trials', label: t('admin.salesStats.tabs.trials') },
@@ -162,7 +155,7 @@ export default function AdminSalesStats() {
       {/* Summary cards */}
       {summaryError && (
         <div className="rounded-xl bg-error-500/10 px-4 py-3 text-sm text-error-400">
-          {t('admin.salesStats.loadError')}
+          {summaryFailure?.message === 'Для точного отчёта выберите меньший период' ? summaryFailure.message : t('admin.salesStats.loadError')}
         </div>
       )}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 max-sm:[&>*:last-child:nth-child(odd)]:col-span-2">
@@ -185,7 +178,6 @@ export default function AdminSalesStats() {
           value={summaryLoading ? '...' : (summary?.active_subscriptions ?? 0)}
           icon={<TicketIcon className="h-5 w-5" />}
           tone="accent"
-          delta={activeDelta}
         />
         <StatCard
           label={t('admin.salesStats.summary.newPaid')}
@@ -235,12 +227,12 @@ export default function AdminSalesStats() {
           delta={deltas?.addonRevenue}
         />
         <StatCard
-          label={t('admin.salesStats.summary.manualTopup')}
+          label="Пополнения баланса"
           value={
             summaryLoading
               ? '...'
               : formatWithCurrency(
-                  (summary?.manual_topup_kopeks ?? 0) / SALES_STATS.KOPEKS_DIVISOR,
+                  (summary?.topup_kopeks ?? 0) / SALES_STATS.KOPEKS_DIVISOR,
                   0,
                 )
           }

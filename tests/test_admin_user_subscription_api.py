@@ -328,3 +328,133 @@ def test_editor_plan_limits_preserve_subscription_link_and_expiry(client, subscr
     assert response.status_code == 200
     assert tuple(subscription_db.execute("SELECT expires_at,sub_id,tariff_id FROM vpn_keys").fetchone()) == (*before,2)
     assert tuple(subscription_db.execute("SELECT device_limit,lte_quota_gb FROM users").fetchone()) == (5,0)
+
+
+@pytest.fixture
+def gift_db(subscription_db, monkeypatch):
+    from database.migrations import migration_84
+    from database import db_statistics
+    authorize(monkeypatch)
+    conn = subscription_db
+    conn.executescript("""
+        ALTER TABLE users ADD COLUMN device_limit INTEGER DEFAULT 2;
+        ALTER TABLE users ADD COLUMN identity_source TEXT DEFAULT 'telegram';
+        ALTER TABLE users ADD COLUMN lte_quota_gb INTEGER DEFAULT 5;
+        ALTER TABLE vpn_keys ADD COLUMN created_at TEXT;
+        ALTER TABLE vpn_keys ADD COLUMN panel_email TEXT;
+        ALTER TABLE vpn_keys ADD COLUMN panel_inbound_id INTEGER;
+        ALTER TABLE vpn_keys ADD COLUMN client_uuid TEXT;
+        ALTER TABLE vpn_keys ADD COLUMN server_id INTEGER;
+        ALTER TABLE vpn_keys ADD COLUMN tariff_id INTEGER;
+        ALTER TABLE vpn_keys ADD COLUMN traffic_limit INTEGER;
+        CREATE TABLE trial_entitlements(user_id INTEGER,vpn_key_id INTEGER,status TEXT,updated_at TEXT);
+        CREATE TABLE payments(id INTEGER PRIMARY KEY,user_id INTEGER,status TEXT,operation_type TEXT,
+            payment_type TEXT,offer_code TEXT,amount_cents INTEGER,amount_stars INTEGER,paid_at TEXT,period_days INTEGER);
+        INSERT INTO payments VALUES(1,1,'paid','renew','yookassa_qr',NULL,39900,0,datetime('now','-90 days'),30);
+        UPDATE vpn_keys SET expires_at=datetime('now','-15 days');
+    """)
+    migration_84(conn)
+    migration_84(conn)
+    monkeypatch.setattr(db_statistics, 'get_db', api.get_db)
+    monkeypatch.setattr(api.ASYNC_EXECUTOR, 'run', run_coro)
+
+    async def sync(key_id):
+        return True
+
+    monkeypatch.setattr(api, 'push_key_to_panel', sync)
+    return conn
+
+
+def gift_request(conn):
+    row = conn.execute('SELECT id,expires_at FROM vpn_keys').fetchone()
+    return dict(action='grant_friend', expected_key_id=row[0] if row else 0,
+                expected_expires_at=row[1] if row else '', days=30, device_limit=5)
+
+
+GIFT_TARGET = '/api/admin/users/700001/subscription'
+
+
+def test_friend_quota_and_eligibility(client, gift_db, monkeypatch):
+    monkeypatch.setattr(api, 'get_all_tariffs', lambda: [])
+    assert client.get(GIFT_TARGET).get_json()['gift_blocked'] is None
+    payload = dict(gift_request(gift_db), device_limit=2, lte_quota_gb=15)
+    for invalid in [True, -1, 1001, '15']:
+        assert client.patch(GIFT_TARGET, json=dict(payload, lte_quota_gb=invalid)).status_code == 400
+    assert gift_db.execute("SELECT lte_quota_gb FROM users").fetchone()[0] == 5
+    assert client.patch(GIFT_TARGET, json=payload).status_code == 200
+    assert tuple(gift_db.execute("SELECT device_limit,lte_quota_gb FROM users").fetchone()) == (2, 15)
+    gift_db.execute("INSERT INTO payments(id,user_id,status,operation_type,payment_type,amount_cents) VALUES(20,1,'paid','renew','yookassa_qr',39900)")
+    assert client.get(GIFT_TARGET).get_json()['gift_blocked'] == 'paid_access_active'
+
+
+def test_account_gift_and_purchase_are_mutually_exclusive(client, gift_db):
+    from database.db_statistics import get_subscriptions_stats
+    payload = gift_request(gift_db)
+    response = client.patch(GIFT_TARGET, json=payload)
+    assert response.status_code == 200
+    assert client.patch(GIFT_TARGET, json=payload).status_code == 409
+    assert gift_db.execute('SELECT device_limit FROM users').fetchone()[0] == 5
+    assert gift_db.execute('SELECT sub_id FROM vpn_keys').fetchone()[0] == 'stable'
+    assert gift_db.execute('SELECT sum(amount_cents) FROM payments').fetchone()[0] == 39900
+    stats = get_subscriptions_stats()
+    assert (stats['friends'], stats['paid'], stats['trial']) == (1, 0, 0)
+    gift_db.execute("""INSERT INTO payments VALUES
+        (2,1,'succeeded','renew','yookassa_qr',NULL,14500,0,datetime('now'),30)""")
+    stats = get_subscriptions_stats()
+    assert (stats['friends'], stats['paid'], stats['trial']) == (0, 1, 0)
+    assert client.patch(GIFT_TARGET, json=gift_request(gift_db)).get_json()['error'] == 'paid_access_active'
+
+
+def test_account_gift_keeps_free_days_and_expires(client, gift_db):
+    from database.db_statistics import get_subscriptions_stats
+    gift_db.execute("UPDATE vpn_keys SET expires_at=datetime('now','+3 days')")
+    gift_db.execute("INSERT INTO trial_entitlements VALUES(1,10,'active',NULL)")
+    assert get_subscriptions_stats()['trial'] == 1
+    assert client.patch(GIFT_TARGET, json=gift_request(gift_db)).status_code == 200
+    assert gift_db.execute("SELECT expires_at>datetime('now','+32 days') FROM vpn_keys").fetchone()[0]
+    stats = get_subscriptions_stats()
+    assert (stats['friends'], stats['paid'], stats['trial']) == (1, 0, 0)
+    gift_db.execute("UPDATE vpn_keys SET expires_at=datetime('now','-1 day')")
+    assert get_subscriptions_stats()['friends'] == 0
+
+
+@pytest.mark.parametrize('bad', [{'days': -1}, {'days': True}, {'device_limit': 0}, {'device_limit': 101}])
+def test_gift_validation(client, gift_db, bad):
+    assert client.patch(GIFT_TARGET, json={**gift_request(gift_db), **bad}).status_code == 400
+    assert not gift_db.execute('SELECT * FROM account_friend_access').fetchone()
+
+
+def test_gift_guard_and_partial_retry(client, gift_db, monkeypatch):
+    payload = gift_request(gift_db)
+    gift_db.execute("UPDATE users SET is_banned=1")
+    assert client.patch(GIFT_TARGET, json=payload).status_code == 409
+    gift_db.execute("UPDATE users SET is_banned=0")
+    gift_db.execute("UPDATE vpn_keys SET panel_disabled_at=CURRENT_TIMESTAMP")
+    assert client.patch(GIFT_TARGET, json=payload).status_code == 409
+    gift_db.execute("UPDATE vpn_keys SET panel_disabled_at=NULL")
+    original = api.push_key_to_panel
+
+    async def failed(key_id):
+        return False
+
+    monkeypatch.setattr(api, 'push_key_to_panel', failed)
+    result = client.patch(GIFT_TARGET, json=payload)
+    assert result.status_code == 502 and result.get_json()['term_saved']
+    monkeypatch.setattr(api, 'push_key_to_panel', original)
+    after = gift_request(gift_db)
+    assert client.patch(GIFT_TARGET, json={**after, 'action': 'sync_term'}).status_code == 200
+    assert after == gift_request(gift_db)
+
+
+def test_gift_can_start_without_previous_subscription(client, gift_db, monkeypatch):
+    from bot.services import account_gift
+
+    async def prepare(uid, devices):
+        return dict(uid=uid, name='fixture', uuid='fixture', server=1, tariff=1)
+
+    monkeypatch.setattr(account_gift, 'prepare_identity', prepare)
+    gift_db.execute("DELETE FROM vpn_keys")
+    payload = gift_request(gift_db)
+    assert client.patch(GIFT_TARGET, json=payload).status_code == 200
+    assert client.patch(GIFT_TARGET, json=payload).status_code == 409
+    assert gift_db.execute("SELECT COUNT(*) FROM vpn_keys").fetchone()[0] == 1

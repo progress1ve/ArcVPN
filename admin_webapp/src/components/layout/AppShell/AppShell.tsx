@@ -132,6 +132,7 @@ export function AppShell({ children }: AppShellProps) {
     path: string,
     label: string,
     Icon: React.ComponentType<{ className?: string }>,
+    mobile = false,
   ) => {
     const active = isActive(path);
     return (
@@ -148,7 +149,7 @@ export function AppShell({ children }: AppShellProps) {
       >
         {active && (
           <motion.span
-            layoutId="desktop-nav-active"
+            layoutId={mobile ? 'mobile-admin-active' : 'desktop-nav-active'}
             className={cn(
               // Подсветка-пилюля активного пункта — «приподнята» над треком капсулы
               'absolute inset-0 rounded-full shadow-sm',
@@ -158,7 +159,7 @@ export function AppShell({ children }: AppShellProps) {
           />
         )}
         <Icon className="relative h-4 w-4 shrink-0" />
-        <span className="relative whitespace-nowrap">{label}</span>
+        <span className="relative whitespace-nowrap">{mobile && label === 'Пользователи' ? 'Люди' : mobile && label === 'Статистика' ? 'Сводка' : label}</span>
       </Link>
     );
   };
@@ -289,11 +290,16 @@ export function AppShell({ children }: AppShellProps) {
       {/* Боковые отступы не меньше вырезов (альбомная ориентация iPhone); снизу —
           просвет под панелью: фиксированные 112px в standalone iOS не хватало,
           и низ контента уходил под неё. */}
-      <main className={cn(adminPage && 'admin-workspace 2xl:max-w-[2000px]', "mx-auto max-w-6xl py-6 pb-[calc(var(--mobile-nav-clearance)+0.5rem)] pl-[max(1rem,env(safe-area-inset-left,0px))] pr-[max(1rem,env(safe-area-inset-right,0px))] lg:px-6 lg:pb-8")}>
+      <main className={cn(adminPage && 'admin-workspace', "mx-auto max-w-6xl py-6 pb-[calc(var(--mobile-nav-clearance)+0.5rem)] pl-[max(1rem,env(safe-area-inset-left,0px))] pr-[max(1rem,env(safe-area-inset-right,0px))] lg:px-6 lg:pb-8")}>
         {children}
       </main>
 
       {/* Mobile Bottom Navigation — только на экранах её кнопок */}
+      {adminPage && !mobileMenuOpen && !location.pathname.startsWith('/admin/tickets/') && (
+        <nav className="ops-dock" aria-label="Разделы панели">
+          {desktopNav.map((item) => renderNavLink(item.path, item.label, item.icon, true))}
+        </nav>
+      )}
       {showMobileNav && <MobileBottomNav items={navItems} isMenuOpen={mobileMenuOpen} />}
     </div>
   );

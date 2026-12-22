@@ -64,7 +64,7 @@ export function AddonsTab({ params }: AddonsTabProps) {
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5 max-lg:[&>*:last-child:nth-child(odd)]:col-span-2">
         <StatCard
-          label={t('admin.salesStats.addons.totalPurchases')}
+          label="Всего докупок"
           value={data.total_purchases}
           icon={<PlusIcon className="h-5 w-5" />}
           tone="accent"
@@ -76,19 +76,19 @@ export function AddonsTab({ params }: AddonsTabProps) {
           tone="neutral"
         />
         <StatCard
-          label={t('admin.salesStats.addons.revenue')}
+          label="Все докупки, доход"
           value={formatWithCurrency(data.addon_revenue_kopeks / SALES_STATS.KOPEKS_DIVISOR, 0)}
           icon={<BanknotesIcon className="h-5 w-5" />}
           tone="success"
         />
         <StatCard
-          label={t('admin.salesStats.addons.devicePurchases')}
+          label="Покупки с устройствами"
           value={data.device_purchases}
           icon={<DevicesIcon className="h-5 w-5" />}
           tone="accent"
         />
         <StatCard
-          label={t('admin.salesStats.addons.deviceRevenue')}
+          label="Доход только за устройства"
           value={formatWithCurrency(data.device_revenue_kopeks / SALES_STATS.KOPEKS_DIVISOR, 0)}
           icon={<CardIcon className="h-5 w-5" />}
           tone="success"

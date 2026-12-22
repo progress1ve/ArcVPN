@@ -248,3 +248,12 @@ def test_admin_operational_registries_use_live_database(client, detail_db):
     assert traffic["total"] == 3
     assert traffic["items"][0]["telegram_id"] == 700001
     assert traffic["items"][0]["total_bytes"] == 1024
+
+
+def test_weekly_summary_is_not_limited_to_search_or_status(client, detail_db):
+    detail_db.execute("UPDATE payments SET paid_at=datetime('now','-2 days') WHERE id=1")
+    detail_db.execute("UPDATE payments SET paid_at=datetime('now','-8 days') WHERE id=2")
+    response = client.get("/api/admin/payments?period=24h&search=nonexistent").get_json()
+    assert response['total'] == 0
+    assert sorted((row['previous'], row['orders']) for row in response['weekly']) == [(0, 1), (1, 1)]
+    assert client.get("/api/admin/payments?status=successful").get_json()['total'] == 2
