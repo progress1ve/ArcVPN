@@ -133,7 +133,6 @@
 .composer .circle svg { margin-left: 2px; }
 .arc-chat > .arc-problem { margin-block: 6px; }
 @media (min-width: 900px) {
-  .page-friends, .page-support { display: flex; flex-direction: column; justify-content: center; }
   .arc-page.page-chat { padding-block: calc(28px + var(--safe-top)) calc(24px + var(--safe-bottom)); }
   .arc-chat .arc-header h1 { font-size: 22px; }
   .support-intro p { max-width: 326px; }

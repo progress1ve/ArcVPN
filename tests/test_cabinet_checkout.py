@@ -41,6 +41,26 @@ def client(monkeypatch):
     return api.app.test_client()
 
 
+def test_catalog_display_rate_is_optional_and_fresh(client, monkeypatch):
+    with closing(sqlite3.connect(":memory:")) as conn:
+        monkeypatch.setattr(api, "get_db", lambda: nullcontext(conn))
+        monkeypatch.setattr(db_settings, "get_yookassa_credentials", lambda: ("", ""))
+        monkeypatch.setattr(db_settings, "is_heleket_configured", lambda: False)
+        monkeypatch.setattr(db_settings, "is_cryptobot_configured", lambda: False)
+
+        def hint():
+            return client.get("/api/tariffs").get_json()["usd_rub_kopecks"]
+
+        assert hint() is None
+        conn.execute("CREATE TABLE exchange_rates(currency_pair TEXT, rate INTEGER, updated_at TEXT)")
+        conn.execute("INSERT INTO exchange_rates VALUES('USD_RUB', 8400, datetime('now', '-49 hours'))")
+        assert hint() is None
+        conn.execute("UPDATE exchange_rates SET updated_at = datetime('now')")
+        assert hint() == 8400
+        conn.execute("UPDATE exchange_rates SET rate = 0")
+        assert hint() is None
+
+
 def test_personal_quote_requires_auth_and_public_quote_stays_cacheable(client, monkeypatch):
     monkeypatch.setattr(api, "_webapp_telegram_id", lambda: None)
     lookup = Mock(return_value=OFFER)
@@ -86,6 +106,7 @@ def test_standard_only_discount_does_not_apply_to_a_custom_plan(client, monkeypa
 
 @pytest.mark.parametrize("configured", [True, False])
 def test_methods_and_addon_prices_come_from_backend(client, monkeypatch, configured):
+    monkeypatch.setattr(api, "_display_usd_rub_kopecks", lambda: None)
     monkeypatch.setattr(db_settings, "get_yookassa_credentials", lambda: ("fixture", "configured" if configured else " "))
     monkeypatch.setattr(db_settings, "is_heleket_configured", lambda: False)
     monkeypatch.setattr(db_settings, "is_cryptobot_configured", lambda: False)

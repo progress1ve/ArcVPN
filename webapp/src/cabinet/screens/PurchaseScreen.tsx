@@ -234,7 +234,7 @@ function Purchase({ account, catalog, custom }: { account: Account; catalog: Cat
                       </strong>
                       <small>
                         {item.period_months > 1
-                          ? money(Math.round(final / 100 / item.period_months) * 100) + ' / мес.'
+                          ? money(Math.round(final / 100 / item.period_months) * 100) + '/мес.'
                           : 'за весь срок'}
                       </small>
                       {returning ? (

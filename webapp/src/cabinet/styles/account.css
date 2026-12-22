@@ -10,11 +10,8 @@
     radial-gradient(ellipse min(52vw,420px) 47% at 50% 9%, #2968ed35, transparent 100%),
     radial-gradient(ellipse min(86vw,745px) 75% at 50% 4%, #102040, #0b1429 52%, transparent 100%);
 }
-.page-home {
-  display: grid;
-  align-content: center;
-  --top: calc(var(--safe-top) + clamp(24px,5dvh,60px));
-  --foot: calc(108px + var(--safe-bottom));
+.arc:has(.page-home)::before {
+  background: url('../assets/home-light.webp') center top / min(145vw, 1240px) 100% no-repeat;
 }
 .arc-home {
   --block-gap: clamp(14px,2.1dvh,20px);
@@ -93,9 +90,7 @@
   place-items: center;
   color: var(--sub);
 }
-.page-profile { --top: calc(26px + var(--safe-top)); }
 @media (max-width: 899px) {
-  .page-profile { --foot: calc(110px + var(--safe-bottom)); }
   .arc:has(.page-profile)::after {
     content: '';
     pointer-events: none;
@@ -151,7 +146,8 @@
   background: linear-gradient(150deg,#6896ff,#2354c8 80%);
   box-shadow: inset 0 1px #ffffff38, 0 10px 24px #02071144;
 }
-.avatar img { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+.avatar:has(img) { position: relative; background: none; box-shadow: none; overflow: hidden; }
+.avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .arc .profile-identity h1 { margin-top: 13px; font-size: 24px; }
 .profile-identity p { margin-top: 4px; font-size: 15px; color: var(--sub); }
 .status-pill {
@@ -279,16 +275,15 @@
 .incy-mark { font: 600 17px/1 var(--font); letter-spacing: -.07em; }
 .row-icon .incy-mark { font-size: 13px; }
 @media (min-width: 900px) {
-  .page-home { max-width: 604px; --foot: calc(48px + var(--safe-bottom)); }
+  .page-home { max-width: 604px; }
   .arc-home .arc-brand { font-size: 23px; }
   .arc-home .arc-btn { min-height: 64px; }
   .arc-home .home-shortcuts button { min-height: 158px; padding: 20px; }
   .home-shortcuts .arc-art { width: 46%; height: 73%; right: 8px; bottom: 7px; }
   .home-stats small { font-size: 13px; }
-  .page-profile { --top: calc(42px + var(--safe-top)); }
 }
 @media (min-width: 1120px) {
-  .page-profile { max-width: min(990px,100% - 288px); display: grid; align-content: center; }
+  .page-profile { max-width: min(990px,100% - 288px); }
   .arc-profile { display: grid; grid-template-columns: minmax(0, .94fr) minmax(0, 1fr); gap: 42px; align-items: center; }
   .profile-identity { margin-bottom: 30px; }
   .profile-identity::before, .avatar-backdrop { inset: -108px -42px -85px; }

@@ -338,9 +338,14 @@ test('Оба стикера оплаты продолжают двигаться
   await page.locator('.purchase-confirm').click()
   for (const stage of ['summary', 'confirmation']) {
     if (stage === 'confirmation') await sbpOption(page).click()
-    const sticker = page.locator('.payment-sticker svg')
+    const sticker = page.locator('.payment-emblem .payment-sticker svg')
     await expect(sticker).toBeVisible()
     await page.waitForTimeout(3250)
+    if (stage === 'summary') {
+      const mark = page.locator('.sbp-mark svg')
+      const initial = await mark.innerHTML()
+      await expect.poll(() => mark.innerHTML(), { timeout: 2400 }).not.toBe(initial)
+    }
     const frame = await sticker.innerHTML()
     await expect.poll(() => sticker.innerHTML(), { timeout: 2400 }).not.toBe(frame)
   }

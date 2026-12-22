@@ -57,7 +57,11 @@ export function PaymentSticker({
   return <LottiePaymentSticker showSbp={confirmation} />
 }
 
-function LottiePaymentSticker({ showSbp }: { showSbp: boolean }) {
+export function SbpMark() {
+  return <LottiePaymentSticker showSbp compact />
+}
+
+function LottiePaymentSticker({ showSbp, compact }: { showSbp: boolean; compact?: boolean }) {
   const container = useRef<HTMLSpanElement>(null)
   useEffect(() => {
     const element = container.current
@@ -107,9 +111,9 @@ function LottiePaymentSticker({ showSbp }: { showSbp: boolean }) {
     }
   }, [showSbp])
   return (
-    <div className="payment-emblem" aria-hidden="true">
+    <span className={compact ? 'payment-mark sbp-mark' : 'payment-emblem'} aria-hidden="true">
       <span ref={container} className="payment-sticker" />
       <img src={showSbp ? sbpStill : billsStill} width="96" height="96" alt="" />
-    </div>
+    </span>
   )
 }

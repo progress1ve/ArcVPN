@@ -168,8 +168,12 @@ test('В профиле Telegram фон берётся из фото, а поч�
   )
   const email = 'alexander_m17@example.org'
   Object.assign(data.account, { email, email_verified: true })
+  const preload = page.waitForRequest(photo)
   await page.goto('/app')
+  await preload
   await tab(page, 'Профиль').click()
+  await expect(page.locator('.avatar')).toHaveCSS('box-shadow', 'none')
+  await expect(page.locator('.avatar')).toHaveCSS('background-image', 'none')
   const bg = page.locator('.avatar-backdrop img')
   await expect(bg).toHaveAttribute('src', photo)
   await expect(page.locator('.avatar img')).toHaveAttribute('src', photo)

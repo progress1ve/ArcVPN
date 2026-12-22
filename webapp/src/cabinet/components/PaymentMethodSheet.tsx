@@ -7,7 +7,7 @@ import { api } from '../lib/api'
 import { dayLabel, money, monthLabel, products } from '../lib/format'
 import { Button, Legal, Metric, Problem } from './Controls'
 import { Sheet } from './Sheet'
-import { CryptoPaymentArtwork, PaymentSticker } from './PaymentSticker'
+import { CryptoPaymentArtwork, PaymentSticker, SbpMark } from './PaymentSticker'
 
 const promoErrors: Record<string, string> = {
   promocode_not_found: 'Промокод не найден.',
@@ -69,6 +69,11 @@ export function PaymentMethodSheet({ order, close, initialPromo, onRemovePromo, 
       ? order.binding.expectedAmountCents
       : order.amount
   const amount = promo ? Math.round(promo.final_amount_rub * 100) : base
+  const rate = catalog?.usd_rub_kopecks
+  const dollars =
+    (selectedMethod === 'crypto' || selectedMethod === 'cryptobot') && rate && rate > 0
+      ? (amount / rate).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+      : null
   const signature = JSON.stringify(order)
   const [confirmed, setConfirmed] = useState(signature)
   const changed = signature !== confirmed || invalid
@@ -151,7 +156,10 @@ export function PaymentMethodSheet({ order, close, initialPromo, onRemovePromo, 
       <div key={selectedMethod ?? 'methods'} className="payment-summary">
         <PaymentSticker confirmation={confirmation} method={selectedMethod} />
         <strong key={amount} aria-live="polite">
-          <Metric value={money(amount)} />
+          <span>
+            <Metric value={money(amount)} />
+          </span>
+          {dollars && <span className="usd-estimate">≈ ${dollars}</span>}
         </strong>
         <p>{description}</p>
       </div>
@@ -169,9 +177,7 @@ export function PaymentMethodSheet({ order, close, initialPromo, onRemovePromo, 
               disabled={locked || invalid}
               onClick={() => choose('sbp')}
             >
-              <span className="payment-mark" aria-hidden="true">
-                <img src={import.meta.env.BASE_URL + 'assets/payments/sbp.svg'} width="34" height="42" alt="" />
-              </span>
+              <SbpMark />
               <span className="row-label">
                 <strong>СБП</strong>
                 <small>Через приложение банка</small>

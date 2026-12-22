@@ -15,8 +15,8 @@
   background: var(--choice);
   box-shadow: var(--choice-edge);
 }
-.arc-plan > span { width: 100%; display: flex; justify-content: space-between; gap: 2px; align-items: center; font-size: 15px; font-weight: 600; }
-.arc-plan > span { min-height: 21px; }
+.arc-plan > span { min-height: 24px; width: 100%; display: flex; justify-content: space-between; gap: 2px; align-items: center; font-size: 15px; font-weight: 600; }
+.arc-plan small { min-height: 22px; display: flex; align-items: center; }
 .arc-plan > span svg { color: var(--blue-light); }
 .arc-plan strong { margin: 12px 0 3px; font-size: 24px; line-height: 1.2; letter-spacing: -.03em; }
 .arc-plan em { position: absolute; right: 14px; bottom: 14px; background: rgb(52 104 235 / 17%); font-size: 13px; padding: 2px 6px; font-weight: 500; border-radius: 999px; font-style: normal; color: var(--blue-light); }
@@ -33,7 +33,9 @@
 .arc-facts dd { margin: 0; font-weight: 500; }
 .plan-utilities .arc-row { padding: 11px 15px; min-height: 56px; }
 .plan-utilities .row-icon { background: none; width: 23px; }
-.purchase-confirm { justify-content: space-between; margin-top: 2px; }
+.purchase-confirm { margin-top: 2px; }
+.arc .purchase-confirm.primary:disabled { background: var(--control); color: var(--sub); opacity: 1; box-shadow: none; }
+.purchase-confirm:has(> span) { justify-content: space-between; text-align: left; }
 .purchase-confirm > span { font-weight: 600; white-space: nowrap; }
 .purchase-confirm .arc-unit { font-size: .95em; color: inherit; }
 .offer-blocked, .builder { display: grid; gap: 14px; }
@@ -71,12 +73,18 @@
 .payment-sheet .sheet-body { gap: 14px; }
 .payment-summary { text-align: center; padding-bottom: 5px; }
 .payment-summary > strong {
-  display: block;
+  display: flex;
+  justify-content: center;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  white-space: nowrap;
   font-size: clamp(36px,10.6vw,46px);
   letter-spacing: -.035em;
   line-height: 1.16;
 }
 .payment-summary .arc-unit { font-size: .73em; color: var(--quiet); font-weight: 500; }
+.usd-estimate { color: var(--sub); font-size: .48em; letter-spacing: -.02em; font-weight: 500; }
 .payment-summary p { margin-top: 6px; }
 .payment-emblem {
   display: grid;
@@ -87,12 +95,13 @@
   grid-template: minmax(0,1fr) / 1fr;
   width: 146px;
 }
-.payment-sticker, .payment-emblem > img, .payment-emblem > picture { grid-area: 1 / 1; width: auto; height: 100%; aspect-ratio: 1; }
+.payment-sticker, .sbp-mark > img, .payment-emblem > img, .payment-emblem > picture { grid-area: 1 / 1; width: auto; height: 100%; aspect-ratio: 1; }
 .payment-sticker { visibility: hidden; }
 .payment-sticker[data-playing] { visibility: visible; }
 .payment-sticker[data-playing] + img { visibility: hidden; }
 .method-option .row-label strong { font-size: 17px; font-weight: 600; }
 .payment-mark { display: grid; min-width: 42px; place-items: center; flex: none; }
+.sbp-mark { height: 42px; grid-template: minmax(0,1fr) / 42px; }
 .crypto-payment-artwork { display: block; }
 .payment-mark .crypto-payment-artwork { width: 42px; }
 .crypto-payment-artwork img { display: block; width: 100%; height: 100%; object-fit: contain; }
@@ -142,6 +151,8 @@
 }
 @media (max-width: 346px) {
   .arc-plan > span { font-size: 13px; }
+  .arc-plan small, .arc-plan em { font-size: 12px; }
+  .arc-plan em { padding-inline: 4px; }
   .method-option .row-label strong { font-size: 15px; }
 }
 

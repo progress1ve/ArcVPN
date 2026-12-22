@@ -3,6 +3,7 @@ import { test, expect } from './fixture'
 for (const [width, height] of [[360, 600], [390, 844], [768, 745], [1280, 900], [1440, 900]]) {
   test(`Графика оплаты · ${width} × ${height}`, async ({ page, data }, info) => {
     data.catalog.payment_methods = { sbp: true, card: true, crypto: true, cryptobot: true }
+    data.catalog.usd_rub_kopecks = width === 768 ? null : 8400
     await page.setViewportSize({ width, height })
     await page.goto('/app?screen=tariffs&product=standard&months=3')
     await page.locator('.purchase-confirm').click()
@@ -23,7 +24,9 @@ for (const [width, height] of [[360, 600], [390, 844], [768, 745], [1280, 900], 
     await expect.poll(() => dialog.locator('.method-options img').evaluateAll((images) =>
       images.every((image) => (image as HTMLImageElement).naturalWidth > 0),
     )).toBe(true)
-    await expect(dialog.locator('.payment-sticker')).toHaveAttribute('data-playing', 'true')
+    await expect(dialog.locator('.payment-emblem .payment-sticker')).toHaveAttribute('data-playing', 'true')
+    await expect(dialog.locator('.sbp-mark svg')).toBeVisible()
+    await expect(dialog.locator('.usd-estimate')).toHaveCount(0)
     await expectContentFits()
     await dialog.screenshot({ path: info.outputPath('methods.png'), animations: 'disabled' })
     for (const [label, art, title] of [
@@ -43,6 +46,9 @@ for (const [width, height] of [[360, 600], [390, 844], [768, 745], [1280, 900], 
       await page.emulateMedia({ reducedMotion: 'no-preference' })
       await button.click()
       await expect(dialog).toHaveAccessibleName('Оплата ' + title)
+      const estimate = dialog.locator('.usd-estimate')
+      if (width === 768) await expect(estimate).toHaveCount(0)
+      else await expect(estimate).toHaveText('≈ $4,75')
       await expect.poll(() => confirmationImage.evaluate(currentSrc)).toMatch(animated)
       await expectContentFits()
       await dialog.screenshot({ path: info.outputPath(art + '.png'), animations: 'disabled' })

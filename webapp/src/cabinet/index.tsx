@@ -1,5 +1,6 @@
 import { createRoot } from 'react-dom/client'
 import { Component, type ReactNode } from 'react'
+import { getTelegramPhoto } from './lib/avatar'
 import { Cabinet } from './Cabinet'
 import './styles/base.css'
 import './styles/navigation.css'
@@ -26,6 +27,12 @@ class Boundary extends Component<{ children: ReactNode }> {
 }
 
 export function mountCabinet(element: HTMLElement) {
+  const photo = getTelegramPhoto()
+  if (photo) {
+    const avatar = new Image()
+    avatar.referrerPolicy = 'no-referrer'
+    avatar.src = photo
+  }
   const root = createRoot(element)
   root.render(
     <Boundary>

@@ -4082,6 +4082,20 @@ def _cabinet_discount_price(offer, tariff, custom_quote=None):
     return compute_discounted_price_cents(base, offer["discount_percent"])[0]
 
 
+def _display_usd_rub_kopecks() -> Optional[int]:
+    """Optional catalog hint only. Never fetch a rate on the checkout path."""
+    try:
+        with get_db() as conn:
+            row = conn.execute(
+                """SELECT rate FROM exchange_rates
+                   WHERE currency_pair = 'USD_RUB' AND typeof(rate) = 'integer' AND rate > 0
+                   AND datetime(updated_at) BETWEEN datetime('now', '-48 hours') AND datetime('now')"""
+            ).fetchone()
+        return row[0] if row else None
+    except sqlite3.Error:
+        return None
+
+
 @app.route('/api/tariffs')
 def api_tariffs():
     """Каталог, цены докупки и доступность способов оплаты в кабинете."""
@@ -4116,6 +4130,7 @@ def api_tariffs():
     ready = all(str(value or "").strip() for value in get_yookassa_credentials())
     response = jsonify({
         "ok": True, "tariffs": tariffs,
+        "usd_rub_kopecks": _display_usd_rub_kopecks(),
         "addons": {
             "lte_prices_rub": BYPASS_ADDON_PRICES_RUB,
             "device_price_rub": DEVICE_ADDON_PRICE_RUB,

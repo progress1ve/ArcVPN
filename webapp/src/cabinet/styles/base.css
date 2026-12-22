@@ -35,8 +35,10 @@
   --spring: cubic-bezier(.2,.8,.26,1.28);
   --gutter: clamp(16px,4.7vw,28px);
   --gap: 12px;
-  --top: calc(var(--safe-top) + clamp(16px,3.8dvh,38px));
-  --foot: calc(116px + var(--safe-bottom));
+  --page-space: clamp(16px,3.8dvh,36px);
+  --nav-space: 80px;
+  --top: calc(var(--safe-top) + var(--page-space));
+  --foot: calc(var(--safe-bottom) + var(--page-space) + var(--nav-space));
   --font: -apple-system, BlinkMacSystemFont, 'Inter Variable', Inter, Manrope, 'SF Pro Display', 'SF Pro Text', sans-serif;
   font-synthesis: none;
   -webkit-font-smoothing: antialiased;
@@ -111,9 +113,15 @@
   margin-inline: auto;
   animation: arc-arrive .29s cubic-bezier(.18,.8,.35,1);
 }
-.arc-page.inner { --foot: calc(34px + var(--safe-bottom)); }
-.arc-center, .arc-login, .page-connect { display: flex; flex-direction: column; justify-content: center; }
-.arc-center { align-items: center; gap: 20px; padding-block: 24px; }
+/* Center only the spare space. Long screens grow with their content. */
+.arc-page:not(.page-chat, .page-access) {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.arc-page:not(.page-chat, .page-access) > * { flex-shrink: 0; min-width: 0; }
+.arc-page:is(.inner, .arc-login, .arc-center) { --foot: calc(var(--safe-bottom) + var(--page-space)); }
+.arc-center { align-items: center; gap: 20px; }
 .arc-brand { display: flex; align-items: center; justify-content: center; gap: 7px; font-size: 21px; font-weight: 700; letter-spacing: -.035em; }
 .arc-brand img { object-fit: contain; }
 .arc-header {
@@ -289,9 +297,13 @@
 [aria-checked=true] .arc-switch::before { transform: translateX(19px); }
 @keyframes arc-arrive { from { opacity: .15; transform: translateY(6px); } }
 @keyframes arc-rise { from { opacity: 0; transform: translateY(60px); } }
+@media (max-width: 355px) { .arc { --nav-space: 76px; } }
+@media (max-height: 440px) and (max-width: 899px) {
+  .arc { --nav-space: 66px; }
+}
 @media (max-width: 899px) { .arc-header .back.native { display: none; } }
 @media (min-width: 900px) {
-  .arc { --foot: calc(42px + var(--safe-bottom)); --top: calc(44px + var(--safe-top)); }
+  .arc { --nav-space: 0px; }
   .arc-page { max-width: 620px; }
   .arc-sheet {
     inset: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);

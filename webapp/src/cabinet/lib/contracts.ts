@@ -46,6 +46,7 @@ export interface Plan {
 }
 
 export interface Catalog {
+  usd_rub_kopecks?: number | null
   tariffs: Plan[]
   payment_methods: { sbp: boolean; card: boolean; crypto?: boolean; cryptobot?: boolean }
   addons: { lte_prices_rub: Record<number, number>; device_price_rub: number; max_devices: number }
