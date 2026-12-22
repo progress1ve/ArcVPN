@@ -8,10 +8,11 @@
 """
 import json
 import logging
+from pathlib import Path
 from typing import Optional, List
 
 from aiogram.types import (
-    Message, InlineKeyboardButton, InlineKeyboardMarkup,
+    FSInputFile, Message, InlineKeyboardButton, InlineKeyboardMarkup,
 )
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiogram.fsm.context import FSMContext
@@ -22,6 +23,15 @@ logger = logging.getLogger(__name__)
 
 # Допустимые типы медиа
 ALL_MEDIA_TYPES = ['text', 'photo', 'video', 'animation']
+
+# Используем обложки вместо старых фото из Telegram. При следующей
+# загрузке через редактор custom_photo вернёт приоритет выбранному фото.
+_TEMPLATE_COVERS = {
+    "main_page_text": "arc-cabinet-v8.png",
+    "tariff_select_text": "arc-tariffs-v1.png",
+    "payment_select_text": "arc-payment-v3.png",
+    "help_page_text": "arc-help-v1.png",
+}
 
 
 def get_message_data(key: str, default_text: str = '') -> dict:
@@ -89,6 +99,8 @@ def save_message_data(key: str, message: Message, allowed_types: Optional[List[s
         data['text'] = get_message_text_for_storage(message, 'html') if message.caption else ''
     elif message.photo:
         data['photo_file_id'] = message.photo[-1].file_id
+        if key in _TEMPLATE_COVERS:
+            data['custom_photo'] = True
         data['text'] = get_message_text_for_storage(message, 'html') if message.caption else ''
     elif message.text:
         data['text'] = get_message_text_for_storage(message, 'html')
@@ -214,16 +226,20 @@ async def send_editor_message(
     animation = data.get('animation_file_id')
     video = data.get('video_file_id')
     
-    media_file_id = None
+    media_file = None
     if animation:
         text = f"{text}\n\n🎞 <i>(к сообщению прикреплена GIF)</i>"
     elif video:
         text = f"{text}\n\n🎬 <i>(к сообщению прикреплено видео)</i>"
+    elif key in _TEMPLATE_COVERS and not data.get("custom_photo"):
+        cover = Path(__file__).resolve().parents[1] / "assets" / _TEMPLATE_COVERS[key]
+        if len(text) <= 1024 and cover.is_file():
+            media_file = FSInputFile(cover)
     elif photo:
-        media_file_id = photo
+        media_file = photo
     
     return await safe_edit_or_send(
         message, text,
         reply_markup=reply_markup,
-        photo=media_file_id,
+        photo=media_file,
     )

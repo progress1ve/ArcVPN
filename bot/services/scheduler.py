@@ -238,7 +238,7 @@ async def _send_lifecycle_batch(bot: Bot) -> None:
             continue
         try:
             await bot.send_photo(
-                row["telegram_id"], FSInputFile(os.path.join(assets, "arc-feedback-v2.png")),
+                row["telegram_id"], FSInputFile(os.path.join(assets, "arc-feedback-v3.png")),
                 **RATING_MESSAGE.as_caption_kwargs(),
                 reply_markup=rating_keyboard(),
             )
@@ -247,6 +247,7 @@ async def _send_lifecycle_batch(bot: Bot) -> None:
         except Exception as exc:
             delivery_failed(row, exc, "rating")
 
+    winback_cover = os.path.join(assets, "arc-winback-v2.png")
     for row in winback_users:
         if row["id"] in blocked_this_batch:
             continue
@@ -258,7 +259,7 @@ async def _send_lifecycle_batch(bot: Bot) -> None:
         ])
         try:
             await bot.send_photo(
-                row["telegram_id"], FSInputFile(os.path.join(assets, "arc-winback-v1.png")),
+                row["telegram_id"], FSInputFile(winback_cover),
                 **WINBACK_MESSAGE.as_caption_kwargs(), reply_markup=kb,
             )
             with get_db() as conn:
@@ -286,7 +287,7 @@ async def _send_lifecycle_batch(bot: Bot) -> None:
             [InlineKeyboardButton(text="Почему не подошло?", callback_data="lifecycle_offer:reason")],
         ])
         try:
-            await bot.send_photo(row["telegram_id"], FSInputFile(os.path.join(assets, "arc-winback-v1.png")),
+            await bot.send_photo(row["telegram_id"], FSInputFile(winback_cover),
                                  **caption.as_caption_kwargs(), reply_markup=kb)
             with get_db() as conn:
                 conn.execute("UPDATE trial_winback_offers SET sent_at=CURRENT_TIMESTAMP WHERE user_id=? AND sent_at IS NULL", (row["id"],))

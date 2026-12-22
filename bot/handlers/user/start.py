@@ -836,23 +836,15 @@ async def cmd_help(message: Message, state: FSMContext):
         await safe_edit_or_send(message, '⛔ <b>Доступ заблокирован</b>\n\nВаш аккаунт заблокирован. Обратитесь в поддержку.', force_new=True)
         return
     await state.clear()
-    await show_help(message, is_callback=False)
+    await show_help(message)
 
-async def show_help(message: 'Message', is_callback: bool = False):
-    """Общая логика для показа справки.
-    
-    Использует send_editor_message() для единого HTML-контракта.
-    
-    Args:
-        message: Сообщение (Message) для отправки/редактирования
-        is_callback: True если вызвано из callback (редактируем), False если из команды (отправляем новое)
-    """
-    from bot.keyboards.admin import home_only_kb
+
+async def show_help(message: Message):
+    """Показывает тот же шаблон справки, что и в редакторе бота."""
     from bot.keyboards.user import help_kb
     from database.requests import get_setting
-    from bot.utils.message_editor import get_message_data, send_editor_message
-    help_data = get_message_data('help_page_text', '❓ <b>Справка</b>')
-    help_photo = help_data.get('photo_file_id')
+    from bot.utils.message_editor import send_editor_message
+
     default_news = 'https://t.me/ArcVPN'
     default_support = 'https://t.me/ArcVPN_support'
     news_link = get_setting('news_channel_link', default_news)
@@ -866,15 +858,15 @@ async def show_help(message: 'Message', is_callback: bool = False):
     news_name = get_setting('news_button_name', 'Новости')
     support_name = get_setting('support_button_name', 'Поддержка')
     kb = help_kb(news_link, support_link, news_hidden=news_hidden, support_hidden=support_hidden, news_name=news_name, support_name=support_name)
-    if is_callback:
-        await send_editor_message(message, data=help_data, default_text='❓ <b>Справка</b>', reply_markup=kb)
-    else:
-        await send_editor_message(message, data=help_data, default_text='❓ <b>Справка</b>', reply_markup=kb)
+    await send_editor_message(
+        message, key="help_page_text", default_text="❓ <b>Справка</b>", reply_markup=kb,
+    )
+
 
 @router.callback_query(F.data == 'help')
 async def help_handler(callback: CallbackQuery):
     """Показывает справку по кнопке."""
-    await show_help(callback.message, is_callback=True)
+    await show_help(callback.message)
     await callback.answer()
 
 @router.callback_query(F.data == 'noop')
