@@ -78,6 +78,9 @@ def test_same_shared_address_without_browser_registration():
         for name in ("INCY", "Happ"):
             page = client.get(path + "?client=" + name.lower()).get_data(as_text=True)
             assert f'const client = "{name}"' in page
+            assert 'import-clock-v1.webp' in page and 'import-clock-still-v1.webp' in page
+            assert 'name="referrer" content="no-referrer"' in page
+            assert 'action.onclick = callback' in page
             assert 'const subscriptionUrl = "https://sub.arccnet.space/sub/master_subscription_123?hwid=1";' in page
             assert 'encoder.encryptLink(subscriptionUrl' in page
             assert "'happ://add/' + subscriptionUrl" in page
@@ -96,7 +99,11 @@ def test_cached_import_page_does_not_issue_unknown_subscription():
 def test_incy_import_bridge_is_black_and_opens_fragment_payload():
     page = render_silent_incy_import_page()
 
-    assert "background:#02060c" in page
+    assert "background:#06070a" in page
+    assert "action.onclick = openIncy" in page
+    assert "import-clock-v1.webp" in page
+    assert "import-clock-still-v1.webp" in page
+    assert "prefers-reduced-motion: reduce" in page
     assert "location.hash.slice(1)" in page
     assert "incy://crypt1/${payload}" in page
     assert "setTimeout(openIncy, 40)" in page

@@ -7,62 +7,95 @@
 import html
 
 
-def render_silent_incy_import_page() -> str:
-    """Blank HTTPS bridge that immediately opens an encrypted INCY link."""
+def _import_shell(name: str) -> str:
+    """Shared presentation for both import routes. No account data or third-party requests."""
     return """<!doctype html>
-<html lang="ru"><head>
+<html lang="ru">
+<head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="color-scheme" content="dark"><title></title>
-  <style>html,body{width:100%;height:100%;margin:0;background:#02060c;overflow:hidden}</style>
-</head><body aria-label="Открытие INCY"><script>
+  <meta name="color-scheme" content="dark">
+  <meta name="referrer" content="no-referrer">
+  <title>Подключение CLIENT · ArcVPN</title>
+  <style>
+    @font-face{font-family:Inter;src:url('/app/assets/inter-latin-wght-normal-B-_oQOMI.woff2') format('woff2');font-weight:400 700;font-display:swap}
+    @font-face{font-family:Inter;src:url('/app/assets/inter-cyrillic-wght-normal-2agz58b6.woff2') format('woff2');font-weight:400 700;font-display:swap;unicode-range:U+0400-045F,U+0490-0491,U+04B0-04B1,U+2116}
+    *{box-sizing:border-box}
+    body{margin:0;min-height:100vh;min-height:100dvh;background:#06070a;color:#f7f9ff;
+      font:500 16px/1.45 Inter,system-ui,sans-serif;letter-spacing:-.01em;-webkit-font-smoothing:antialiased;
+      display:flex;flex-direction:column;align-items:center;text-align:center;
+      padding:calc(26px + env(safe-area-inset-top,0px)) max(18px,env(safe-area-inset-right,0px)) calc(26px + env(safe-area-inset-bottom,0px)) max(18px,env(safe-area-inset-left,0px))}
+    body::before{content:'';position:absolute;inset:0 0 auto;z-index:-1;pointer-events:none;
+      height:clamp(240px,45dvh,480px);
+      background:radial-gradient(ellipse min(70vw,580px) 95% at 50% -18%,#3868d9,#193979 30%,#0e1c3e 55%,transparent 100%)}
+    header{display:flex;align-items:center;gap:7px;letter-spacing:-.035em;font-weight:700;font-size:21px}
+    main{width:min(100%,360px);margin-block:auto;padding-block:22px 52px;text-wrap:balance;overflow-wrap:anywhere}
+    picture,img{display:block}
+    picture img{width:clamp(96px,16dvh,140px);height:auto;margin:0 auto 21px}
+    h1{font-size:clamp(22px,6.1vw,26px);font-weight:650;line-height:1.2;letter-spacing:-.028em;margin:0}
+    p{margin:12px auto 24px;color:#a7afc1;font-size:15px;max-width:34ch;line-height:1.48}
+    button{display:block;width:100%;border:0;border-radius:999px;min-height:54px;padding:14px 20px;font:inherit;
+      font-weight:600;background:linear-gradient(165deg,#326cf3,#2357dc);color:white;cursor:pointer;
+      box-shadow:inset 0 1px rgb(255 255 255 / 24%),0 5px 20px rgb(29 86 230 / 14%);touch-action:manipulation}
+    button[hidden]{display:none}
+    button:focus-visible{outline:2px solid white;outline-offset:4px}
+    @media(hover:hover){button:hover{filter:brightness(1.075)}}
+    @media(max-height:540px){main{padding-block:14px}picture img{width:74px;margin-bottom:12px}p{margin:8px auto 12px}}
+    @media(prefers-reduced-motion:no-preference){
+      main{animation:arrive .29s cubic-bezier(.18,.8,.35,1)}
+      button{transition:transform .22s cubic-bezier(.2,.8,.26,1.28),filter .16s}
+      button:active{transform:scale(.975)}
+    }
+    @keyframes arrive{from{opacity:.15;transform:translateY(6px)}}
+  </style>
+</head>
+<body>
+  <header><img src="/app/assets/arc-flow/arc-logo.svg" width="25" height="23" alt="">ArcVPN</header>
+  <main>
+    <picture>
+      <source media="(prefers-reduced-motion: reduce)" srcset="/app/assets/arc-flow/import-clock-still-v1.webp">
+      <img alt="" width="140" height="140" src="/app/assets/arc-flow/import-clock-v1.webp">
+    </picture>
+    <div role="status" aria-live="polite">
+      <h1 id="title">Открываем CLIENT</h1>
+      <p id="message">Готовим подписку для импорта…</p>
+    </div>
+    <button type="button" id="action" hidden>Открыть CLIENT</button>
+    <noscript>Для открытия приложения включите JavaScript.</noscript>
+  </main>
+""".replace("CLIENT", name)
+
+
+def render_silent_incy_import_page() -> str:
+    """HTTPS bridge for an already encrypted INCY link, with a manual fallback."""
+    return _import_shell("INCY") + """<script>
+  const action = document.getElementById('action');
   function target() {
-    const payload = decodeURIComponent(location.hash.slice(1));
+    let payload;
+    try { payload = decodeURIComponent(location.hash.slice(1)); }
+    catch { return ''; }
     return /^[A-Za-z0-9_-]+$/.test(payload) ? `incy://crypt1/${payload}` : '';
   }
-  let opening = false;
   function openIncy() {
-    if (opening || !target()) return;
-    opening = true;
-    window.location.replace(target());
+    const link = target();
+    if (link) window.location.replace(link);
   }
-  document.addEventListener('click', openIncy);
-  setTimeout(openIncy, 40);
+  if (target()) {
+    document.getElementById('message').textContent = 'Если приложение не открылось автоматически, нажмите кнопку ниже.';
+    action.onclick = openIncy;
+    action.hidden = false;
+    setTimeout(openIncy, 40);
+  } else {
+    document.getElementById('title').textContent = 'Ссылка неполная';
+    document.getElementById('message').textContent = 'Вернитесь в кабинет ArcVPN и выберите INCY ещё раз.';
+  }
 </script></body></html>"""
 
 
 def render_silent_import_page(js_subscription_url: str, client: str = "happ") -> str:
     """Hand the stable URL to the client. A browser visit never takes a slot."""
     name = "INCY" if client == "incy" else "Happ"
-    return f"""<!doctype html>
-<html lang="ru">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="color-scheme" content="dark">
-  <title>Подключение {name} · ArcVPN</title>
-  <style>
-    * {{box-sizing:border-box}}
-    body {{margin:0;background:#02060c;color:#f5f9ff;font:16px/1.5 system-ui,sans-serif;
-           display:grid;place-items:center;min-height:100vh;min-height:100dvh;padding:24px}}
-    main {{width:min(100%,380px);text-align:center;overflow-wrap:anywhere}}
-    b {{color:#8ed8ff;font-size:15px}} h1 {{font-size:24px;line-height:1.2;margin:16px 0 12px}}
-    p {{color:#b4c3d6;margin:0 0 24px}}
-    button {{width:100%;padding:14px;border:none;border-radius:16px;font:inherit;
-             font-weight:650;color:#06121d;background:#8ed8ff;cursor:pointer}}
-    button:hover {{background:#b4e6ff}} button:active {{background:#70c5ff}}
-    button:focus-visible {{outline:3px solid white;outline-offset:4px}}
-  </style>
-</head>
-<body><main>
-  <b>ArcVPN</b>
-  <div role="status" aria-live="polite">
-    <h1 id="title">Подключаем {name}</h1>
-    <p id="message">Открываем приложение…</p>
-  </div>
-  <button type="button" id="action" hidden>Повторить</button>
-</main>
-<script>
+    return _import_shell(name) + f"""<script>
   const subscriptionUrl = {js_subscription_url};
   const client = "{name}";
   const action = document.getElementById('action');
@@ -89,7 +122,7 @@ def render_silent_import_page(js_subscription_url: str, client: str = "happ") ->
         target = encoder.encryptLink(subscriptionUrl, {{name:'ArcVPN'}});
       }}
       const open = () => window.location.replace(target);
-      show('Открываем ' + client, 'Если приложение не открылось, нажмите кнопку ниже. Если все места заняты, проверьте список устройств в кабинете ArcVPN.', 'Открыть ' + client, open);
+      show('Открываем ' + client, 'Если приложение не открылось, нажмите кнопку ниже. Лимит устройств можно проверить в кабинете ArcVPN.', 'Открыть ' + client, open);
       open();
     }} catch {{
       show('Не удалось открыть приложение', 'Проверьте соединение и повторите попытку.',
