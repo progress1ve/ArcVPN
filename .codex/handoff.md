@@ -1,3 +1,6 @@
+# Кабинет ArcVPN · 23.12.2026
+На pl-control опубликован d9025d7f. React /app и Telegram Mini App используют чёрный фон, серые карточки и более светлые вложенные действия на экранах устройств и оплаты. Цвета и размеры в webapp/src/cabinet/styles/base.css и navigation.css. У профиля одно изображение аватара. Маршруты, бизнес-логика и визуальная часть лендинга сохранены. 71/71 Playwright, 40/40 публичных проверок. Восемь размеров Chrome, Telegram на тестовых данных. См. .codex/stages/current.md.
+
 # Лендинг ArcVPN · 23.12.2026
 На pl-control опубликован d7765d23. В LandingScene.svelte телефон удерживается, выпрямляется и уходит вместе с карточками при обычной прокрутке. До 720 px включительно боковые карточки скрыты. Шапка и меню «Ещё» в LandingPage.svelte, обложка с демонстрационным экраном в LandingScene.svelte, шаги для четырёх систем в LandingTour.svelte и LandingPlatformIcons.svelte. React-кабинет и API без изменений. Vite, typecheck, 20/20 Playwright, Chrome 320–2560, публичные проверки 50/50. На физическом iPhone в Safari не проверялось. Статика без рестартов. Подробности в .codex/stages/current.md.
 
