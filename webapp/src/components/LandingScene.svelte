@@ -1,6 +1,5 @@
 <script>
   import ArcIcon from './ArcIcon.svelte'
-  import agent from '../cabinet/assets/support-agent-v2.webp'
   import reverse from '../assets/landing/reverse.webp'
   import handset from '../assets/landing/handset.webp'
   import shieldLeft from '../assets/landing/shield-left.webp'
@@ -15,7 +14,7 @@
   let height = 0
   // Distances are relative to the upright handset, so a short viewport
   // gets the same poses with less scrolling. Sticky handles the initial hold.
-  $: progress = reducedMotion || !height ? 1 : Math.min(1, scroll / (.97 * height))
+  $: progress = reducedMotion ? 1 : height ? Math.min(1, scroll / (.97 * height)) : 0
   $: turn = 1 - progress * progress * (3 - 2 * progress)
 </script>
 
@@ -34,28 +33,44 @@
         <span class="star five"></span>
         <span class="star six"></span>
       </div>
-      <div class="note share">
-        <strong>2 из 3 устройств</strong>
-        <div><ArcIcon name="devices" size={20} /> Телефон и компьютер</div>
-        <div class="meter"><i></i><i></i><i></i></div>
-      </div>
-      <div class="note total">
-        <ArcIcon name="signal" size={26} />
-        <div><small>Основной трафик</small><strong>Безлимит</strong></div>
-      </div>
-      <div class="note help">
-        <img src={agent} width="52" height="52" alt="" />
-        <div><strong>Поддержка</strong><small>В кабинете</small></div>
+      <div class="notes">
+        <div class="note share">
+          <strong>Устройства</strong>
+          <span class="count">2 <span>из 3</span></span>
+          <div class="dial">
+            <svg viewBox="0 0 64 64" fill="none" stroke-width="6">
+              <circle cx="32" cy="32" r="28" stroke="#34353d" />
+              <circle cx="32" cy="32" r="28" stroke="currentColor" stroke-linecap="round"
+                pathLength="3" stroke-dasharray="2 1" transform="rotate(-90 32 32)" />
+            </svg>
+            <ArcIcon name="devices" />
+          </div>
+          <div class="paired"><ArcIcon name="phone" /> Телефон</div>
+          <div class="paired"><ArcIcon name="monitor" /> Компьютер</div>
+        </div>
+        <div class="note total">
+          <span class="symbol"><ArcIcon name="signal" /></span>
+          <svg class="infinity" viewBox="0 0 94 48" fill="none" stroke="currentColor" stroke-width="6">
+            <path d="M47 24 C37 12 31 5 22 5 A19 19 0 0 0 22 43 C31 43 37 36 47 24 S63 5 72 5 A19 19 0 0 1 72 43 C63 43 57 36 47 24Z"/>
+          </svg>
+          <strong>Безлимит</strong>
+          <small>Основной трафик</small>
+        </div>
+        <div class="note help">
+          <span class="symbol"><ArcIcon name="headset" weight="fill" /></span>
+          <strong>Поддержка</strong>
+          <small>В кабинете</small>
+        </div>
       </div>
       <div class="objects near">
         <img class="low" src={rim} alt="" width="669" height="363" />
         <img class="far" src={shieldRight} alt="" width="549" height="669" />
       </div>
-      <div class="model" bind:clientHeight={height}>
+      <div class="model" class:upright={progress === 1} bind:clientHeight={height}>
         <div class="phone">
           <div class="chassis"><i></i><i></i><i></i></div>
           <picture>
-            <img src={handset} alt="" width="822" height="1702" fetchpriority="high" />
+            <img src={handset} alt="" width="1233" height="2553" fetchpriority="high" />
           </picture>
         </div>
       </div>
@@ -79,22 +94,29 @@
     container-type:inline-size; isolation:isolate;
   }
   .model { height:100%; perspective:calc(var(--height) * 8.8); position:relative; z-index:3; }
+  /* Paint the face at twice its layout size before the perspective transform.
+     The origin, travel and final width stay in the original scene coordinates. */
   .phone {
-    width:var(--device); position:relative; margin:auto;
-    transform:translateX(calc(5.3% * var(--turn))) rotateZ(calc(-8deg * var(--turn)))
+    width:calc(var(--device) * 2); position:relative; left:50%;
+    transform:translate(-50%,-25%) translateX(calc(2.65% * var(--turn))) rotateZ(calc(-8deg * var(--turn)))
       rotateX(calc(12deg * var(--turn))) rotateY(calc(30deg * var(--turn)))
-      scale(calc(1.25 - .25 * var(--in)));
+      scale(calc(.625 - .125 * var(--in)));
   }
+  /* When the face is square to the viewer, skip the 3D compositor pass. */
+  .model.upright { perspective:none; }
+  .upright .phone { width:var(--device); transform:translateX(-50%); }
   .chassis {
-    position:absolute; inset:.5% 1.1% .6%; border-radius:17.2% / 8.5%;
-    background:linear-gradient(180deg,#324463,#c6d9fc 3%,#36435b 7%,#1e2d4d 9%,#5f739c 29%,#303957 64%,#131c30 93%,#91a7cb 97%,#191e2a);
+    position:absolute; inset:.26% .65% .4%; border-radius:16.5% / 8%;
+    background:
+      linear-gradient(90deg,#d9e7ff80,#1c2b4833 1%,transparent 1.8%,#0012294d 6.45%,transparent 7.5%),
+      linear-gradient(180deg,#324463,#a9c5e0 2%,#e0eeff 3.2%,#465775 6%,#263552 9.95%,#0a111f 10% 10.6%,#253350 10.65%,#415174 27%,#242f4a 48%,#161d2e 72%,#47587b 89%,#141926 89.2% 89.8%,#394760 90%,#91a7cb 97%,#191e2a);
     box-shadow:inset 1px 0 0 #e4ecffcc,inset 4px 0 6px #0006,0 16px 27px #041e421e;
-    transform:translateX(calc(-6.4% * var(--turn)));
+    transform:translateX(calc(-6.9% * var(--turn)));
   }
   .chassis i {
-    position:absolute; left:1.55%; top:17%; width:2.2%; height:4%;
-    border-radius:60% / 15%; background:linear-gradient(90deg,#0d1930,#4c597a 50%,#14233b);
-    box-shadow:0 1px 2px #030715,inset .5px 0 #cdd8f580;
+    position:absolute; left:1.25%; top:17%; width:2.35%; height:4%;
+    border-radius:60% / 15%; background:linear-gradient(90deg,#091326,#536482 23%,#293755 70%,#060f22 92%);
+    box-shadow:0 1px 2px #030715,inset 1px 0 #cdd8f580,0 0 0 1px #0e1731;
   }
   .chassis i+i { top:25%; height:7.6%; }
   .chassis i:last-child { top:35%; }
@@ -132,7 +154,7 @@
   @media (min-width:721px) {
     .objects .low {
       /* Take a lower path while crossing the text on the devices card. */
-      translate:calc(var(--dx) * var(--in)) calc((var(--dy) + 217% * (1 - var(--in))) * var(--in));
+      translate:calc(var(--dx) * var(--in)) calc((var(--dy) + 310% * (1 - var(--in))) * var(--in));
     }
   }
   .far {
@@ -154,36 +176,49 @@
 
   /* Opaque cards share an origin behind the handset. Their edges emerge
      naturally at different scroll positions as their sizes increase. */
+  .notes {
+    /* Supersample the small labels on the rotated cards. */
+    position:absolute; inset:0 auto auto 0; z-index:1; container-type:inline-size;
+    width:200%; height:200%; transform:scale(.5); transform-origin:top left;
+  }
   .note {
-    position:absolute; z-index:1; top:65%; left:50%; text-align:left;
-    display:flex; align-items:center; gap:1.15cqw; padding:1.6cqw;
-    border-radius:2.1cqw; background:linear-gradient(145deg,#22293a,#0d1019);
-    color:var(--paper); font-size:2cqw; font-weight:520; letter-spacing:-.025em;
-    box-shadow:inset 0 1px 0 #ffffff28,0 1.3cqw 2.8cqw #12356632;
+    position:absolute; top:65%; left:50%; text-align:left;
+    box-sizing:border-box; width:18.2cqw; height:12cqw; padding:1.35cqw 1.65cqw;
+    border-radius:2.9cqw; background:var(--card); color:var(--paper);
+    line-height:1.16; letter-spacing:-.03em; white-space:nowrap;
+    box-shadow:inset 0 0 0 .075cqw #ffffff1a,0 .56cqw 1.55cqw #06204d14;
     transform:translate(-50%,-50%) scale(var(--in))
-      translate(var(--x),var(--y)) rotate(var(--angle));
+      translate(var(--x),var(--y)) rotate(var(--angle)) translateZ(0);
   }
-  .note strong { display:block; font-weight:600; }
-  .note small,.share div {
-    display:flex; align-items:center; gap:.7cqw; color:#b6c1d9; font-size:1.58cqw; font-weight:440;
+  .note strong { display:block; font-size:1.95cqw; font-weight:580; letter-spacing:-.04em; }
+  .note small {
+    display:block; margin-top:.32cqw; font-size:1.5cqw; color:var(--muted); font-weight:450;
   }
+  .symbol {
+    width:4.15cqw; aspect-ratio:1; border-radius:50%; background:var(--accent); color:#fff;
+    display:grid; place-items:center; margin-bottom:.78cqw;
+  }
+  .symbol :global(svg) { width:2.55cqw; height:2.55cqw; }
+  .total { --x:28cqw; --y:-13.6cqw; --angle:-6deg; }
+  .infinity { position:absolute; width:6.7cqw; top:1.72cqw; right:1.7cqw; color:#719bff; }
+  .help { --x:33.8cqw; --y:3.3cqw; --angle:2deg; }
+  .help .symbol { background:#29314a; color:#95b5ff; }
   .share {
-    --x:-31.8cqw; --y:-9cqw; --angle:4deg;
-    width:28.5cqw; display:block; padding:2.3cqw 2.1cqw 3.65cqw;
+    --x:-31.5cqw; --y:-8.05cqw; --angle:4deg;
+    width:28.5cqw; height:17.65cqw; padding:1.72cqw 1.9cqw; border-radius:2.7cqw;
   }
-  .share strong { font-size:2.65cqw; }
-  .share div { margin-top:.4cqw; }
-  .share :global(svg) { width:2.1cqw; height:2.1cqw; }
-  .share .meter { margin-top:1.5cqw; gap:.4cqw; }
-  .meter i { flex:1; height:.68cqw; background:#4381ff; border-radius:8px; }
-  .meter i:last-child { background:#394155; }
-  .total { --x:27.8cqw; --y:-13.2cqw; --angle:-6deg; padding:2.1cqw 1.7cqw; }
-  .total :global(svg) { width:2.7cqw; height:2.7cqw; }
-  .help {
-    --x:30.95cqw; --y:4.15cqw; --angle:3deg;
-    padding:1.8cqw 4.1cqw 1.8cqw 1.1cqw; gap:.75cqw;
+  .share strong { font-size:2cqw; }
+  .count { display:block; margin:.35cqw 0 1.05cqw; font-size:3.1cqw; font-weight:600; letter-spacing:-.055em; }
+  .count span { color:var(--muted); font-weight:480; }
+  .dial { position:absolute; top:1.7cqw; right:1.8cqw; width:7.3cqw; color:#5485ff; }
+  .dial svg { display:block; width:100%; }
+  .dial :global(.arc-icon) { position:absolute; inset:0; color:var(--paper); }
+  .dial :global(.arc-icon svg) { width:3.65cqw; height:3.65cqw; }
+  .paired {
+    margin-top:.52cqw; display:flex; align-items:center; gap:.68cqw;
+    font-weight:495; color:#d7dbe6; font-size:1.61cqw;
   }
-  .help img { object-fit:contain; height:auto; width:4.9cqw; }
+  .paired :global(svg) { width:2.05cqw; height:2.05cqw; color:#87abff; }
   @keyframes drift { from { transform:translateY(-2%) } to { transform:translateY(3%) } }
   @media (prefers-reduced-motion:no-preference) {
     .model { animation:rise .74s cubic-bezier(.16,.76,.26,1); }
@@ -198,9 +233,9 @@
     }
     .scene { width:96vw; }
     .phone {
-      transform:translateX(calc(3% * var(--turn))) rotateZ(calc(-7deg * var(--turn)))
+      transform:translate(-50%,-25%) translateX(calc(1.5% * var(--turn))) rotateZ(calc(-7deg * var(--turn)))
         rotateX(calc(12deg * var(--turn))) rotateY(calc(29deg * var(--turn)))
-        scale(calc(1.13 - .13 * var(--in)));
+        scale(calc(.565 - .065 * var(--in)));
     }
     .objects img { --dx:0%; --dy:30%; }
     .left { width:15%; left:0; top:17%; }
@@ -211,7 +246,7 @@
     .two { top:59%; left:7%; width:3%; }
     .three { top:24%; right:9%; width:4%; }
     .four { top:59%; right:7%; width:3%; --dx:0%; }
-    .back,.edge,.five,.six,.note { display:none; }
+    .back,.edge,.five,.six,.notes { display:none; }
   }
   @media (max-height:520px) and (orientation:landscape) {
     .track { --hold:0px; }

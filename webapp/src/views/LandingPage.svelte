@@ -566,7 +566,7 @@
     --sky-width:100%;
     --ink:#06070a;
     --paper:#f7f9ff;
-    --card:#14161c;
+    --card:#161619;
     --raised:#1b1e26;
     --control:#282d38;
     --muted:#a7afc1;

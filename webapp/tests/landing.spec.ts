@@ -177,3 +177,48 @@ test('Обложка следует за прокруткой в обе стор
   expect((await frame(.4)).card).toBe(still.card)
   expect(still.clear).toBe(true)
 })
+
+test('Шаги подключения меняются на экране и останавливаются после выбора', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.clock.install()
+  await page.goto('/')
+  const steps = page.locator('#steps button')
+  const toggle = page.locator('#sample .playback')
+  const check = async (index: number) => {
+    await expect(steps.nth(index)).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.locator('#sample img').nth(index)).toHaveAttribute('aria-hidden', 'false')
+  }
+  await expect(toggle).toBeAttached()
+  await page.clock.fastForward(6500)
+  await check(0)
+  const showSteps = async () => {
+    await page.locator('#steps').evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+    await expect(page.locator('#sample')).toBeInViewport({ ratio: .75 })
+    await expect(page.locator('#steps')).toBeInViewport({ ratio: .75 })
+  }
+  await showSteps()
+  for (const index of [1, 2, 0]) {
+    await page.clock.fastForward(6100)
+    await check(index)
+  }
+  await toggle.click()
+  await page.clock.fastForward(6200)
+  await check(0)
+  await toggle.click()
+  await page.clock.fastForward(6200)
+  await check(1)
+  await steps.nth(2).click()
+  await page.clock.fastForward(6300)
+  await check(2)
+  await page.locator('.platforms button').first().click()
+  await page.clock.fastForward(6300)
+  await check(1)
+  await toggle.click()
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect(toggle).toHaveCount(0)
+  await page.clock.fastForward(6500)
+  await check(1)
+  await steps.nth(0).click()
+  await check(0)
+})
