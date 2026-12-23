@@ -8,7 +8,7 @@ for (const width of [320, 360, 390, 430, 768, 1440, 1920]) {
     const menu = page.locator('header .menu')
     const links = page.locator('#sections')
     await expect(page.locator('.landing h1')).toBeVisible()
-    await expect(page.locator('.hero picture')).toHaveCSS('animation-name', 'none')
+    await expect(page.locator('.scene .objects img').first()).toHaveCSS('animation-name', 'none')
     await expect(page.locator('.hero .primary')).toHaveAttribute('href', '/app')
     await expect(page.locator('.terms')).toContainText('78 ₽ в месяц при оплате за год')
     await expect(page.locator('.trial a').first()).toHaveAttribute('href', 'https://t.me/example')
@@ -29,7 +29,21 @@ for (const width of [320, 360, 390, 430, 768, 1440, 1920]) {
       items.map(item => Math.round(item.getBoundingClientRect().top)),
     )
     expect(new Set(tops).size).toBe(1)
-    if (width <= 960) {
+    if (width > 960) {
+      const more = links.getByRole('button', { name: 'Ещё' })
+      await more.click()
+      await expect(links.getByText('Пробный доступ')).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(more).toBeFocused()
+      await expect(more).toHaveAttribute('aria-expanded', 'false')
+      await more.click()
+      await page.locator('.landing h1').click({ position: { x: 10, y: 30 } })
+      await expect(links.locator('#more-links')).toBeHidden()
+      await page.locator('.login').hover()
+      await expect(page.locator('.qr img')).toHaveAttribute('src', /^data:image\/png/)
+      await page.keyboard.press('Escape')
+      await expect(page.locator('.qr')).toHaveCount(0)
+    } else {
       await menu.focus()
       await page.keyboard.press('Enter')
       await expect(links.locator('a').first()).toBeFocused()
@@ -37,11 +51,20 @@ for (const width of [320, 360, 390, 430, 768, 1440, 1920]) {
       await expect(menu).toBeFocused()
       await expect(links).toBeHidden()
       await menu.click()
+      await expect(links.getByText('Пробный доступ')).toBeVisible()
     }
-    await links.getByText('Как работает').click()
+    await links.getByText('Подключение').click()
     await expect(page).toHaveURL(/#apps$/)
     if (width <= 960) await expect(links).toBeHidden()
     const tour = page.locator('#steps button')
+    await expect(tour).toHaveCount(3)
+    const platforms = page.locator('.platforms button')
+    for (const [i, text] of ['Windows', 'Linux', 'Google Play', 'App Store'].entries()) {
+      await platforms.nth(i).click()
+      await expect(platforms.nth(i)).toHaveAttribute('aria-pressed', 'true')
+      await expect(tour.nth(1)).toHaveAttribute('aria-pressed', 'true')
+      await expect(tour.nth(1).locator('.detail')).toContainText(text)
+    }
     for (const i of [1, 2, 0]) {
       await tour.nth(i).click()
       await expect(tour.nth(i)).toHaveAttribute('aria-pressed', 'true')

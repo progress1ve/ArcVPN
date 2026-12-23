@@ -3,27 +3,20 @@
   import { slide } from 'svelte/transition'
   import { fetchPublicConfig } from '../lib/api.js'
   import ArcIcon from '../components/ArcIcon.svelte'
-  import LandingPlatformIcons from '../components/LandingPlatformIcons.svelte'
+  import LandingScene from '../components/LandingScene.svelte'
   import { daysWord } from '../lib/format.js'
 
   import LandingTour from '../components/LandingTour.svelte'
-  import phones from '../assets/landing/cabinet-phones.webp'
   import gift from '../cabinet/assets/referral-gift-phone-v4.webp'
   import agent from '../cabinet/assets/support-agent-v2.webp'
 
   const base = import.meta.env.BASE_URL
   const productNames = { economy: 'Эконом', standard: 'Стандарт', family: 'Семейный' }
-  const devices = [
-    { id: 'iphone', label: 'iPhone / iPad', icon: 'apple' },
-    { id: 'android', label: 'Android', icon: 'android' },
-    { id: 'windows', label: 'Windows', icon: 'windows' },
-    { id: 'linux', label: 'Linux', icon: 'linux' },
-  ]
-
   const navigation = [
-    ['top','Обзор'], ['apps','Как работает'], ['subscription','Пробный доступ'],
+    ['apps','Подключение'], ['subscription','Пробный доступ'],
     ['tariffs','Тарифы'], ['faq','Вопросы'],
   ]
+  const topLinks = navigation.filter(([id]) => id !== 'subscription')
   const faqs = [
     ['Как подключить ArcVPN?', 'Выберите пробный доступ или оплатите тариф. В кабинете нажмите «Подключить VPN», укажите устройство и установите Happ или INCY. Импортируйте подписку и включите VPN в приложении. Искать отдельное приложение ArcVPN в магазине не нужно.'],
     ['Как подключить ещё одно устройство?', 'Откройте кабинет на новом устройстве и повторите подключение по той же ссылке. Лимит зависит от тарифа. В разделе «Устройства» можно отключить старое устройство или добавить место.'],
@@ -38,25 +31,46 @@
     ['economy',12,929,2,0],['standard',12,1469,3,45],['family',12,3389,8,115],
   ].map((p, i) => ({ id:i+1, product_code:p[0], period_months:p[1], price_rub:p[2], monthly_rub:Math.round(p[2]/p[1]), device_limit:p[3], lte_quota_gb:p[4] })) : []
 
-  let scrolled = false
+  let skyHeight = 0
+  let skyPosition = 0
+  let moreOpen = false
+  let moreButton
+  let more
+  let intro
+  let tint = 0
+  let compact = false
+  $: lightHeader = tint > (compact ? .44 : .365) && tint < .82
+  $: darkHeader = tint >= .82
+  $: darkBrand = tint > (compact ? .365 : .16) && tint < .808
+  let hero
   let menuOpen = false
   let menuButton
   let header
   let loading = true
   let activeSection = 'top'
-  let sectionsNav
-  let lensWidth = 0
-  let lensOffset = 0
+  let reveal = 0
+  let qr = ''
+  let qrOpen = false
+  let qrPending = false
 
-  function measureSelection() {
-    const link = sectionsNav.querySelector('[aria-current]')
-    if (link?.offsetWidth) {
-      lensWidth = link.offsetWidth
-      lensOffset = link.offsetLeft
+  async function showLoginCode() {
+    if (!matchMedia('(hover:hover) and (min-width:961px)').matches) return
+    moreOpen = false
+    qrOpen = true
+    if (qr || qrPending) return
+    qrPending = true
+    try {
+      const { default: QRCode } = await import('qrcode')
+      qr = await QRCode.toDataURL(new URL('/app', location.origin).href, {
+        width:360, margin:3, color:{ dark:'#06070a', light:'#ffffff' },
+      })
+    } catch {
+      qrOpen = false
+    } finally {
+      qrPending = false
     }
   }
 
-  $: if (activeSection && sectionsNav) tick().then(measureSelection)
   let builderOpen = false
   const currency = new Intl.NumberFormat('ru-RU')
   const price = n => currency.format(n) + '\u00a0₽'
@@ -72,6 +86,13 @@
   }
 
   function dismissMenu(event) {
+    if (event.key === 'Escape' || !header.contains(event.target)) qrOpen = false
+    if (moreOpen) {
+      if (event.key === 'Escape') {
+        moreOpen = false
+        moreButton.focus()
+      } else if (!more.contains(event.target)) moreOpen = false
+    }
     if (!menuOpen) return
     if (event.key === 'Escape') {
       menuOpen = false
@@ -186,10 +207,19 @@
     const initialData = loadPublicData()
     let scrollFrame
     const sections = [...document.querySelectorAll('[data-nav-section]')].reverse()
-    const observer = new ResizeObserver(measureSelection)
-    observer.observe(sectionsNav)
     const updateScroll = () => {
-      scrolled = scrollY > 36
+      const travel = intro.offsetHeight - header.offsetHeight
+      reveal = Math.min(1, Math.max(0, scrollY / Math.max(1, travel)))
+      skyHeight = hero.offsetHeight
+      skyPosition = Math.min(skyHeight, Math.max(0, scrollY))
+      // Contrast follows the sky behind the centre of the text.
+      tint = (skyPosition + header.offsetHeight / 2) / Math.max(1, skyHeight)
+      compact = innerWidth <= 960
+      if (!compact) menuOpen = false
+      else {
+        qrOpen = false
+        moreOpen = false
+      }
       const current = sections.find(section => section.getBoundingClientRect().top <= innerHeight * .35)
       activeSection = scrollY + innerHeight >= document.documentElement.scrollHeight - 2 ? 'faq' : current?.id || 'top'
       scrollFrame = null
@@ -197,6 +227,8 @@
     const handleScroll = () => { if (!scrollFrame) scrollFrame = requestAnimationFrame(updateScroll) }
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
     const changeMotion = (event) => reducedMotion = event.matches
+    const sizing = new ResizeObserver(handleScroll)
+    sizing.observe(hero)
     motion.addEventListener('change', changeMotion)
     addEventListener('scroll', handleScroll, { passive: true })
     addEventListener('resize', handleScroll, { passive: true })
@@ -214,8 +246,8 @@
     return () => {
       removeEventListener('scroll', handleScroll)
       removeEventListener('resize', handleScroll)
-      observer.disconnect()
       cancelAnimationFrame(scrollFrame)
+      sizing.disconnect()
       motion.removeEventListener('change', changeMotion)
       clearTimeout(quoteTimer)
       quoteRequest?.abort()
@@ -225,7 +257,7 @@
 </script>
 
 <svelte:head>
-  <meta name="theme-color" content="#06070a" />
+  <meta name="theme-color" content="#1356ce" />
   <meta property="og:title" content="ArcVPN — VPN для телефона и компьютера" />
   <meta property="og:description" content="VPN для iPhone, Android, Windows и Linux. Подключение через Happ и INCY, тарифы и поддержка ArcVPN." />
 </svelte:head>
@@ -234,57 +266,68 @@
 
 <div class="landing">
   <a class="skip" href="#main">К содержанию</a>
-  <header class:scrolled class:expanded={menuOpen} bind:this={header}>
+  <header class:settled={tint>=.965} class:darkHeader class:lightHeader={lightHeader && !menuOpen}
+    class:darkBrand={darkBrand && !menuOpen} class:expanded={menuOpen}
+    style:--sky-y={-skyPosition+'px'} style:--sky-height={skyHeight+'px'} bind:this={header}>
     <div class="wrap bar">
       <a class="brand" href="#top" aria-label="ArcVPN — наверх" on:click={() => menuOpen=false}>
         <img src={base+'assets/arc-flow/arc-logo.svg'} width="34" height="32" alt="" />ArcVPN
       </a>
-      <nav class="links" aria-label="Основная навигация" id="sections" bind:this={sectionsNav}>
-        <span class="lens" aria-hidden="true" style:width={lensWidth+'px'} style:transform={'translateX('+lensOffset+'px)'}></span>
-        {#each navigation as [id,title]}
+      <nav class="links" aria-label="Основная навигация" id="sections">
+        {#each topLinks as [id,title]}
           <a aria-current={activeSection===id?'location':undefined} href={'#'+id} on:click={() => menuOpen=false}>{title}</a>
         {/each}
+        <div class="more" class:open={moreOpen} bind:this={more}>
+          <button bind:this={moreButton} aria-expanded={moreOpen} aria-controls="more-links"
+            on:click={() => moreOpen=!moreOpen}>Ещё <i><ArcIcon name="caret" size={16}/></i></button>
+          <div class="extra" id="more-links">
+            <a href="#subscription" aria-current={activeSection==='subscription'?'location':undefined}
+              on:click={() => { menuOpen=false; moreOpen=false }}>Пробный доступ</a>
+            {#each [[config.bot_url,'Telegram-бот'],[config.support_url,'Поддержка'],[config.status_url,'Статус сервиса']] as [url,label]}
+              {#if url}
+                <a href={url} target="_blank" rel="noopener" on:click={() => { menuOpen=false; moreOpen=false }}>
+                  {label} <ArcIcon name="external" size={15}/>
+                </a>
+              {/if}
+            {/each}
+          </div>
+        </div>
       </nav>
-      <a class="login" href="/app" on:click={() => track('landing_cabinet_click',{place:'nav'})}>
-        <ArcIcon name="identity" size={20} /> Личный кабинет
-      </a>
+      <div class="account">
+        <a class="login" href="/app" aria-label="Личный кабинет" on:mouseenter={showLoginCode} on:mouseleave={() => qrOpen=false}
+          on:focus={showLoginCode} on:blur={() => qrOpen=false}
+          on:click={() => track('landing_cabinet_click',{place:'nav'})}>
+          Кабинет
+          {#if qrOpen && qr}
+            <span class="qr" aria-hidden="true">
+              <img src={qr} alt="" width="180" height="180" />
+              Открыть на телефоне
+            </span>
+          {/if}
+        </a>
+      </div>
       <button class="menu" aria-label={menuOpen?'Закрыть меню':'Открыть меню'} aria-controls="sections"
         bind:this={menuButton} aria-expanded={menuOpen} on:click={toggleMenu}><span></span><span></span></button>
     </div>
   </header>
 
   <main id="main">
-    <section class="hero" id="top" data-nav-section aria-labelledby="headline">
-      <div class="wrap intro">
-        <div class="opening">
-          <h1 id="headline">Один VPN для<br />всех устройств</h1>
-          <p>Телефон и&nbsp;компьютер по&nbsp;одной ссылке.<br /> Первый день бесплатно, без&nbsp;карты.</p>
-          <div class="actions">
-            <a class="action primary" href="/app" on:click={() => track('landing_cabinet_click',{place:'hero'})}>
-              Начать бесплатно <ArcIcon name="arrow" size={21} />
-            </a>
-            <a class="action quiet" href="#tariffs">Тарифы</a>
-          </div>
-          <div class="terms">
+    <section class="hero" bind:this={hero} id="top" data-nav-section aria-labelledby="headline">
+      <div class="wrap intro" bind:this={intro}>
+        <div class="actions">
+          <a class="primary" href="/app" on:click={() => track('landing_cabinet_click',{place:'hero'})}>
+            <span>Без карты</span> Первый день бесплатно <ArcIcon name="arrow" size={16} />
+          </a>
+          <h1 id="headline">VPN для телефона<br />и компьютера</h1>
+          <p>Одна подписка на все устройства.</p>
+          <a class="terms quiet" href="#tariffs">
             {#if best}От {price(best.monthly_rub)} в месяц при оплате за {term(best.period_months)}
-            {:else}Управление на сайте и в Telegram{/if}
-          </div>
-        </div>
-        <picture aria-hidden="true">
-          <img src={phones} width="1180" height="1316" fetchpriority="high" alt="" />
-        </picture>
-        <div class="platforms" aria-label="Поддерживаемые платформы">
-          <LandingPlatformIcons />
-          {#each devices as device}
-            <span>
-              <svg width="26" height="26" fill="currentColor" aria-hidden="true">
-                <use href={'#landing-'+device.icon} />
-              </svg>
-              {device.label}
-            </span>
-          {/each}
+            {:else}Посмотреть тарифы{/if}
+            <ArcIcon name="arrow" size={16}/>
+          </a>
         </div>
       </div>
+      <LandingScene progress={reveal} {reducedMotion} />
     </section>
 
     <div class="wrap">
@@ -516,12 +559,15 @@
 
   :global(html.landing-document) {
     background:#06070a;
-    scroll-padding-top:106px;
+    scroll-padding-top:88px;
     scroll-behavior:smooth;
   }
   :global(.landing-document body) { overscroll-behavior-y:auto; background:#06070a; }
   :global(.landing-document #app) { max-width:none; overflow:clip; }
   .landing {
+    --daylight:url('../assets/landing/dawn.webp');
+    --sky:var(--daylight);
+    --sky-width:100%;
     --ink:#06070a;
     --paper:#f7f9ff;
     --card:#14161c;
@@ -536,8 +582,8 @@
     --soft-edge:inset 0 1px 0 rgb(255 255 255 / 10%),0 3px 9px rgb(0 0 0 / 16%);
     --spring:cubic-bezier(.2,.8,.26,1.28);
     --gutter:clamp(20px,6.6vw,124px);
-    --space:clamp(90px,9vw,146px);
-    --measure:1220px;
+    --space:clamp(88px,8.5vw,138px);
+    --measure:1140px;
     font-family:'Inter Variable',-apple-system,BlinkMacSystemFont,Arial,sans-serif;
     font-weight:420;
     background:var(--ink);
@@ -557,65 +603,94 @@
   .skip { position:fixed; z-index:12; left:12px; top:10px; padding:12px; background:#15264d; transform:translateY(-160%); }
   .skip:focus { transform:none; }
 
-  header { position:fixed; inset:0 0 auto; z-index:10; transition:background .22s; }
-  header.scrolled,header.expanded { background:rgb(6 7 10 / 87%); backdrop-filter:blur(20px); }
-  .bar { height:96px; display:grid; grid-template-columns:1fr auto 1fr; align-items:center; transition:height .25s; }
-  .scrolled .bar { height:76px; }
-  .brand { justify-self:start; display:inline-flex; align-items:center; gap:9px; font-size:25px; letter-spacing:-.05em; font-weight:690; }
-  .brand img { object-fit:contain; }
-  .links {
-    display:flex; position:relative; padding:5px; background:rgb(24 27 35 / 90%); border-radius:999px;
-    box-shadow:var(--edge),var(--soft-edge); backdrop-filter:blur(26px) saturate(1.6);
+  header {
+    position:fixed; inset:0 0 auto; z-index:10; color:white; transition:color .22s;
   }
-  .lens,.period-control::before,.custom-period::before {
-    position:absolute; inset:5px auto 5px 0; border-radius:999px; pointer-events:none; background:var(--lens);
-    box-shadow:var(--soft-edge); transition:transform .39s var(--spring),width .33s ease;
+  /* Reproduce the sky at the same document coordinates so objects pass under it. */
+  header::before {
+    content:''; position:absolute; z-index:-1; inset:0;
+    background-color:var(--ink); background-image:var(--sky); background-repeat:no-repeat;
+    background-position:center var(--sky-y); background-size:var(--sky-width) var(--sky-height);
   }
-  .links a,.login { display:flex; align-items:center; font-weight:520; font-size:15px; letter-spacing:-.018em; border-radius:999px; }
-  .links a { height:42px; padding:0 clamp(12px,1.25vw,19px); color:#b6bfd1; position:relative; transition:color .18s; }
-  .links [aria-current] { color:white; }
+  header.settled::before { background:rgb(6 7 10 / 91%); backdrop-filter:blur(20px); }
+  header.expanded::before { background:var(--card); }
+  .bar {
+    display:grid; height:70px; width:min(1136px,max(64vw,880px)); grid-template-columns:1fr auto 1fr;
+    align-items:center;
+  }
+  .brand { justify-self:start; display:inline-flex; align-items:center; gap:6px; font-size:23px; letter-spacing:-.055em; font-weight:710; }
+  .brand img { object-fit:contain; width:29px; height:28px; transition:filter .22s; }
+  .lightHeader { color:#050c1b; }
+  .bar .brand { color:white; transition:color .16s; }
+  .darkBrand .brand { color:#050c1b; }
+  .darkBrand .brand img { filter:brightness(.08); }
+  .links { display:flex; gap:clamp(30px,2.4vw,42px); align-items:center; }
+  .links a,.more button {
+    display:flex; align-items:center; min-height:44px; gap:5px; padding:0;
+    color:inherit; font-size:16px; font-weight:480; letter-spacing:-.022em; transition:opacity .2s,background-color .2s;
+  }
+  .settled .links > a[aria-current] { color:var(--link); }
+  .more { position:relative; }
+  .more i { display:flex; transform:rotate(90deg); transition:transform .28s var(--spring); }
+  .more.open i { transform:rotate(-90deg); }
+  .extra { display:none; }
+  .extra a { justify-content:space-between; }
+  .more.open .extra {
+    display:grid; position:absolute; top:calc(100% + 4px); left:-16px;
+    background:var(--card); padding:7px; border-radius:21px; width:216px; color:var(--paper);
+    box-shadow:var(--edge),0 14px 36px #00133e38; animation:arrive .18s ease-out;
+  }
+  header:not(.darkHeader) .more.open .extra { background:white; color:#101526; }
+  .extra a { padding-inline:14px; border-radius:15px; font-size:15px; }
+  .account { position:relative; justify-self:end; }
   .menu { display:none; }
+  .period-control::before,.custom-period::before {
+    position:absolute; inset:5px auto 5px 0; border-radius:999px; pointer-events:none; background:var(--lens);
+    box-shadow:var(--soft-edge); transition:transform .39s var(--spring);
+  }
   .action,.login {
     display:inline-flex; justify-content:center; align-items:center; gap:10px;
     font-size:16px; font-weight:600; letter-spacing:-.012em; border-radius:999px;
     min-height:58px; padding:0 26px; background:var(--card); box-shadow:var(--edge);
     transition:filter .2s,transform .28s var(--spring),background-color .2s;
   }
-  .login { justify-self:end; min-height:46px; gap:8px; padding-inline:19px; font-size:15px; background:var(--raised); }
+  .login { min-height:40px; padding-inline:20px; font-size:16px; background:white; color:#101526; box-shadow:none; }
+  .darkHeader .login,.lightHeader .login,.expanded .login { background:var(--accent); color:white; }
+  .qr {
+    position:absolute; right:0; top:100%; padding:16px 12px; width:208px; z-index:2;
+    display:grid; justify-items:center; gap:8px; font-size:14px; letter-spacing:-.02em;
+    border-radius:23px; background:white; color:#101526; box-shadow:0 12px 48px #020b3345;
+    border-top:10px solid transparent; background-clip:padding-box; animation:arrive .22s ease-out;
+  }
+  .qr img { display:block; }
   .action.primary { color:#fff; background:linear-gradient(165deg,#326cf3,#2357dc); box-shadow:inset 0 1px 0 #ffffff30,0 5px 18px #204ec923; }
   .inline,.support { display:inline-flex; align-items:center; gap:8px; min-height:44px; color:var(--link); font-weight:530; transition:color .2s; }
   .action :global(.arc-icon),.inline :global(.arc-icon) { transition:transform .25s var(--spring); }
 
-  .hero { position:relative; isolation:isolate; }
+  .hero { position:relative; isolation:isolate; overflow:clip; text-align:center; }
   .hero::before,footer::before {
     content:''; pointer-events:none; position:absolute; z-index:-1;
-    background:url('../cabinet/assets/home-light.webp') center top/100% 100% no-repeat;
-    mask-image:radial-gradient(ellipse 52% 96% at top,#000 38%,transparent 99%);
   }
   .hero::before {
-    --center:calc(50% + min(22vw,305px));
-    --width:min(94vw,1430px);
-    inset:0 0 auto; height:min(50vw,760px); opacity:.82;
-    background-size:var(--width) 100%;
-    background-position:calc(50% + min(22vw,305px)) top;
-    mask-image:radial-gradient(ellipse calc(var(--width) / 2) 96% at var(--center) top,#000 38%,transparent 99%);
+    inset:0; background-image:var(--sky); background-position:center top;
+    background-size:var(--sky-width) 100%; background-repeat:no-repeat;
   }
-  .intro {
-    padding-top:clamp(116px,9.3vw,148px);
-    display:grid; grid-template-columns:1fr 45%; grid-template-rows:1fr auto;
-    align-items:center;
+  .intro { padding-top:clamp(105px,11.8vh,138px); margin-bottom:clamp(36px,5.1vh,60px); }
+  h1 { font-size:clamp(47px,min(3.92vw,6.6vh),60px); font-weight:560; letter-spacing:-.046em; line-height:1.09; color:white; }
+  .actions .primary {
+    display:inline-flex; align-items:center; gap:9px; font-size:14px; letter-spacing:-.014em;
+    font-weight:550; color:white; margin-bottom:16px; border-radius:999px; padding:4px 11px 4px 4px;
+    min-height:38px; background:#1645ab2e; box-shadow:inset 0 0 0 1px #ffffff2b;
+    transition:background-color .2s,transform .28s var(--spring);
   }
-  .opening { padding-block:4% 1%; }
-  h1 { font-size:clamp(48px,5.55vw,82px); line-height:1.055; letter-spacing:-.052em; margin-left:-.043em; }
-  .opening p { font-size:clamp(18px,1.52vw,22px); max-width:23em; margin:26px 0 34px; color:#bdc5d6; line-height:1.46; }
-  .actions { display:flex; gap:12px; }
-  .quiet { padding-inline:34px; }
-  .terms { color:var(--muted); font-size:15px; margin-block:17px 0; }
-  .intro picture { display:block; grid-area:1/2/3/3; pointer-events:none; animation:arrive .65s cubic-bezier(.2,.8,.22,1); }
-  .intro img { width:100%; height:auto; display:block; }
-  .platforms { display:flex; gap:clamp(20px,2vw,32px); padding-bottom:6%; }
-  .platforms span { display:inline-flex; align-items:center; gap:9px; font-weight:480; color:#c6cddd; }
-  .platforms svg { flex:none; display:block; color:var(--paper); }
+  .actions .primary span { background:white; color:#1948c6; font-size:13px; font-weight:650; border-radius:999px; padding:5px 11px; }
+  .actions p,.terms { color:white; font-size:clamp(16px,1.19vw,18px); letter-spacing:-.015em; line-height:1.4; }
+  .actions p { margin:16px 0 0; }
+  .terms { display:inline-flex; align-items:center; gap:7px; padding-bottom:6px; }
+  .terms :global(.arc-icon),.actions .primary :global(.arc-icon) { transition:transform .28s var(--spring); }
+  @media (prefers-reduced-motion:no-preference) {
+    .intro { animation:arrive .48s cubic-bezier(.16,.76,.26,1); }
+  }
   @keyframes arrive { from { opacity:.35; transform:translateY(14px); } }
 
   .trial { display:grid; grid-template-columns:32% 1fr; gap:6%; }
@@ -708,7 +783,7 @@
   .answers span { color:var(--muted); }
   .answers p { padding:0 4% 24px 0; font-size:17px; line-height:1.55; }
   footer { position:relative; isolation:isolate; }
-  footer::before { left:12%; height:380px; width:1024px; top:auto; bottom:0; transform:translateX(-50%) rotate(180deg); opacity:.37; }
+  footer::before { background:url('../cabinet/assets/home-light.webp') center top/100% 100% no-repeat; left:12%; height:380px; width:1024px; top:auto; bottom:0; transform:translateX(-50%) rotate(180deg); opacity:.37; }
   .directory { display:grid; grid-template-columns:38% 34% 1fr; align-items:start; }
   .signoff { display:flex; flex-direction:column; gap:26px; align-items:flex-start; }
   .signoff .action { min-height:50px; font-size:15px; padding-inline:21px; }
@@ -718,51 +793,49 @@
   .meta small,.meta a { color:var(--muted); font-size:14px; }
 
   @media (hover:hover) {
-    .links a:hover,.directory nav a:hover,.meta a:hover,.inline:hover,.support:hover,
+    .links > a:hover,.more button:hover { opacity:.83; }
+    .extra a:hover { background:#ffffff10; }
+    header:not(.darkHeader) .more.open a:hover { background:#eef4ff; }
+    .login:hover { transform:translateY(-1px); }
+    .actions .primary:hover { background:#ffffff30; }
+    .actions a:hover :global(.arc-icon) { transform:translateX(3px); }
+    .directory nav a:hover,.meta a:hover,.inline:hover,.support:hover,
     .period-control button:hover,.custom-period button:hover,.answers button:hover span { color:white; }
-    .action:hover,.login:hover,.device-count button:enabled:hover,.quota-options button:not(.active):hover { filter:brightness(1.16); }
+    .action:hover,.darkHeader .login:hover,.device-count button:enabled:hover,.quota-options button:not(.active):hover { filter:brightness(1.16); }
     .action.primary:hover { filter:brightness(1.07); }
     .action:hover :global(.arc-icon),.inline:hover :global(.arc-icon) { transform:translateX(2px); }
     .custom-plan:not([open]) summary:hover { background:var(--raised); }
   }
-  .action:active,.login:active,.device-count button:enabled:active,.quota-options button:active { transform:scale(.97); }
+  .actions .primary:active,.action:active,.login:active,.device-count button:enabled:active,.quota-options button:active { transform:scale(.97); }
 
   @media (max-width:1150px) {
-    .landing { --gutter:5vw; }
-    .links a { padding-inline:10px; font-size:14px; }
-    .bar .brand { font-size:22px; gap:6px; }
-    .login { font-size:14px; padding-inline:15px; }
-    .opening p { font-size:18px; margin:22px 0 26px; }
-    .platforms { padding-bottom:2%; gap:20px; font-size:15px; }
+    .landing { --gutter:5vw; --sky:linear-gradient(180deg,#07193e17,#06153d24 35%,transparent 45%),var(--daylight); }
+    .links { gap:28px; }
     .access p { font-size:16px; }
     .trial,.faq,aside { gap:16px 4%; }
     .custom-layout { gap:6%; padding:28px; }
   }
   @media (max-width:960px) {
-    .landing { --gutter:4.6vw; }
-    .bar,.scrolled .bar { display:flex; height:72px; }
-    .login { margin-left:auto; }
+    .landing { --gutter:4.6vw; --sky:linear-gradient(180deg,#07193e44,#06153d5c 35%,transparent 53%),var(--daylight); }
+    .bar { display:flex; height:66px; width:calc(100% - var(--gutter)*2); }
+    .account { margin-left:auto; }
+    .qr { display:none; }
     .menu { display:grid; width:44px; height:44px; margin:0 -8px 0 7px; align-content:center; justify-content:center; gap:6px; }
-    .menu span { background:var(--paper); height:2px; width:21px; transition:transform .26s var(--spring); border-radius:4px; }
+    .menu span { background:currentColor; height:2px; width:21px; transition:transform .26s var(--spring); border-radius:4px; }
     .expanded .menu span:first-child { transform:translateY(4px) rotate(45deg); }
     .expanded .menu span+span { transform:translateY(-4px) rotate(-45deg); }
-    .lens,.links { display:none; }
+    .links,.more button { display:none; }
     .expanded .links {
-      display:grid; position:absolute; inset:100% var(--gutter) auto auto;
-      width:min(340px,100% - var(--gutter)*2); padding:7px; border-radius:24px;
-      background:var(--card); box-shadow:var(--edge),0 18px 56px #0009; animation:arrive .2s ease-out;
+      display:grid; position:absolute; inset:100% 0 auto; padding:4px var(--gutter) 16px;
+      gap:0; max-height:calc(100dvh - 82px); overflow-y:auto; border-radius:0 0 26px 26px;
+      background:var(--card); box-shadow:0 18px 56px #0005; animation:menuIn .2s ease-out;
     }
-    .links a { height:48px; padding-inline:17px; font-size:16px; }
-    .links [aria-current] { background:var(--lens); }
-    .intro { padding-top:98px; }
-    .opening { padding-block:4%; }
-    h1 { font-size:5.95vw; }
-    .opening p { font-size:17px; max-width:94%; }
-    .terms { font-size:14px; }
+    .extra { display:grid; }
+    .links a { height:51px; padding-inline:10px; font-size:17px; }
+    .links [aria-current] { color:var(--link); }
+    @keyframes menuIn { from { opacity:.5; transform:translateY(-5px); } }
+    .intro { padding-top:116px; margin-bottom:48px; }
     .action { font-size:15px; padding-inline:20px; min-height:52px; gap:7px; }
-    .actions { gap:8px; }
-    .platforms { font-size:14px; justify-content:space-between; max-width:380px; gap:6px; padding:16px 5% 0 0; }
-    .platforms span { flex-direction:column; gap:6px; }
     .trial { grid-template-columns:1fr; gap:24px; }
     .gift { flex-direction:row; align-items:center; justify-content:space-between; }
     .gift img { width:124px; margin:0; }
@@ -783,23 +856,22 @@
     .directory { grid-template-columns:40% 32% 1fr; font-size:15px; }
   }
   @media (max-width:720px) {
-    .landing { --gutter:clamp(16px,5vw,30px); --space:76px; }
-    .bar,.scrolled .bar { height:68px; }
+    .landing {
+      --gutter:clamp(16px,5vw,30px); --space:76px; --sky-width:160%;
+      --sky:linear-gradient(180deg,#06144a32,#06143b61 36%,transparent 55%),var(--daylight);
+    }
+    .bar { height:64px; }
     .bar .brand { font-size:21px; }
     .bar .brand img { width:27px; height:26px; }
-    .login { min-height:42px; gap:6px; padding-inline:14px; font-size:13px; }
+    .login { min-height:38px; padding-inline:17px; font-size:15px; }
     .menu { margin-left:3px; }
-    .hero::before { --center:50%; --width:150vw; background-position:center top; height:min(86vw,410px); opacity:.68; }
-    .intro { grid-template-columns:100%; grid-template-rows:auto; text-align:center; justify-items:center; padding-top:110px; }
-    .opening { padding:0; }
-    h1 { font-size:clamp(36px,10.65vw,60px); margin:0; line-height:1.06; letter-spacing:-.046em; }
-    .opening p { font-size:clamp(16px,4.2vw,18px); margin:18px auto 23px; max-width:23em; text-wrap:balance; }
-    .actions { justify-content:center; gap:9px; }
-    .actions .action { min-height:52px; }
-    .terms { margin-top:13px; font-size:13px; }
-    .intro picture { grid-area:auto; width:min(92%,380px); margin:30px 0 22px; }
-    .platforms { width:min(100%,440px); gap:4px; padding:0; }
-    .platforms span { font-size:13px; flex-direction:column; gap:8px; }
+
+    .intro { padding-top:clamp(92px,12svh,117px); margin-bottom:36px; }
+    h1 { font-size:clamp(31px,9.85vw,52px); letter-spacing:-.045em; line-height:1.065; }
+    .actions .primary { margin-bottom:15px; min-height:40px; font-size:13px; gap:6px; }
+    .actions .primary span { font-size:12px; padding:4px 9px; }
+    .actions p,.terms { font-size:clamp(15px,4.15vw,18px); }
+    .actions p { margin-top:17px; }
     .landing :global(h2) { font-size:clamp(32px,8.6vw,42px); }
     .gift img { width:30%; max-width:115px; }
     .access { grid-template-columns:1fr; gap:24px; }
@@ -842,9 +914,9 @@
   @media (max-width:374px) {
     .bar .brand { font-size:19px; }
     .login { padding-inline:12px; }
-    .login :global(.arc-icon) { display:none; }
-    .actions .action { padding-inline:15px; font-size:14px; }
-    .opening p { font-size:clamp(14.5px,4.52vw,16px); }
+    .actions .primary { padding-right:11px; }
+    .terms { font-size:14px; }
+    .landing :global(h2) { font-size:clamp(29px,9vw,32px); }
     .period-control button,.custom-period button,.quota-options button { font-size:12px; }
     .cost,.cost small { font-size:12px; }
     .compare { padding-inline:13px; }
