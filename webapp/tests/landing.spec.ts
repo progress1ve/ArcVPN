@@ -15,6 +15,20 @@ for (const width of [320, 360, 390, 430, 768, 1440, 1920]) {
     await expect(page.locator('.trial a').last()).toHaveAttribute('href', '/app')
     await expect(page.locator('.hero picture img')).toHaveJSProperty('complete', true)
     expect(await page.locator('.hero picture img').evaluate((e: HTMLImageElement) => e.naturalWidth)).toBeGreaterThan(0)
+    const marks = page.locator('.platforms use')
+    await expect(marks).toHaveCount(4)
+    for (const mark of await marks.all()) {
+      // A broken SVG reference still reserves space in the row.
+      const bounds = await mark.evaluate((node: SVGUseElement) => {
+        const { width, height } = node.getBBox()
+        return [width, height]
+      })
+      expect(Math.min(...bounds)).toBeGreaterThan(12)
+    }
+    const tops = await page.locator('.platforms span').evaluateAll(items =>
+      items.map(item => Math.round(item.getBoundingClientRect().top)),
+    )
+    expect(new Set(tops).size).toBe(1)
     if (width <= 960) {
       await menu.focus()
       await page.keyboard.press('Enter')
