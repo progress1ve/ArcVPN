@@ -1,3 +1,6 @@
+# Лендинг ArcVPN · 23.12.2026
+На pl-control опубликован fb5e6a8b. Шапка и меню «Ещё» в LandingPage.svelte, обложка с демонстрационным экраном в LandingScene.svelte, шаги для четырёх систем в LandingTour.svelte и LandingPlatformIcons.svelte. React-кабинет и API без изменений. Vite, typecheck, 19/19 Playwright, Chrome 320–2560, публичные проверки 54/54 при повторе. Статика без рестартов. Подробности в .codex/stages/current.md.
+
 # Лендинг ArcVPN · 22.12.2026
 На pl-control опубликован bb235576 после промежуточного bf8824c5. Svelte-лендинг показывает кабинет на тестовых данных, включает переключаемое подключение, пробные варианты и тарифы с конструктором. Названия и значки платформ в LandingPage.svelte и LandingPlatformIcons.svelte. React-кабинет, API, бот и подписки без изменений. 19/19 Playwright, 52/52 публичных проверок, Chrome 320–2560. Подробности и артефакты в .codex/stages/current.md. Статика без рестартов.
 
