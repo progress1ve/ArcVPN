@@ -34,7 +34,7 @@
 .plan-utilities .arc-row { padding: 11px 15px; min-height: 56px; }
 .plan-utilities .row-icon { background: none; width: 23px; }
 .purchase-confirm { margin-top: 2px; }
-.arc .purchase-confirm.primary:disabled { background: var(--control); color: var(--sub); opacity: 1; box-shadow: none; }
+.arc .purchase-confirm.primary:disabled { background: var(--card); color: var(--sub); opacity: 1; box-shadow: none; }
 .purchase-confirm:has(> span) { justify-content: space-between; text-align: left; }
 .purchase-confirm > span { font-weight: 600; white-space: nowrap; }
 .purchase-confirm .arc-unit { font-size: .95em; color: inherit; }
@@ -47,7 +47,8 @@
 .arc-stepper output { min-width: 45px; text-align: center; font-size: 18px; font-weight: 600; }
 .arc-chips { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }
 .arc-chips.terms { grid-template-columns: repeat(4,minmax(0,1fr)); }
-.arc-chips button { font-size: 15px; background: var(--raised); min-height: 46px; border-radius: 17px; font-weight: 500; padding: 8px 2px; }
+.arc-chips button { font-size: 15px; background: var(--card); min-height: 46px; border-radius: 17px; font-weight: 500; padding: 8px 2px; }
+.builder .arc-chips button:not([aria-pressed=true]) { background: var(--raised); }
 .arc-chips button[aria-pressed=true] { background: var(--choice); color: var(--fg); box-shadow: var(--choice-edge); }
 .arc-chips button[aria-pressed=true] small { color: var(--blue-light); }
 .arc-chips.packs button { min-height: 68px; }
@@ -118,7 +119,7 @@
 .trial-intro p { margin-top: 6px; }
 .pay-now { margin: 2px 0; }
 .payment-sheet p:not(.arc-legal) { font-size: 14px; }
-.result-icon { margin: 8px auto 12px; background: var(--control); padding: 16px; border-radius: 50%; }
+.result-icon { margin: 8px auto 12px; background: var(--card); padding: 16px; border-radius: 50%; }
 .result-icon:is(.canceled,.expired) { color: var(--bad); }
 @media (min-width: 900px) {
   .arc-plan { padding: 20px; }

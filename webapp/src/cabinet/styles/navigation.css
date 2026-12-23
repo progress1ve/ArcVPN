@@ -1,18 +1,14 @@
 .arc-nav {
-  --rim: 5px;
-  --accent: linear-gradient(150deg, #414754, #2c303b);
   position: fixed;
   z-index: 10;
-  inset: auto calc(12px + var(--safe-right)) calc(14px + var(--safe-bottom)) calc(12px + var(--safe-left));
-  padding: var(--rim);
-  max-width: 446px;
+  inset: auto var(--safe-right) calc(var(--nav-offset) + var(--safe-bottom)) var(--safe-left);
+  width: calc(min(var(--page-width), 100% - var(--safe-left) - var(--safe-right)) * .89);
+  height: var(--nav-height);
+  padding: 3px;
   margin: auto;
   border-radius: 999px;
-  border: 1px solid rgb(255 255 255 / 10%);
-  background: rgb(24 27 35 / 83%);
-  -webkit-backdrop-filter: blur(26px) saturate(1.6);
-  backdrop-filter: blur(26px) saturate(1.6);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 9%),0 12px 32px rgb(0 0 0 / 46%),0 2px 6px rgb(0 0 0 / 18%);
+  border: 1px solid var(--nav-border);
+  background: var(--card);
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
@@ -21,54 +17,50 @@
   position: relative;
   display: grid;
   grid-template-columns: repeat(4,minmax(0,1fr));
-  height: 54px;
+  height: 100%;
 }
 .arc-nav .nav-track button {
   position: relative;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 4px;
-  align-items: center;
+  display: grid;
+  place-items: center;
   min-width: 0;
-  color: var(--sub);
+  color: var(--nav-icon);
   border-radius: 999px;
+  transition: color 180ms ease;
   touch-action: none;
 }
-.arc-nav .nav-track button.hot { color: var(--fg); }
+.arc-nav .nav-track button:not(:disabled):active { transition-duration: 180ms; }
+.arc-nav .nav-track button.hot { color: var(--nav-selected); }
 .arc-nav button:focus-visible { outline-offset: -2px; }
-.arc-nav button > * { pointer-events: none; }
-.arc-nav button.hot svg { animation: arc-pop .38s var(--spring); }
+.arc-nav button svg { width: 22px; height: 22px; pointer-events: none; }
 .arc-nav .nav-lens {
   position: absolute;
   pointer-events: none;
   width: 25%;
   height: 100%;
   border-radius: 999px;
-  transform: translate3d(var(--drag,calc(100% * var(--slot))),0,0) scale(var(--lift,1),var(--stretch,1));
-  transition: transform .43s cubic-bezier(.2,.92,.28,1.16);
-  background: var(--accent);
-  box-shadow: inset 0 1px 1px #ffffff32, inset 0 -1px 1px #cddfff14, 0 3px 8px #0002;
+  transform: translate3d(clamp(0px, var(--drag, 100% * var(--slot)), 300%),0,0);
+  transition: transform 260ms cubic-bezier(.22,.75,.22,1);
+  background: var(--nav-highlight);
 }
-.arc-nav.is-lifted .nav-lens {
-  --lift: 1.12;
-  --stretch: 1.18;
-  transition: transform 50ms linear;
-}
-@keyframes arc-pop {
-  0% { transform: scale(.9); }
-  55% { transform: scale(1.11); }
-  100% { transform: scale(1); }
-}
-@media (max-width: 355px) {
-  .arc-nav { left: calc(6px + var(--safe-left)); right: calc(6px + var(--safe-right)); --rim: 3px; }
+.arc-nav.is-lifted .nav-lens { transition: transform 50ms linear; }
+@media (max-width: 899px) {
+  /* Keep the scrolling document and its focus targets clear of the dock. */
+  .arc:has(.arc-nav)::after {
+    content: '';
+    position: fixed;
+    inset: auto 0 0;
+    height: calc(var(--safe-bottom) + var(--nav-space) + 8px);
+    background: var(--canvas);
+    z-index: 9;
+  }
 }
 @media (min-width: 900px) {
   .arc-nav {
     inset: var(--safe-top) auto var(--safe-bottom) calc(var(--safe-left) + clamp(20px,4.25vw,80px));
     width: 78px;
     height: max-content;
-    --rim: 6px;
+    padding: 6px;
   }
   .nav-track {
     --step: clamp(54px,9.25dvh,72px);
@@ -76,22 +68,13 @@
     grid-template-rows: repeat(4,var(--step));
     height: calc(4 * var(--step));
   }
-  .arc-nav .nav-track button { gap: 7px; }
   .arc-nav .nav-lens {
-    /* Travel by the row height even when the circle is narrower than the row. */
+    /* The desktop indicator travels one row per tab and stays circular. */
     width: min(100%,var(--step));
     height: auto;
     aspect-ratio: 1;
     left: 50%;
     top: calc(var(--step) / 2);
-    transform: translate3d(-50%,calc(var(--drag,var(--step) * var(--slot)) - 50%),0) scale(var(--lift,1));
+    transform: translate3d(-50%,calc(clamp(0px, var(--drag, var(--step) * var(--slot)), 3 * var(--step)) - 50%),0);
   }
-  .arc-nav button:not(.hot):hover { color: white; }
-}
-@media (max-height: 440px) and (max-width:899px) {
-  .arc-nav { bottom: calc(6px + var(--safe-bottom)); }
-  .nav-track { height: 48px; }
-}
-@supports not ((backdrop-filter: blur(2px)) or (-webkit-backdrop-filter: blur(2px))) {
-  .arc-nav { background: #171b24; }
 }

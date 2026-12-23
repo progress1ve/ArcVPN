@@ -44,6 +44,44 @@ test('В Telegram уменьшение движения отключает вс�
   await expect(page.locator('.launch-mark')).toHaveCount(0)
 })
 
+test('Плавающая панель сохраняет геометрию, цвета и отступ при смене вкладок', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.goto('/app')
+  const dock = page.locator('.arc-nav')
+  const lens = page.locator('.nav-lens')
+  await expect(dock).toHaveCSS('background-color', 'rgb(22, 22, 25)')
+  await expect(dock).toHaveCSS('border-top', '1px solid rgb(52, 52, 56)')
+  await expect(lens).toHaveCSS('background-color', 'rgb(34, 51, 84)')
+  await expect(lens).toHaveCSS('box-shadow', 'none')
+  await expect(lens).toHaveCSS('transition-duration', '0.26s')
+  await expect(tab(page, 'Главная')).toHaveCSS('transition-duration', '0.18s')
+  await expect(page.locator('meta[name=theme-color]')).toHaveAttribute('content', '#000000')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  for (const width of [320, 375, 390, 422, 430, 768]) {
+    await page.setViewportSize({ width, height: 844 })
+    const bounds = (await dock.boundingBox())!
+    expect(bounds.height).toBeGreaterThanOrEqual(50)
+    if (width === 422) expect(bounds.height).toBeCloseTo(52, 0)
+    expect(bounds.width).toBeCloseTo(Math.min(width, 584) * .89, 1)
+    expect(bounds.x + bounds.width / 2).toBeCloseTo(width / 2, 1)
+    expect(844 - bounds.y - bounds.height).toBeCloseTo(14, 1)
+    for (const name of ['Главная', 'Друзья', 'Поддержка', 'Профиль']) {
+      const current = tab(page, name)
+      await current.click()
+      await expect(current).toHaveAttribute('aria-current', 'page')
+      await expect(current).toHaveCSS('color', 'rgb(112, 162, 255)')
+      await expect(current.locator('svg')).toHaveCSS('width', '22px')
+      await expect(dock.locator('button:not(.hot)').first()).toHaveCSS('color', 'rgb(238, 240, 246)')
+      const button = (await current.boundingBox())!
+      const indicator = (await lens.boundingBox())!
+      expect(indicator.width).toBeCloseTo((bounds.width - 8) / 4, 1)
+      expect(indicator.height).toBeCloseTo(bounds.height - 8, 1)
+      expect(indicator.x).toBeCloseTo(button.x, 1)
+      expect(indicator.y).toBeCloseTo(button.y, 1)
+    }
+  }
+})
+
 test('На боковой панели круг остаётся в центре каждой вкладки при разной высоте окна', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto('/app')
@@ -80,7 +118,13 @@ for (const [width, height] of [
     await expect(page.getByRole('heading', { name: '331 день' })).toBeVisible()
     await expect(page.locator('.home-stats')).toContainText('40 ГБ')
     await expect(page.locator('.page-home')).toHaveAttribute('data-arrival', 'initial')
-    await expect(page.locator('.home-stats svg').first()).toHaveCSS('color', 'rgb(247, 249, 255)')
+    await expect(page.locator('.home-stats svg')).toHaveCount(2)
+    for (const icon of await page.locator('.home-stats svg').all()) {
+      await expect(icon).toHaveCSS('color', 'rgb(91, 140, 255)')
+    }
+    await expect(page.locator('.arc')).toHaveCSS('background-color', 'rgb(0, 0, 0)')
+    await expect(page.locator('.arc-home .secondary')).toHaveCSS('box-shadow', 'none')
+    await expect(page.locator('.arc-home .secondary')).toHaveCSS('background-color', 'rgb(22, 22, 25)')
     const buttons = page.locator('.home-stats button, .arc-home .arc-actions button')
     await expect(buttons).toHaveCount(4)
     expect(

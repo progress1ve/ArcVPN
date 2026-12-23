@@ -1,26 +1,9 @@
-.arc:has(.page-home, .page-access) { position: relative; }
-.arc:has(.page-home, .page-access)::before {
-  content: '';
-  position: absolute;
-  inset: 0 0 auto;
-  height: clamp(330px,58dvh,670px);
-  z-index: -1;
-  pointer-events: none;
-  background:
-    radial-gradient(ellipse min(52vw,420px) 47% at 50% 9%, #2968ed35, transparent 100%),
-    radial-gradient(ellipse min(86vw,745px) 75% at 50% 4%, #102040, #0b1429 52%, transparent 100%);
-}
-.arc:has(.page-home)::before {
-  background: url('../assets/home-light.webp') center top / min(145vw, 1240px) 100% no-repeat;
-}
 .arc-home {
   --block-gap: clamp(14px,2.1dvh,20px);
-  --line: rgb(191 205 247 / 7%);
   --tile: 26px;
   width: 100%;
   text-align: center;
 }
-.arc-home .arc-pair > button { box-shadow: inset 0 0 0 1px var(--line); }
 .home-status { padding: clamp(22px,3.8dvh,38px) 0 clamp(22px,3.3dvh,32px); }
 .home-status h1 { margin: 8px 0 10px; }
 .home-status .count { font-size: 22px; color: var(--sub); font-weight: 500; line-height: 1.05; }
@@ -38,7 +21,7 @@
   justify-content: center;
   gap: 10px;
 }
-.home-stats svg { color: var(--fg); width: 25px; height: 25px; }
+.home-stats svg { color: var(--stats-icon); width: 25px; height: 25px; }
 .home-stats strong { font-size: 19px; line-height: 1.25; letter-spacing: -.02em; }
 .home-stats .arc-unit { font-size: .88em; color: #ccd2e2; font-weight: 500; }
 .home-stats .short-label { display:none; }
@@ -82,7 +65,7 @@
   right: 3px;
 }
 .home-shortcuts .art-gift { height: 67%; bottom: 6px; }
-.home-shortcuts .arc-art img { filter: drop-shadow(0 10px 10px #0008); object-position: center bottom; }
+.home-shortcuts .arc-art img { object-position: center bottom; }
 .home-shortcuts button span {
   width: 28px;
   height: 36px;
@@ -90,48 +73,12 @@
   place-items: center;
   color: var(--sub);
 }
-@media (max-width: 899px) {
-  .arc:has(.page-profile)::after {
-    content: '';
-    pointer-events: none;
-    position: fixed;
-    inset: auto 0 0;
-    height: calc(92px + var(--safe-bottom));
-    background: linear-gradient(transparent, var(--canvas) 83%);
-  }
-}
 .arc-profile { position: relative; }
 .profile-identity {
   position: relative;
   text-align: center;
   margin-bottom: 23px;
   isolation: isolate;
-}
-.profile-identity::before, .avatar-backdrop {
-  position: absolute;
-  pointer-events: none;
-  z-index: -1;
-  inset: calc(-1 * var(--top)) calc(-1 * var(--gutter)) -56px;
-}
-.profile-identity:not(:has(.avatar-backdrop))::before {
-  content: '';
-  background: radial-gradient(ellipse 60% 205px at 50% calc(var(--top) + 35px), #2852a687, transparent 96%);
-}
-.avatar-backdrop {
-  overflow: hidden;
-  mask-image: linear-gradient(black 32%, transparent 100%);
-}
-.avatar-backdrop img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  transform: scale(1.38);
-  filter: blur(36px) saturate(1.25) brightness(.53);
-}
-.profile-identity:has(.avatar-backdrop) p { color: #d3d5de; }
-.profile-identity:has(.avatar-backdrop) .status-pill { background: rgb(255 255 255 / 10%); }
-@media (min-width: 585px) {
-  .avatar-backdrop { mask-image: radial-gradient(ellipse 60% 78% at 50% 16%, black 22%, transparent 100%); }
 }
 .avatar {
   display: grid;
@@ -143,10 +90,9 @@
   font-size: 36px;
   font-weight: 600;
   color: #edf3ff;
-  background: linear-gradient(150deg,#6896ff,#2354c8 80%);
-  box-shadow: inset 0 1px #ffffff38, 0 10px 24px #02071144;
+  background: var(--card);
 }
-.avatar:has(img) { position: relative; background: none; box-shadow: none; overflow: hidden; }
+.avatar:has(img) { position: relative; background: none; overflow: hidden; }
 .avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .arc .profile-identity h1 { margin-top: 13px; font-size: 24px; }
 .profile-identity p { margin-top: 4px; font-size: 15px; color: var(--sub); }
@@ -158,7 +104,7 @@
   min-height: 36px;
   padding: 8px 11px 8px 14px;
   border-radius: 999px;
-  background: var(--raised);
+  background: var(--card);
   font-size: 14px;
   font-weight: 600;
 }
@@ -233,7 +179,7 @@
   font-size: 14px;
   flex: 1;
 }
-.device-item input { margin-top: 15px; }
+.device-item input { margin-top: 15px; background: var(--raised); }
 .devices-screen summary { display: flex; justify-content: space-between; align-items: center; padding: 16px; font-size: 15px; font-weight: 600; }
 .devices-screen summary::-webkit-details-marker { display:none; }
 .devices-screen details[open] summary svg { transform: rotate(180deg); }
@@ -256,7 +202,7 @@
 .arc-connect > .arc-header { margin-bottom: 18px; }
 .arc-connect > .arc-header h1 { font-size: 22px; }
 .arc-steps { display: flex; gap: 5px; width: 92px; margin: 12px auto 28px; }
-.arc-steps i { height: 4px; border-radius: 999px; background: var(--control); flex: 1; }
+.arc-steps i { height: 4px; border-radius: 999px; background: var(--card); flex: 1; }
 .arc-steps .on { background: var(--fg); }
 .arc-connect h2 { font-size: 21px; }
 .arc-connect p { margin: 10px auto 24px; max-width: 384px; }
@@ -268,7 +214,6 @@
 .arc-connect > .arc-art { width: 134px; height: 166px; margin: 0 auto 18px; }
 .arc-connect .arc-art img { object-position: center top; mask-image: linear-gradient(black 58%,transparent 99%); }
 .arc-connect .row-icon svg { width: 22px; height: 22px; }
-.arc-connect .row-icon { background: var(--control); }
 .app-choice button > svg { position: absolute; top: 10px; right: 10px; color: var(--blue-light); background: var(--choice); border-radius: 50%; }
 .app-choice button[aria-pressed=true] { background: var(--choice); }
 .app-choice button strong { font-size: 19px; }
@@ -286,8 +231,6 @@
   .page-profile { max-width: min(990px,100% - 288px); }
   .arc-profile { display: grid; grid-template-columns: minmax(0, .94fr) minmax(0, 1fr); gap: 42px; align-items: center; }
   .profile-identity { margin-bottom: 30px; }
-  .profile-identity::before, .avatar-backdrop { inset: -108px -42px -85px; }
-  .avatar-backdrop { mask-image: radial-gradient(ellipse 50% 50%, black 30%, transparent 100%); }
   .profile-settings { margin: 0; gap: 19px; }
   .profile-metrics > * { min-height: 118px; }
   .profile-settings .arc-row { padding-block: 12px; min-height: 59px; }

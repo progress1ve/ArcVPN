@@ -151,7 +151,8 @@ body {
   }
 }
 
-.cabinet-mode, .cabinet-mode body { background: #050608; }
+.cabinet-mode { --cabinet-canvas: #000000; }
+.cabinet-mode, .cabinet-mode body { background: var(--cabinet-canvas); }
 .cabinet-mode #app { max-width: none; overflow: visible; }
 .cabinet-retry { display: block; margin: 35vh auto; padding: 18px; color: #f5f5f5; }
 .cabinet-mode #app[aria-busy]::after {
@@ -160,7 +161,7 @@ body {
   min-height: 100dvh;
   place-items: center;
   font: 600 22px var(--font-display);
-  color: #f5f5f5;
+  color: #fff;
 }
 
 /* Keep the mark in the same place while the bundle and the session load. */

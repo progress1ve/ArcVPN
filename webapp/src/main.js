@@ -9,11 +9,14 @@ const useCabinet = /^\/app(?:\/|$)/.test(location.pathname)
   && !['blue', 'mono', 'legacy'].includes(query.get('design'))
 
 async function start() {
-  initTelegram(useCabinet ? '#050608' : undefined)
+  if (useCabinet) document.documentElement.classList.add('cabinet-mode')
+  const canvas = useCabinet
+    ? getComputedStyle(document.documentElement).getPropertyValue('--cabinet-canvas').trim() || '#000000'
+    : undefined
+  initTelegram(canvas)
   if (useCabinet) {
-    document.documentElement.classList.add('cabinet-mode')
     document.title = 'ArcVPN — личный кабинет'
-    document.querySelector('meta[name="theme-color"]').content = '#050608'
+    document.querySelector('meta[name="theme-color"]').content = canvas
     document.querySelector('meta[name="viewport"]').content = 'width=device-width, initial-scale=1, viewport-fit=cover'
     document.querySelector('meta[name="description"]').content = 'Личный кабинет ArcVPN. Подписка, устройства, тарифы, трафик и поддержка.'
     if (tg?.initData) target.setAttribute('data-telegram', '')

@@ -44,11 +44,6 @@ export function ProfileScreen() {
     <section className="arc-profile" aria-label="Профиль">
       <div className="profile-overview">
         <header className="profile-identity">
-          {photo && (
-            <div className="avatar-backdrop" aria-hidden="true">
-              <img src={photo} alt="" referrerPolicy="no-referrer" />
-            </div>
-          )}
           <div className="avatar" aria-hidden="true">
             {(!photo || !photoReady) &&
               Array.from(String(name === 'Мой профиль' ? accountName || 'A' : name))[0]?.toLocaleUpperCase('ru-RU')}

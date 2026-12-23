@@ -160,7 +160,7 @@ test('Длинный диалог прокручивается до ответа
   await expect(page.getByLabel('Сообщение', { exact: true })).toBeInViewport({ ratio: 0.99 })
 })
 
-test('В профиле Telegram фон берётся из фото, а почта занимает одну строку', async ({ page, data }) => {
+test('В профиле Telegram фото остаётся только в аватаре, а почта занимает одну строку', async ({ page, data }) => {
   const photo = 'https://example.test/portrait'
   await telegram(page, photo)
   await page.route(photo, (route) =>
@@ -174,11 +174,12 @@ test('В профиле Telegram фон берётся из фото, а поч�
   await tab(page, 'Профиль').click()
   await expect(page.locator('.avatar')).toHaveCSS('box-shadow', 'none')
   await expect(page.locator('.avatar')).toHaveCSS('background-image', 'none')
-  const bg = page.locator('.avatar-backdrop img')
-  await expect(bg).toHaveAttribute('src', photo)
-  await expect(page.locator('.avatar img')).toHaveAttribute('src', photo)
-  await bg.evaluate((img: HTMLImageElement) => img.decode())
-  expect(await bg.evaluate((img) => getComputedStyle(img).filter)).toContain('blur')
+  const avatar = page.locator('.avatar img')
+  await expect(avatar).toHaveAttribute('src', photo)
+  await avatar.evaluate((img: HTMLImageElement) => img.decode())
+  await expect(page.locator('.avatar-backdrop')).toHaveCount(0)
+  await expect(page.locator('.arc')).toHaveCSS('background-color', 'rgb(0, 0, 0)')
+  await expect(page.locator('.profile-identity')).toHaveCSS('background-image', 'none')
   for (const width of [320, 360, 448, 1280]) {
     await page.setViewportSize({ width, height: 900 })
     const address = page.locator('.account-email')

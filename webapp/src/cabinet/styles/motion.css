@@ -1,4 +1,4 @@
-/* Screen transitions never delay the next action. The dock has its own pointer-driven spring. */
+/* Screen transitions never delay the next action. The dock follows pointer movement independently. */
 #app[data-telegram] .arc-center[aria-busy] { animation: none; }
 #app[data-telegram] .arc-center[aria-busy] .arc-brand img { width: 100%; height: 100%; }
 #app[data-telegram] .arc-center[aria-busy] .arc-brand span { display: none; }
@@ -43,7 +43,6 @@
   .method-option > svg { transition: transform .32s var(--spring); }
   .method-option:active > svg { transform: translateX(5px); }
 
-  .arc:has([data-arrival="launch"])::before { animation: arc-dim .72s ease-out; }
   .arc-page[data-arrival="launch"] { animation: none; }
   [data-arrival="launch"] .arc-brand { width: max-content; margin-inline: auto; }
   [data-arrival="launch"] .launch-mark {

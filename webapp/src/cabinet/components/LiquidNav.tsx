@@ -143,7 +143,7 @@ export function LiquidNav({ value, change }: { value: Tab; change: (tab: Tab) =>
               }
             }}
           >
-            <Icon width={29} height={29} aria-hidden="true" />
+            <Icon aria-hidden="true" />
           </button>
         ))}
       </div>
