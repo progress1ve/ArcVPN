@@ -781,15 +781,34 @@
   }
   .answers span { color:var(--muted); }
   .answers p { padding:0 4% 24px 0; font-size:17px; line-height:1.55; }
-  footer { position:relative; isolation:isolate; }
-  footer::before { background:url('../cabinet/assets/home-light.webp') center top/100% 100% no-repeat; left:12%; height:380px; width:1024px; top:auto; bottom:0; transform:translateX(-50%) rotate(180deg); opacity:.37; }
+  footer { position:relative; isolation:isolate; padding-bottom:clamp(68px,7vw,118px); }
+  footer::before {
+    left:50%; bottom:0; transform:translateX(-50%); width:100vw; height:100%;
+    background:var(--daylight) center top / 100% 181% no-repeat;
+    mask-image:linear-gradient(transparent 5%,#0001 30%,#0007 64%,#000 95%);
+  }
+  footer::after {
+    content:''; pointer-events:none; position:absolute; z-index:-1;
+    width:clamp(300px,32vw,580px); aspect-ratio:669/363;
+    left:50%; bottom:0; transform:translate(-50%,49%) rotate(-3deg);
+    background:url('../assets/landing/rim.webp') center / contain no-repeat;
+  }
+  @media (max-width:960px) {
+    footer { padding-bottom:82px; }
+    footer::after { width:288px; }
+  }
+  @media (max-width:720px) {
+    footer { padding-bottom:74px; }
+    footer::before { height:82%; background-size:150% 181%; }
+    footer::after { width:285px; left:75%; }
+  }
   .directory { display:grid; grid-template-columns:38% 34% 1fr; align-items:start; }
   .signoff { display:flex; flex-direction:column; gap:26px; align-items:flex-start; }
   .signoff .action { min-height:50px; font-size:15px; padding-inline:21px; }
   .directory nav { display:flex; flex-direction:column; align-items:start; }
   .directory nav a,.meta a { display:inline-flex; min-height:40px; align-items:center; color:#bcc4d4; transition:color .2s; }
   .meta { display:flex; justify-content:space-between; align-items:center; margin-top:42px; padding-bottom:30px; gap:6px; flex-wrap:wrap; }
-  .meta small,.meta a { color:var(--muted); font-size:14px; }
+  .meta small,.meta a { color:#e4ecff; font-size:14px; }
 
   @media (hover:hover) {
     .links > a:hover,.more button:hover { opacity:.83; }

@@ -14,7 +14,6 @@
   let selected = -1
   let current = 0
   let start
-  let sample
   let instructions
   let canRotate = false
   let paused = false
@@ -36,6 +35,7 @@
     clearInterval(timer)
     if (!canRotate || paused || !inView || document.hidden || start) return
     timer = setInterval(() => {
+      announcement = ''
       current = (current + 1) % steps.length
     }, interval)
   }
@@ -47,9 +47,9 @@
   }
 
   function choose(index, message = '') {
-    setPaused(true)
     current = index
     announcement = message
+    schedule()
   }
 
   function choosePlatform(index) {
@@ -79,16 +79,11 @@
       canRotate = !motion.matches
       schedule()
     }
-    const visible = new Set()
-    const observer = new IntersectionObserver(entries => {
-      for (const entry of entries) {
-        if (entry.intersectionRatio >= .55) visible.add(entry.target)
-        else visible.delete(entry.target)
-      }
-      inView = visible.size === 2
+    // On short screens the illustration can already be above the viewport.
+    const observer = new IntersectionObserver(([entry]) => {
+      inView = entry.intersectionRatio >= .5
       schedule()
-    }, { threshold: .55, rootMargin: '-70px 0px 0px' })
-    observer.observe(sample)
+    }, { threshold: .5, rootMargin: '-70px 0px 0px' })
     observer.observe(instructions)
     document.addEventListener('visibilitychange', schedule)
     motion.addEventListener('change', updateMotion)
@@ -121,7 +116,7 @@
     <LandingPlatformIcons />
     {#each platforms as item,i}
       <button aria-pressed={selected===i} aria-controls="steps"
-        on:focus={() => setPaused(true)} on:click={() => choosePlatform(i)}>
+        on:click={() => choosePlatform(i)}>
         <svg class={item.icon} width="36" height="36" fill="currentColor" aria-hidden="true">
           <use href={'#landing-'+item.icon} />
         </svg>
@@ -129,7 +124,7 @@
       </button>
     {/each}
   </div>
-  <div id="sample" bind:this={sample}>
+  <div id="sample">
     {#if canRotate}
       <button class="playback" on:click={() => setPaused(!paused)}
         aria-label={playbackLabel} title={playbackLabel} aria-controls="steps">
@@ -155,7 +150,7 @@
   <div id="steps" bind:this={instructions} role="group" aria-label="Шаги подключения">
     {#each steps as step,i}
       <button aria-pressed={current===i} aria-controls="sample"
-        on:focus={() => setPaused(true)} on:click={() => choose(i)}>
+        on:click={() => choose(i)}>
         <span class="number" aria-hidden="true">{i+1}</span>
         <span class="step">{step.title}</span>
         <span class="detail" aria-hidden={current!==i}><span class="copy">{step.copy}</span></span>

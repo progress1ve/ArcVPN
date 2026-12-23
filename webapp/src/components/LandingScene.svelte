@@ -25,7 +25,6 @@
         <img class="left" src={shieldLeft} alt="" width="592" height="669" />
         <img class="back" src={reverse} alt="" width="563" height="669" />
         <img class="top" src={facet} alt="" width="573" height="669" />
-        <img class="edge" src={rim} alt="" width="669" height="363" />
         <span class="star one"></span>
         <span class="star two"></span>
         <span class="star three"></span>
@@ -63,6 +62,7 @@
         </div>
       </div>
       <div class="objects near">
+        <img class="edge" src={rim} alt="" width="669" height="363" />
         <img class="low" src={rim} alt="" width="669" height="363" />
         <img class="far" src={shieldRight} alt="" width="549" height="669" />
       </div>
@@ -144,14 +144,19 @@
     --delay:-2.3s;
   }
   .edge {
-    width:13%; right:23%; top:39%; --dx:-27%; --dy:45%; --angle:-29deg; --spin:-4deg;
-    transform:scaleY(.39); animation-name:none;
+    width:13%; right:23%; top:39%; --dx:-37%; --dy:61%; --angle:-29deg; --spin:-4deg;
   }
   .low {
     width:15%; left:14.5%; top:46%; --dx:22%; --dy:91%; --angle:45deg; --spin:6deg;
     --delay:-3.8s; --shrink:.17;
   }
   @media (min-width:721px) {
+    .objects .edge {
+      /* Sweep behind the handset and come forward just over the card corner. */
+      translate:calc((var(--dx) - 390% * (1 - var(--in))) * var(--in))
+                calc((var(--dy) + 50% * (1 - var(--in))) * var(--in));
+      animation:none;
+    }
     .objects .low {
       /* Take a lower path while crossing the text on the devices card. */
       translate:calc(var(--dx) * var(--in)) calc((var(--dy) + 310% * (1 - var(--in))) * var(--in));
