@@ -36,19 +36,17 @@
   let moreOpen = false
   let moreButton
   let more
-  let intro
+  let introHeight = 0
   let tint = 0
   let compact = false
-  $: lightHeader = tint > (compact ? .44 : .365) && tint < .82
-  $: darkHeader = tint >= .82
-  $: darkBrand = tint > (compact ? .365 : .16) && tint < .808
+  $: lightHeader = tint > (compact ? .447 : .38) && tint < .832
+  $: darkHeader = tint >= .832
   let hero
   let menuOpen = false
   let menuButton
   let header
   let loading = true
   let activeSection = 'top'
-  let reveal = 0
   let qr = ''
   let qrOpen = false
   let qrPending = false
@@ -208,8 +206,6 @@
     let scrollFrame
     const sections = [...document.querySelectorAll('[data-nav-section]')].reverse()
     const updateScroll = () => {
-      const travel = intro.offsetHeight - header.offsetHeight
-      reveal = Math.min(1, Math.max(0, scrollY / Math.max(1, travel)))
       skyHeight = hero.offsetHeight
       skyPosition = Math.min(skyHeight, Math.max(0, scrollY))
       // Contrast follows the sky behind the centre of the text.
@@ -267,7 +263,7 @@
 <div class="landing">
   <a class="skip" href="#main">К содержанию</a>
   <header class:settled={tint>=.965} class:darkHeader class:lightHeader={lightHeader && !menuOpen}
-    class:darkBrand={darkBrand && !menuOpen} class:expanded={menuOpen}
+    class:expanded={menuOpen}
     style:--sky-y={-skyPosition+'px'} style:--sky-height={skyHeight+'px'} bind:this={header}>
     <div class="wrap bar">
       <a class="brand" href="#top" aria-label="ArcVPN — наверх" on:click={() => menuOpen=false}>
@@ -313,7 +309,7 @@
 
   <main id="main">
     <section class="hero" bind:this={hero} id="top" data-nav-section aria-labelledby="headline">
-      <div class="wrap intro" bind:this={intro}>
+      <div class="wrap intro" bind:clientHeight={introHeight}>
         <div class="actions">
           <a class="primary" href="/app" on:click={() => track('landing_cabinet_click',{place:'hero'})}>
             <span>Без карты</span> Первый день бесплатно <ArcIcon name="arrow" size={16} />
@@ -327,7 +323,7 @@
           </a>
         </div>
       </div>
-      <LandingScene progress={reveal} {reducedMotion} />
+      <LandingScene scroll={skyPosition} start={introHeight} {reducedMotion} />
     </section>
 
     <div class="wrap">
@@ -604,7 +600,7 @@
   .skip:focus { transform:none; }
 
   header {
-    position:fixed; inset:0 0 auto; z-index:10; color:white; transition:color .22s;
+    position:fixed; inset:0 0 auto; z-index:10; color:white; transition:color .09s;
   }
   /* Reproduce the sky at the same document coordinates so objects pass under it. */
   header::before {
@@ -619,11 +615,9 @@
     align-items:center;
   }
   .brand { justify-self:start; display:inline-flex; align-items:center; gap:6px; font-size:23px; letter-spacing:-.055em; font-weight:710; }
-  .brand img { object-fit:contain; width:29px; height:28px; transition:filter .22s; }
+  .brand img { object-fit:contain; width:29px; height:28px; transition:filter .09s; }
   .lightHeader { color:#050c1b; }
-  .bar .brand { color:white; transition:color .16s; }
-  .darkBrand .brand { color:#050c1b; }
-  .darkBrand .brand img { filter:brightness(.08); }
+  .lightHeader .brand img { filter:brightness(.08); }
   .links { display:flex; gap:clamp(30px,2.4vw,42px); align-items:center; }
   .links a,.more button {
     display:flex; align-items:center; min-height:44px; gap:5px; padding:0;
@@ -654,7 +648,8 @@
     min-height:58px; padding:0 26px; background:var(--card); box-shadow:var(--edge);
     transition:filter .2s,transform .28s var(--spring),background-color .2s;
   }
-  .login { min-height:40px; padding-inline:20px; font-size:16px; background:white; color:#101526; box-shadow:none; }
+  .login { min-height:40px; padding-inline:20px; font-size:16px; background:white; color:#101526; box-shadow:none;
+    transition:filter .2s,transform .28s var(--spring); }
   .darkHeader .login,.lightHeader .login,.expanded .login { background:var(--accent); color:white; }
   .qr {
     position:absolute; right:0; top:100%; padding:16px 12px; width:208px; z-index:2;
@@ -675,8 +670,12 @@
     inset:0; background-image:var(--sky); background-position:center top;
     background-size:var(--sky-width) 100%; background-repeat:no-repeat;
   }
-  .intro { padding-top:clamp(105px,11.8vh,138px); margin-bottom:clamp(36px,5.1vh,60px); }
-  h1 { font-size:clamp(47px,min(3.92vw,6.6vh),60px); font-weight:560; letter-spacing:-.046em; line-height:1.09; color:white; }
+  .intro {
+    padding-top:clamp(86px,11svh,144px);
+    padding-bottom:clamp(26px,3.8svh,56px);
+    min-height:min(40.45svh,505px);
+  }
+  h1 { font-size:clamp(43px,min(4vw,6.36svh),79px); font-weight:560; letter-spacing:-.046em; line-height:1.09; color:white; }
   .actions .primary {
     display:inline-flex; align-items:center; gap:9px; font-size:14px; letter-spacing:-.014em;
     font-weight:550; color:white; margin-bottom:16px; border-radius:999px; padding:4px 11px 4px 4px;
@@ -684,7 +683,7 @@
     transition:background-color .2s,transform .28s var(--spring);
   }
   .actions .primary span { background:white; color:#1948c6; font-size:13px; font-weight:650; border-radius:999px; padding:5px 11px; }
-  .actions p,.terms { color:white; font-size:clamp(16px,1.19vw,18px); letter-spacing:-.015em; line-height:1.4; }
+  .actions p,.terms { color:white; font-size:clamp(16px,1.19vw,21px); letter-spacing:-.015em; line-height:1.4; }
   .actions p { margin:16px 0 0; }
   .terms { display:inline-flex; align-items:center; gap:7px; padding-bottom:6px; }
   .terms :global(.arc-icon),.actions .primary :global(.arc-icon) { transition:transform .28s var(--spring); }
@@ -808,6 +807,22 @@
   }
   .actions .primary:active,.action:active,.login:active,.device-count button:enabled:active,.quota-options button:active { transform:scale(.97); }
 
+  @media (min-width:1600px) and (min-height:920px) {
+    .bar { width:min(68vw,1440px); height:clamp(74px,6.95svh,88px); }
+    .bar .brand { font-size:clamp(23px,1.33vw,28px); }
+    .bar .brand img { width:1.25em; height:auto; }
+    .links a,.more button { font-size:clamp(16px,.96vw,20px); }
+    .extra a { font-size:16px; }
+    .links { gap:clamp(40px,2.4vw,55px); }
+    .login { font-size:clamp(16px,.95vw,20px); min-height:2.4em; padding-inline:1.05em; }
+    .actions .primary { font-size:clamp(15px,.86vw,18px); }
+    .actions .primary span { font-size:.91em; }
+  }
+  @media (min-width:961px) and (max-height:900px) {
+    .intro { padding-bottom:max(24px,3svh); }
+    .actions .primary { margin-bottom:12px; }
+    .actions p { margin-top:12px; }
+  }
   @media (max-width:1150px) {
     .landing { --gutter:5vw; --sky:linear-gradient(180deg,#07193e17,#06153d24 35%,transparent 45%),var(--daylight); }
     .links { gap:28px; }
@@ -834,7 +849,7 @@
     .links a { height:51px; padding-inline:10px; font-size:17px; }
     .links [aria-current] { color:var(--link); }
     @keyframes menuIn { from { opacity:.5; transform:translateY(-5px); } }
-    .intro { padding-top:116px; margin-bottom:48px; }
+    .intro { padding-top:116px; padding-bottom:48px; min-height:0; }
     .action { font-size:15px; padding-inline:20px; min-height:52px; gap:7px; }
     .trial { grid-template-columns:1fr; gap:24px; }
     .gift { flex-direction:row; align-items:center; justify-content:space-between; }
@@ -866,7 +881,7 @@
     .login { min-height:38px; padding-inline:17px; font-size:15px; }
     .menu { margin-left:3px; }
 
-    .intro { padding-top:clamp(92px,12svh,117px); margin-bottom:36px; }
+    .intro { padding-top:clamp(92px,12svh,117px); padding-bottom:36px; }
     h1 { font-size:clamp(31px,9.85vw,52px); letter-spacing:-.045em; line-height:1.065; }
     .actions .primary { margin-bottom:15px; min-height:40px; font-size:13px; gap:6px; }
     .actions .primary span { font-size:12px; padding:4px 9px; }

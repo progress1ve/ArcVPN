@@ -8,60 +8,82 @@
   import facet from '../assets/landing/facet.webp'
   import rim from '../assets/landing/rim.webp'
 
-  export let progress = 0
+  export let scroll = 0
+  export let start = 0
   export let reducedMotion = false
 
-  const clamp = value => Math.max(0, Math.min(1, value))
-  $: straight = reducedMotion ? 1 : progress * (2 - progress)
-  $: details = reducedMotion ? 1 : clamp((progress - .12) / .66)
+  let height = 0
+  // Distances are relative to the upright handset, so a short viewport
+  // gets the same poses with less scrolling. Sticky handles the initial hold.
+  $: progress = reducedMotion || !height ? 1 : Math.min(1, scroll / (.97 * height))
+  $: turn = 1 - progress * progress * (3 - 2 * progress)
 </script>
 
-<div class="scene" aria-hidden="true" style:--turn={1-straight} style:--in={details}>
-  <div class="objects">
-    <img class="left" src={shieldLeft} alt="" width="456" height="515" />
-    <img class="top" src={facet} alt="" width="441" height="515" />
-    <img class="far" src={shieldRight} alt="" width="423" height="515" />
-    <img class="low" src={rim} alt="" width="515" height="279" />
-    <img class="back" src={reverse} alt="" width="404" height="515" />
-    <img class="edge" src={rim} alt="" width="515" height="279" />
-    <span class="star one"></span>
-    <span class="star two"></span>
-    <span class="star three"></span>
-    <span class="star four"></span>
-  </div>
-  <div class="model">
-    <div class="phone">
-      <div class="chassis"><i></i><i></i><i></i></div>
-      <picture>
-        <img src={handset} alt="" width="822" height="1702" fetchpriority="high" />
-      </picture>
+<div class="track" class:still={reducedMotion} style:--start={start+'px'} aria-hidden="true">
+  <div class="pin">
+    <div class="scene" style:--turn={turn} style:--in={progress}>
+      <div class="objects">
+        <img class="left" src={shieldLeft} alt="" width="592" height="669" />
+        <img class="back" src={reverse} alt="" width="563" height="669" />
+        <img class="top" src={facet} alt="" width="573" height="669" />
+        <img class="edge" src={rim} alt="" width="669" height="363" />
+        <span class="star one"></span>
+        <span class="star two"></span>
+        <span class="star three"></span>
+        <span class="star four"></span>
+        <span class="star five"></span>
+        <span class="star six"></span>
+      </div>
+      <div class="note share">
+        <strong>2 из 3 устройств</strong>
+        <div><ArcIcon name="devices" size={20} /> Телефон и компьютер</div>
+        <div class="meter"><i></i><i></i><i></i></div>
+      </div>
+      <div class="note total">
+        <ArcIcon name="signal" size={26} />
+        <div><small>Основной трафик</small><strong>Безлимит</strong></div>
+      </div>
+      <div class="note help">
+        <img src={agent} width="52" height="52" alt="" />
+        <div><strong>Поддержка</strong><small>В кабинете</small></div>
+      </div>
+      <div class="objects near">
+        <img class="low" src={rim} alt="" width="669" height="363" />
+        <img class="far" src={shieldRight} alt="" width="549" height="669" />
+      </div>
+      <div class="model" bind:clientHeight={height}>
+        <div class="phone">
+          <div class="chassis"><i></i><i></i><i></i></div>
+          <picture>
+            <img src={handset} alt="" width="822" height="1702" fetchpriority="high" />
+          </picture>
+        </div>
+      </div>
     </div>
-  </div>
-  <div class="note share">
-    <strong>2 из 3 устройств</strong>
-    <div><ArcIcon name="devices" size={20} /> Телефон и компьютер</div>
-    <div class="meter"><i></i><i></i><i></i></div>
-  </div>
-  <div class="note total">
-    <ArcIcon name="signal" size={26} />
-    <div><small>Основной трафик</small><strong>Безлимит</strong></div>
-  </div>
-  <div class="note help">
-    <img src={agent} width="52" height="52" alt="" />
-    <div><strong>Поддержка</strong><small>В кабинете</small></div>
   </div>
 </div>
 
 <style>
-  .scene {
-    width:min(1136px,max(64vw,880px)); margin:0 auto; position:relative;
-    isolation:isolate; pointer-events:none; padding:0 0 clamp(90px,9vw,146px);
+  .track {
+    --device:min(23.6vw,clamp(215px,min(max(18.25vw,250px),29.7svh),362px));
+    --height:calc(var(--device) * 1702 / 822);
+    --hold:calc(var(--height) * .558);
+    --lift:calc(var(--height) * .104);
+    margin-top:var(--lift);
+    position:relative; pointer-events:none; padding-bottom:calc(var(--height) * .34);
   }
-  .model { perspective:1490px; position:relative; z-index:2; }
+  .track::after { content:''; display:block; height:var(--hold); }
+  .pin { position:sticky; top:calc(var(--start) + var(--lift) - var(--height) * .04); }
+  .scene {
+    position:relative; margin:0 auto; width:calc(var(--device) * 4.12); height:var(--height);
+    container-type:inline-size; isolation:isolate;
+  }
+  .model { height:100%; perspective:calc(var(--height) * 8.8); position:relative; z-index:3; }
   .phone {
-    width:min(30%,64vh / 2.07); min-width:245px; position:relative; margin:auto;
-    transform:rotateZ(calc(-8deg * var(--turn))) rotateY(calc(24deg * var(--turn))) rotateX(calc(14deg * var(--turn)));
-    transform-origin:50% 27%;
+    width:var(--device); position:relative; margin:auto;
+    transform:translateX(calc(5.3% * var(--turn))) rotateZ(calc(-8deg * var(--turn)))
+      rotateX(calc(12deg * var(--turn))) rotateY(calc(30deg * var(--turn)))
+      scale(calc(1.25 - .25 * var(--in)));
   }
   .chassis {
     position:absolute; inset:.5% 1.1% .6%; border-radius:17.2% / 8.5%;
@@ -78,73 +100,124 @@
   .chassis i:last-child { top:35%; }
   picture { display:block; position:relative; }
   picture img { display:block; width:100%; height:auto; }
-  .objects { position:absolute; inset:0; }
-  @media (min-width:721px) {
-    .objects img { translate:calc(var(--slide,0) * var(--in) * 1%) 0; }
-    .objects .far { --slide:8; }
-    .objects .left { --slide:-11; }
-    .objects .low { --slide:-9; }
-  }
+  .objects { position:absolute; inset:0; z-index:0; transform:translateY(calc(-10.4% * (1 - var(--in)))); }
+  .near { z-index:2; }
   .objects img {
-    position:absolute; height:auto; filter:drop-shadow(0 10px 24px #072f9420);
-    animation:drift 6.8s ease-in-out var(--delay,0s) infinite alternate;
+    position:absolute; height:auto;
+    translate:calc(var(--dx) * var(--in)) calc(var(--dy) * var(--in));
+    rotate:calc(var(--angle) + var(--spin) * var(--in));
+    /* The WebPs include a 15% transparent margin around the glass. */
+    scale:calc(1.3 * (1 - var(--shrink,.12) * var(--in)));
+    animation:drift 5s ease-in-out var(--delay,0s) infinite alternate;
   }
-  .left { width:14%; left:3%; top:8%; rotate:-8deg; }
-  .top { width:10%; right:16%; top:6%; --delay:-2.3s; }
-  .far { width:14%; right:1.5%; top:26%; rotate:10deg; --delay:-5.5s; }
-  .low { width:15%; left:16%; top:36%; z-index:1; --delay:-3.8s; rotate:45deg; }
-  .back { width:13%; left:26%; top:12%; rotate:64deg; --delay:-2s; }
-  .edge { width:12%; right:23%; top:30%; rotate:-24deg; --delay:-3.2s; scale:1 .62; }
+  .left {
+    width:14%; left:4%; top:8%; --dx:-32%; --dy:61%; --angle:-9deg; --spin:18deg;
+  }
+  .back {
+    width:13.6%; left:25%; top:12%; --dx:-4%; --dy:20%; --angle:64deg; --spin:-22deg;
+    --delay:-2s;
+  }
+  .top {
+    width:11.5%; right:16%; top:7%; --dx:63%; --dy:52%; --angle:4deg; --spin:-14deg;
+    --delay:-2.3s;
+  }
+  .edge {
+    width:13%; right:23%; top:39%; --dx:-27%; --dy:45%; --angle:-29deg; --spin:-4deg;
+    transform:scaleY(.39); animation-name:none;
+  }
+  .low {
+    width:15%; left:14.5%; top:46%; --dx:22%; --dy:91%; --angle:45deg; --spin:6deg;
+    --delay:-3.8s; --shrink:.17;
+  }
+  @media (min-width:721px) {
+    .objects .low {
+      /* Take a lower path while crossing the text on the devices card. */
+      translate:calc(var(--dx) * var(--in)) calc((var(--dy) + 217% * (1 - var(--in))) * var(--in));
+    }
+  }
+  .far {
+    width:13.7%; right:1.5%; top:30%; --dx:20%; --dy:57%; --angle:11deg; --spin:-27deg;
+    --delay:-5.5s; --shrink:.26;
+  }
   .star {
-    position:absolute; display:block; width:3.1%; aspect-ratio:1;
+    position:absolute; display:block;
+    transform:translate(calc(var(--dx) * var(--in)),calc(var(--dy) * var(--in))) scale(calc(1 - .18 * var(--in)));
+    width:3.1%; aspect-ratio:1;
     background:#dcebff; opacity:.87; mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M14 3Q16 -3 18 3Q20 12 29 14Q35 16 29 18Q20 20 18 29Q16 35 14 29Q12 20 3 18Q-3 16 3 14Q12 12 14 3Z'/%3E%3C/svg%3E") center/contain no-repeat;
   }
-  .one { top:18%; left:20%; }
-  .two { top:39%; left:10%; width:2.2%; opacity:.75; }
-  .three { top:15%; right:8%; }
-  .four { top:38%; right:19%; width:2.2%; opacity:.74; }
+  .one { top:25%; left:19%; --dx:135%; --dy:-58%; }
+  .two { top:53%; left:12%; width:2.5%; --dx:67%; --dy:174%; opacity:.75; }
+  .three { top:20%; right:8%; --dx:54%; --dy:108%; }
+  .four { top:50%; right:17%; width:2.5%; --dx:-370%; --dy:187%; opacity:.8; }
+  .five { top:39%; left:5%; width:1.6%; --dx:300%; --dy:460%; opacity:.62; }
+  .six { top:28%; right:12%; width:1.7%; --dx:-500%; --dy:350%; opacity:.62; }
+
+  /* Opaque cards share an origin behind the handset. Their edges emerge
+     naturally at different scroll positions as their sizes increase. */
   .note {
-    display:flex; text-align:left; gap:14px; align-items:center;
-    padding:17px 19px; position:absolute; z-index:1; border-radius:21px;
-    background:linear-gradient(150deg,#1d2434,#10141e); color:var(--paper);
-    font-size:clamp(16px,1.3vw,20px); font-weight:520; letter-spacing:-.025em;
-    box-shadow:inset 0 1px 0 #ffffff28,0 12px 32px #12356632;
-    opacity:var(--in); transform:translateX(calc(var(--offset) * (1 - var(--in)))) rotate(var(--angle));
+    position:absolute; z-index:1; top:65%; left:50%; text-align:left;
+    display:flex; align-items:center; gap:1.15cqw; padding:1.6cqw;
+    border-radius:2.1cqw; background:linear-gradient(145deg,#22293a,#0d1019);
+    color:var(--paper); font-size:2cqw; font-weight:520; letter-spacing:-.025em;
+    box-shadow:inset 0 1px 0 #ffffff28,0 1.3cqw 2.8cqw #12356632;
+    transform:translate(-50%,-50%) scale(var(--in))
+      translate(var(--x),var(--y)) rotate(var(--angle));
   }
-  .note strong { display:block; font-weight:590; }
-  .note small,.share div { display:flex; align-items:center; gap:7px; color:#b6c1d9; font-size:.78em; font-weight:440; }
-  .share { right:68%; top:21%; --angle:5deg; --offset:75%; display:block; padding:20px; }
-  .share div { margin-top:5px; }
-  .share .meter { margin-top:17px; gap:4px; }
-  .meter i { flex:1; height:5px; background:#4381ff; border-radius:8px; }
+  .note strong { display:block; font-weight:600; }
+  .note small,.share div {
+    display:flex; align-items:center; gap:.7cqw; color:#b6c1d9; font-size:1.58cqw; font-weight:440;
+  }
+  .share {
+    --x:-31.8cqw; --y:-9cqw; --angle:4deg;
+    width:28.5cqw; display:block; padding:2.3cqw 2.1cqw 3.65cqw;
+  }
+  .share strong { font-size:2.65cqw; }
+  .share div { margin-top:.4cqw; }
+  .share :global(svg) { width:2.1cqw; height:2.1cqw; }
+  .share .meter { margin-top:1.5cqw; gap:.4cqw; }
+  .meter i { flex:1; height:.68cqw; background:#4381ff; border-radius:8px; }
   .meter i:last-child { background:#394155; }
-  .total { left:68%; top:15%; --angle:-6deg; --offset:-70%; }
-  .help { left:71%; top:43%; --angle:4deg; --offset:-86%; padding:13px 22px 13px 11px; gap:10px; }
-  .help img { object-fit:contain; height:auto; }
-  @keyframes drift { from { transform:translateY(-3%) rotate(-3deg) } to { transform:translateY(4%) rotate(5deg) } }
+  .total { --x:27.8cqw; --y:-13.2cqw; --angle:-6deg; padding:2.1cqw 1.7cqw; }
+  .total :global(svg) { width:2.7cqw; height:2.7cqw; }
+  .help {
+    --x:30.95cqw; --y:4.15cqw; --angle:3deg;
+    padding:1.8cqw 4.1cqw 1.8cqw 1.1cqw; gap:.75cqw;
+  }
+  .help img { object-fit:contain; height:auto; width:4.9cqw; }
+  @keyframes drift { from { transform:translateY(-2%) } to { transform:translateY(3%) } }
   @media (prefers-reduced-motion:no-preference) {
-    .scene { animation:rise .74s cubic-bezier(.16,.76,.26,1); }
+    .model { animation:rise .74s cubic-bezier(.16,.76,.26,1); }
   }
   @keyframes rise { from { opacity:.2; transform:translateY(34px); } }
-  @media (max-width:960px) {
-    .scene { width:96vw; }
-    .note { gap:9px; padding:14px; font-size:15px; border-radius:17px; }
-    .phone { width:30vw; min-width:0; }
-  }
+
   @media (max-width:720px) {
-    .scene { padding-bottom:84px; }
-    .phone { width:clamp(158px,49vw,260px); }
-    .left { width:16%; left:0; top:14%; }
-    .far { width:17%; right:1%; top:33%; }
+    .track {
+      --device:clamp(158px,49vw,260px);
+      --hold:calc(var(--height) * .32);
+      padding-bottom:calc(var(--height) * .28);
+    }
+    .scene { width:96vw; }
+    .phone {
+      transform:translateX(calc(3% * var(--turn))) rotateZ(calc(-7deg * var(--turn)))
+        rotateX(calc(12deg * var(--turn))) rotateY(calc(29deg * var(--turn)))
+        scale(calc(1.13 - .13 * var(--in)));
+    }
+    .objects img { --dx:0%; --dy:30%; }
+    .left { width:15%; left:0; top:17%; }
+    .far { width:16.5%; right:1%; top:38%; }
     .top { width:14%; right:6%; top:6%; }
-    .low { width:17%; left:6%; top:37%; }
-    .one { top:30%; left:12%; width:5%; }
-    .two { top:52%; left:7%; width:3%; }
+    .low { width:15%; left:4%; top:47%; }
+    .one { top:35%; left:10%; width:4%; --dx:-26%; }
+    .two { top:59%; left:7%; width:3%; }
     .three { top:24%; right:9%; width:4%; }
-    .four { top:56%; right:7%; width:3%; }
-    .back,.edge,.note { display:none; }
+    .four { top:59%; right:7%; width:3%; --dx:0%; }
+    .back,.edge,.five,.six,.note { display:none; }
   }
-  @media (prefers-reduced-motion:reduce) {
-    .objects img { animation:none; }
+  @media (max-height:520px) and (orientation:landscape) {
+    .track { --hold:0px; }
+    .pin { position:relative; top:auto; }
   }
+  .still { --hold:0px; --lift:0px; padding-bottom:calc(var(--height) * .21); }
+  .still .pin { position:relative; top:auto; }
+  .still .objects img { animation:none; }
 </style>

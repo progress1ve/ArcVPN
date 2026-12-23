@@ -134,3 +134,46 @@ test('Сбои каталога и расчёта не блокируют вхо
   await button(page, '500 ГБ').click()
   await expect(page.locator('.quote strong')).toHaveText('1 737 ₽')
 })
+
+test('Обложка следует за прокруткой в обе стороны и отключает движение по запросу', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.goto('/')
+  const model = page.locator('.scene .model')
+  await model.evaluate(async el => {
+    await document.fonts.ready
+    await Promise.all(el.getAnimations().map(anim => anim.finished))
+  })
+  const frame = (part: number) => model.evaluate(async (el, part) => {
+    window.scrollTo({ top: part * el.clientHeight, behavior: 'instant' })
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect()
+    const phone = box('.phone')
+    const left = box('.share')
+    return {
+      y: Math.round(phone.top),
+      x: Math.round(phone.left),
+      width: Math.round(phone.width),
+      card: Math.round(left.width),
+      clear: left.right < phone.left && box('.total').left > phone.right && box('.help').left > phone.right,
+      edge: Math.round(box('header').bottom),
+    }
+  }, part)
+  const start = await frame(0)
+  const middle = await frame(.48)
+  const end = await frame(1)
+  expect(start.card).toBe(0)
+  expect(Math.abs(middle.y - start.y)).toBeLessThan(28)
+  expect(middle.card).toBeGreaterThan(0)
+  expect(end.card).toBeGreaterThan(middle.card)
+  expect(end.width).toBeLessThan(start.width)
+  expect(end.clear).toBe(true)
+  expect(end.y).toBeGreaterThan(end.edge)
+  expect(await frame(.48)).toEqual(middle)
+  expect(await frame(0)).toEqual(start)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect(page.locator('.pin')).toHaveCSS('position', 'relative')
+  const still = await frame(0)
+  expect((await frame(.4)).card).toBe(still.card)
+  expect(still.clear).toBe(true)
+})
