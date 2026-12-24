@@ -65,6 +65,7 @@ status = "active"
 
 [[servers]]
 alias = "msk-budget"
+ssh_note = "Host key mismatch on 2026-12-24. Do not reconnect until verified independently."
 role = "public-web-and-non-vpn-services"
 location = "Russia/Moscow"
 host = "95.182.120.237"
@@ -84,11 +85,22 @@ status = "physical Lithuania manual/Auto restored2026-11-08 after regional reach
 
 [[servers]]
 alias = "nl-royale"
+public_ipv4 = "89.248.65.242"
+ssh_note = "Current public address verified against the trusted inventory host key on 2026-12-24."
 role = "production-vpn-node"
 location = "Netherlands/Amsterdam"
 host = "45.141.202.248"
 public_domain = "nl.arccnet.space"
 ssh_user = "root"
-status = "active Reality TCP443, AI WARP TCP8444, Games Hysteria2 UDP443 and Yandex CDN origin"
+status = "Active direct NL TCP443 and Yandex CDN origin. Local WARP proxy active but owner JSON has no dedicated AI profile on 2026-12-24."
 # Local SSH identity: ~/.ssh/id_ed25519_arcvpn_nl_ops
 # Temporary owner A/B: arcvpn-reality-ab.service TCP9443/9445, expiry2026-11-08T06:43:30Z; independent process, main node unchanged.
+
+[[servers]]
+alias = "msk-arc24"
+role = "diagnostic-source"
+location = "Russia/Moscow"
+host = "185.47.142.75"
+ssh_user = "root"
+credential_alias = "msk-arc24"
+status = "Verified 2026-12-24, temporary client testing only. No ArcVPN services provisioned."

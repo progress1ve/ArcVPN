@@ -1,0 +1,159 @@
+"""Bounded A/B check of the rendered owner Auto profile. No subscription edits.
+
+Read the rendered profile array over a private pipe, never a URL or a file.
+Only existing primary and CDN outbounds are exercised, one at a time.
+"""
+import argparse
+from contextlib import contextmanager
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+
+DOWNLOAD = 524288
+UPLOAD = 131072
+PROBE = "https://sub.arccnet.space:18443/generate_204"
+SPEED = "https://speed.cloudflare.com"
+TARGETS = {"control": (PROBE, 0), "small": (SPEED + "/__down?bytes=1000", 1000),
+           "down": (SPEED + f"/__down?bytes={DOWNLOAD}", DOWNLOAD),
+           "up": (SPEED + "/__up", UPLOAD)}
+
+
+def select_routes(profiles, flat=False):
+    """Match the actual selectors, never construct a new CDN identity."""
+    auto, = [p for p in profiles if "Автовыбор" in p.get("remarks", "")]
+    groups = {b["tag"]: b["selector"] for b in auto["routing"]["balancers"]}
+    if groups["lt-first"] != ["nl-primary"]:
+        raise ValueError("unexpected primary")
+    by_tag = {o["tag"]: o for o in auto["outbounds"]}
+    routes = {}
+    tags = groups["auto-cdn-ping"]
+    if not 1 <= len(tags) <= 4 or len(set(tags)) != len(tags):
+        raise ValueError("unexpected reserve")
+    for tag in ["nl-primary", *tags]:
+        item = by_tag[tag]
+        target, = item["settings"]["vnext"]
+        stream = item["streamSettings"]
+        primary = tag == "nl-primary"
+        allowed = {"nl.arccnet.space"} if primary else {"cdn-de.arccnet.space", "188.72.112.1"}
+        expected = ("tcp", "reality") if primary else ("xhttp", "tls")
+        if (item["protocol"] != "vless" or target["address"] not in allowed
+                or target["port"] != 443 or (stream["network"], stream["security"]) != expected):
+            raise ValueError("unexpected transport")
+        label = "nl" if primary else "cdn-" + str(int(stream["xhttpSettings"]["extra"]["scMaxEachPostBytes"]))
+        if label in routes:
+            raise ValueError("ambiguous path")
+        if flat:
+            user, = target["users"]
+            if user.keys() & {"address", "port", "vnext"}:
+                raise ValueError("ambiguous VLESS settings")
+            item = {**item, "settings": {**user, "address": target["address"], "port": 443}}
+        routes[label] = item
+    return routes
+
+
+@contextmanager
+def local_proxy(binary, outbound):
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    config = {"log": {"loglevel": "none"}, "inbounds": [
+        {"listen": "127.0.0.1", "port": port, "protocol": "socks",
+         "settings": {"auth": "noauth", "udp": False}}], "outbounds": [outbound]}
+    proc = subprocess.Popen([binary, "run", "-c", "stdin:"], stdin=subprocess.PIPE,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    try:
+        with proc.stdin:
+            proc.stdin.write(json.dumps(config).encode())
+        end = time.monotonic() + 6
+        while proc.poll() is None and time.monotonic() < end:
+            try:
+                with socket.create_connection(("127.0.0.1", port), timeout=.2):
+                    break
+            except OSError:
+                time.sleep(.1)
+        else:
+            raise RuntimeError("proxy unavailable")
+        yield port
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+
+
+def parse_result(kind, rc, output):
+    fields = output.strip().split("|")
+    if len(fields) != 5:
+        return {"ok": False, "error": "metrics", "curl": rc}
+    status, first, elapsed, received, confirmed = fields
+    expected_status = "204" if kind == "control" else "200"
+    size = TARGETS[kind][1]
+    count = confirmed if kind == "up" else received
+    ok = rc == 0 and status == expected_status and count == str(size)
+    seconds = float(elapsed)
+    return {"ok": ok, "http": int(status), "curl": rc, "bytes": int(count) if count.isdigit() else None,
+            "first_ms": round(float(first)*1000), "total_ms": round(seconds*1000),
+            "mbps": round(8*size/seconds/1e6, 2) if ok and seconds and size else None}
+
+
+def transfer(port, kind):
+    url, size = TARGETS[kind]
+    fmt = "%{http_code}|%{time_starttransfer}|%{time_total}|%{size_download}|%header{cf-meta-upload-bytes}"
+    args = ["curl", "-q", "--silent", "--max-time", "10", "--output", os.devnull, "--write-out", fmt,
+            "--noproxy", "localhost", "--socks5-hostname", f"127.0.0.1:{port}"]
+    if kind == "up":
+        args += ["-H", "Expect:", "--data-binary", "@-"]
+    data = os.urandom(size) if kind == "up" else b""
+    try:
+        r = subprocess.run([*args, url], input=data, capture_output=True, timeout=13)
+        return parse_result(kind, r.returncode, r.stdout.decode("ascii"))
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": "timeout"}
+
+
+def verdict(before, current, after):
+    def passes(row):
+        return all(row.get(k, {}).get("ok") for k in TARGETS)
+    if not passes(before) or not passes(after):
+        return "inconclusive_control"
+    if not current or any(row.get("error") == "metrics" for row in current.values()):
+        return "inconclusive_client"
+    if passes(current):
+        return "complete"
+    return "transfer_failed" if current["control"]["ok"] else "path_failed"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--xray", required=True, help="Local trusted Xray executable")
+    parser.add_argument("--flat-vless", action="store_true",
+                        help="Adapt VLESS for a probe client requiring flat settings (e.g. 26.12.22)")
+    options = parser.parse_args()
+    routes = select_routes(json.load(sys.stdin), options.flat_vless)
+    rows = []
+    for label in [*routes, "nl"]:
+        try:
+            with local_proxy(options.xray, routes[label]) as port:
+                row = {kind: transfer(port, kind) for kind in TARGETS}
+        except (OSError, RuntimeError):
+            row = {}
+        rows.append(row)
+        print(json.dumps({"route": label, "results": row, "flat": options.flat_vless}), flush=True)
+    results = {label: verdict(rows[0], row, rows[-1])
+               for label, row in zip(list(routes)[1:], rows[1:-1])}
+    print(json.dumps({"verdict": results}), flush=True)
+    return 0 if all(value == "complete" for value in results.values()) else 1
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (ValueError, KeyError, TypeError, AttributeError, IndexError):
+        sys.exit("Invalid or incompatible owner profile. No configuration logged.")

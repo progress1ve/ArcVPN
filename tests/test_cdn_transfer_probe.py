@@ -1,0 +1,66 @@
+import unittest
+
+from scripts.ops.cdn_transfer_probe import parse_result, verdict, select_routes, TARGETS
+
+
+def ok():
+    return {test: {"ok": True} for test in TARGETS}
+
+
+def sample():
+    def outbound(tag, primary):
+        return {"tag": tag, "protocol": "vless",
+                "settings": {"vnext": [{"port": 443, "address":
+                    "nl.arccnet.space" if primary else "cdn-de.arccnet.space"}]},
+                "streamSettings": {"network": "tcp" if primary else "xhttp",
+                                   "security": "reality" if primary else "tls",
+                                   "xhttpSettings": {"extra": {"scMaxEachPostBytes": 4096}}}}
+    return [{"remarks": "Автовыбор", "routing": {"balancers": [
+        {"tag": "lt-first", "selector": ["nl-primary"]},
+        {"tag": "auto-cdn-ping", "selector": ["auto-cdn-1"]}]},
+        "outbounds": [outbound("nl-primary", True), outbound("auto-cdn-1", False)]}]
+
+
+class TestTransfer(unittest.TestCase):
+    def test_flat_conversion_does_not_change_source_or_transport(self):
+        source = sample()
+        for item in source[0]["outbounds"]:
+            item["settings"]["vnext"][0]["users"] = [{"id": "test", "encryption": "none"}]
+        result = select_routes(source, flat=True)
+        self.assertIn("vnext", source[0]["outbounds"][0]["settings"])
+        self.assertEqual(result["cdn-4096"]["settings"], {
+            "id": "test", "encryption": "none", "port": 443, "address": "cdn-de.arccnet.space"})
+        self.assertEqual(result["nl"]["streamSettings"], source[0]["outbounds"][0]["streamSettings"])
+
+    def test_select_only_authorized(self):
+        profiles = sample()
+        self.assertEqual(list(select_routes(profiles)), ["nl", "cdn-4096"])
+        profiles[0]["routing"]["balancers"].pop()
+        with self.assertRaises(KeyError):
+            select_routes(profiles)
+
+    def test_reject_other_endpoint(self):
+        profiles = sample()
+        profiles[0]["outbounds"][1]["settings"]["vnext"][0]["address"] = "invalid.example"
+        with self.assertRaises(ValueError):
+            select_routes(profiles)
+
+    def test_small_response_not_enough(self):
+        partial = ok()
+        partial["down"] = parse_result("down", 28, "200|.2|10|50000|")
+        self.assertIsNone(partial["down"]["mbps"])
+        self.assertEqual(verdict(ok(), partial, ok()), "transfer_failed")
+        self.assertFalse(parse_result("down", 0, "200|.2|1|50000|")["ok"])
+        self.assertTrue(parse_result("down", 0, "200|.2|1|524288|")["ok"])
+
+    def test_must_confirm_upload(self):
+        for v in ("200|.1|.2|0|", "200|.1|.2|0|10", "503|.1|.2|0|131072", ""):
+            self.assertFalse(parse_result("up", 0, v)["ok"])
+        self.assertTrue(parse_result("up", 0, "200|.1|.2|0|131072")["ok"])
+
+    def test_failed_controls_are_inconclusive(self):
+        self.assertEqual(verdict({}, ok(), ok()), "inconclusive_control")
+        self.assertEqual(verdict(ok(), ok(), {}), "inconclusive_control")
+        self.assertEqual(verdict(ok(), {}, ok()), "inconclusive_client")
+        self.assertEqual(verdict(ok(), ok(), ok()), "complete")
+        self.assertFalse(parse_result("control", 0, "200|.1|.2|0|")["ok"])
