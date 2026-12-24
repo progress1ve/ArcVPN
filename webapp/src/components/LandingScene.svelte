@@ -120,7 +120,7 @@
             <svg viewBox="0 0 64 64" fill="none" stroke-width="6">
               <circle cx="32" cy="32" r="28" stroke="#34353d" />
               <circle cx="32" cy="32" r="28" stroke="currentColor" stroke-linecap="round"
-                pathLength="3" stroke-dasharray="2 1" transform="rotate(-90 32 32)" />
+                pathLength="3" stroke-dasharray="2 3" stroke-dashoffset={2 * (1 - progress)} transform="rotate(-90 32 32)" />
             </svg>
             <ArcIcon name="devices" />
           </div>
@@ -137,6 +137,9 @@
         </div>
         <div class="note help">
           <span class="symbol"><ArcIcon name="headset" weight="fill" /></span>
+          <svg class="voice" viewBox="0 0 90 40" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round">
+            <path d="M3 19v2m8-6v10m8-16v22m8-18v14m8-22v30m8-24v18m8-15v12m8-19v26m8-21v16m8-12v8m8-5v2"/>
+          </svg>
           <strong>Поддержка</strong>
           <small>В кабинете</small>
         </div>
@@ -265,37 +268,47 @@
   .note {
     position:absolute; top:65%; left:50%; text-align:left;
     box-sizing:border-box; width:18.2cqw; height:12cqw; padding:1.35cqw 1.65cqw;
-    border-radius:2.9cqw; background:var(--card); color:var(--paper);
+    border-radius:2.45cqw; color:var(--paper);
+    background:
+      radial-gradient(ellipse at var(--light) -40%, #6888c73b, transparent 76%),
+      linear-gradient(150deg,#21232c, var(--card) 65%, #111116);
+    box-shadow:inset 0 .09cqw .06cqw #ffffff42, inset 0 -.09cqw .08cqw #0006,
+      0 .14cqw .05cqw #11131c, 0 1.15cqw 2.4cqw -.9cqw #04153655;
+    /* Ease into the final perspective without running a second animation clock. */
+    --turn:calc(1 - var(--in));
     line-height:1.16; letter-spacing:-.03em; white-space:nowrap;
     transform:translate(-50%,-50%) scale(var(--in))
-      translate(var(--x),var(--y)) rotate(var(--angle)) translateZ(0);
+      translate(var(--x),var(--y)) perspective(94cqw)
+      rotateZ(var(--angle)) rotateY(calc(var(--yaw) * (1 + var(--turn) * 2)))
+      rotateX(calc(var(--pitch) - var(--turn) * 22deg));
   }
   .note strong { display:block; font-size:1.95cqw; font-weight:580; letter-spacing:-.04em; }
   .note small {
     display:block; margin-top:.32cqw; font-size:1.5cqw; color:var(--muted); font-weight:450;
   }
   .symbol {
-    width:4.15cqw; aspect-ratio:1; border-radius:50%; background:var(--accent); color:#fff;
+    width:4.15cqw; aspect-ratio:1; border-radius:50%; background:linear-gradient(150deg,#628fff,var(--accent) 70%); color:#fff;
     display:grid; place-items:center; margin-bottom:.78cqw;
   }
   .symbol :global(svg) { width:2.55cqw; height:2.55cqw; }
-  .total { --x:28cqw; --y:-13.6cqw; --angle:-6deg; }
+  .total { --x:28cqw; --y:-13.6cqw; --angle:-7deg; --yaw:-17deg; --pitch:10deg; --light:5%; }
   .infinity { position:absolute; width:6.7cqw; top:1.72cqw; right:1.7cqw; color:#719bff; }
-  .help { --x:33.8cqw; --y:3.3cqw; --angle:2deg; }
-  .help .symbol { background:#29314a; color:#95b5ff; }
+  .help { --x:33.8cqw; --y:3.3cqw; --angle:2deg; --yaw:16deg; --pitch:-10deg; --light:78%; }
+  .voice { position:absolute; width:6.3cqw; top:2cqw; left:7.25cqw; color:#82aaff; }
+  .help .symbol { background:#30416b; color:#bcd3ff; }
   .share {
-    --x:-31.5cqw; --y:-8.05cqw; --angle:4deg;
-    width:28.5cqw; height:17.65cqw; padding:1.72cqw 1.9cqw; border-radius:2.7cqw;
+    --x:-31.5cqw; --y:-8.05cqw; --angle:4deg; --yaw:16deg; --pitch:11deg; --light:24%;
+    width:28.5cqw; height:17.65cqw; padding:1.72cqw 1.9cqw; border-radius:2.5cqw;
   }
   .share strong { font-size:2cqw; }
-  .count { display:block; margin:.35cqw 0 1.05cqw; font-size:3.1cqw; font-weight:600; letter-spacing:-.055em; }
+  .count { display:block; margin:.35cqw 0 1.28cqw; font-size:3.1cqw; font-weight:600; letter-spacing:-.055em; }
   .count span { color:var(--muted); font-weight:480; }
   .dial { position:absolute; top:1.7cqw; right:1.8cqw; width:7.3cqw; color:#5485ff; }
   .dial svg { display:block; width:100%; }
   .dial :global(.arc-icon) { position:absolute; inset:0; color:var(--paper); }
   .dial :global(.arc-icon svg) { width:3.65cqw; height:3.65cqw; }
   .paired {
-    margin-top:.52cqw; display:flex; align-items:center; gap:.68cqw;
+    margin-top:.65cqw; display:flex; align-items:center; gap:.68cqw;
     font-weight:495; color:#d7dbe6; font-size:1.61cqw;
   }
   .paired :global(svg) { width:2.05cqw; height:2.05cqw; color:#87abff; }
