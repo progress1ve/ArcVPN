@@ -1,6 +1,7 @@
 <script>
   import { onMount } from 'svelte'
   import { paintRail, pose } from './landingHandset.js'
+  import { createHandset } from './handsetRenderer.js'
   import ArcIcon from './ArcIcon.svelte'
   import reverse from '../assets/landing/reverse.webp'
   import handset from '../assets/landing/handset.webp'
@@ -17,6 +18,10 @@
   let travel = 0
   let entry = 0
   let canvas
+  let preview
+  let screen
+  let renderer
+  let dpr = window.devicePixelRatio || 1
   let compact = false
   let progress = 0
   let frame
@@ -53,11 +58,29 @@
 
   onMount(() => {
     const query = matchMedia('(max-width:720px)')
-    const update = () => compact = query.matches
+    const update = () => {
+      compact = query.matches
+      dpr = window.devicePixelRatio || 1
+    }
+    const init = () => {
+      if (screen.naturalWidth && !renderer) renderer = createHandset(canvas, screen)
+    }
+    const lost = event => {
+      event.preventDefault()
+      renderer = null
+    }
     update()
-    query.addEventListener('change', update)
+    init()
+    screen.addEventListener('load', init)
+    window.addEventListener('resize', update)
+    canvas.addEventListener('webglcontextlost', lost)
+    canvas.addEventListener('webglcontextrestored', init)
     return () => {
-      query.removeEventListener('change', update)
+      renderer?.dispose()
+      screen.removeEventListener('load', init)
+      window.removeEventListener('resize', update)
+      canvas.removeEventListener('webglcontextlost', lost)
+      canvas.removeEventListener('webglcontextrestored', init)
       cancelAnimationFrame(frame)
     }
   })
@@ -71,9 +94,8 @@
   }
   $: correction = reducedMotion ? 0
     : bend(scroll - travel, height * .21) - bend(scroll - entry, Math.min(entry, height * .1))
-  $: density = Math.min(2.4, window.devicePixelRatio * 1.65)
-  $: resolution = Math.max(16, Math.round(height / 851 * density * 38))
-  $: if (canvas) paintRail(canvas, angle, progress, resolution)
+  $: if (height && renderer) renderer.draw(angle, progress, height, dpr)
+  $: if (height && preview && !renderer) paintRail(preview, angle, progress, height, dpr)
 </script>
 
 <div class="track" class:still={reducedMotion} style:--start={start+'px'} aria-hidden="true">
@@ -124,11 +146,12 @@
         <img class="low" src={rim} alt="" width="669" height="363" />
         <img class="far" src={shieldRight} alt="" width="549" height="669" />
       </div>
-      <div class="model" class:upright={progress === 1} bind:clientHeight={height}>
-        <canvas bind:this={canvas}></canvas>
+      <div class="model" class:rendered={!!renderer} class:upright={progress === 1} bind:clientHeight={height}>
+        <canvas class="handset" bind:this={canvas}></canvas>
+        {#if !renderer}<canvas class="preview" bind:this={preview}></canvas>{/if}
         <div class="phone" style:--pose={angle.transform}>
           <picture>
-            <img src={handset} alt="" width="1233" height="2553" fetchpriority="high" />
+            <img bind:this={screen} src={handset} alt="" width="1233" height="2553" fetchpriority="high" />
           </picture>
         </div>
       </div>
@@ -158,14 +181,18 @@
   .model { height:100%; perspective:calc(var(--height) * 8.8); position:relative; z-index:3; }
   canvas {
     position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
-    width:calc(var(--device) * 760 / 411); height:auto;
+    width:calc(var(--device) * 720 / 411); height:calc(var(--device) * 1196 / 411);
   }
+  /* Keep the same compositing layer when the sticky track enters or leaves the viewport. */
+  .handset { transform:translate3d(-50%,-50%,0); will-change:transform; }
+  .preview { width:calc(var(--device) * 760 / 411); height:auto; }
+  .model:not(.rendered) .handset, .rendered .phone { visibility:hidden; }
   .phone {
     width:calc(var(--device) * 2); position:relative; left:50%;
     transform:var(--pose);
   }
   @media (prefers-reduced-motion:no-preference) {
-    .model:not(.upright) .phone { will-change:transform; }
+    .model:not(.upright):not(.rendered) .phone { will-change:transform; }
   }
   .model.upright { perspective:none; }
   .upright .phone { width:var(--device); transform:translateX(-50%); }

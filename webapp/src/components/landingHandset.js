@@ -1,5 +1,7 @@
-// Model coordinates match the 411 × 851 face. +Z points towards the viewer.
-// The glass is a DOM plane so the browser can sample the original screen directly.
+import { keys } from './handsetGeometry.js'
+
+// The CSS preview uses the same pose as WebGL. It stays available if the GPU
+// context is missing or lost, without requiring another texture download.
 const halfWidth = 205.5
 const halfHeight = 425.5
 const depth = 49
@@ -13,8 +15,8 @@ function outline(inset) {
     const cx = (i === 0 || i === 3 ? 1 : -1) * (halfWidth - 68)
     const cy = (i < 2 ? 1 : -1) * (halfHeight - 68)
     const arc = v => Math.sign(v) * Math.pow(Math.abs(v), 2 / 2.32) * (68 - inset)
-    for (let j = 0; j <= 16; j++) {
-      const t = (i + j / 16) * Math.PI / 2
+    for (let j = 0; j <= 32; j++) {
+      const t = (i + j / 32) * Math.PI / 2
       rim.push([cx + arc(Math.cos(t)), cy + arc(Math.sin(t))])
     }
   }
@@ -67,9 +69,10 @@ function projection({ x, y, z, offset, scale }) {
   }
 }
 
-export function paintRail(canvas, pose, progress, resolution) {
-  if (canvas.width !== resolution * 20) {
-    canvas.width = resolution * 20
+export function paintRail(canvas, pose, progress, height, dpr) {
+  const size = Math.min(1360, Math.round(height / 851 * Math.max(2, dpr) * 760))
+  if (canvas.width !== size) {
+    canvas.width = size
     canvas.height = Math.round(canvas.width * 1240 / 760)
   }
   const ctx = canvas.getContext('2d')
@@ -100,9 +103,21 @@ export function paintRail(canvas, pose, progress, resolution) {
   const top = side(-halfHeight, -depth / 2)
   const bottom = side(halfHeight, -depth / 2)
   const front = contour(rim, 0)
-  if (progress === 1) {
-    face(front, '#172945', '#3b5378')
-    return
+  // Draw the far switch first so the case occludes it at grazing angles.
+  const switchShape = (x, y, length, radius) => {
+    const points = []
+    for (const end of [-1, 1]) {
+      for (let i = 0; i <= 16; i++) {
+        const a = Math.PI * (i / 16 - .5)
+        points.push(project(x, y + end * (length / 2 - 7.6 + radius * Math.cos(a)), -22 + end * radius * Math.sin(a)))
+      }
+    }
+    return points
+  }
+  for (const [sign, y, length] of keys) {
+    const base = switchShape(sign * 207, y, length, 8)
+    const cap = switchShape(sign * 211, y, length, 7.6)
+    face(silhouette([...base, ...cap]), '#102445', '#243c5a')
   }
   const back = contour(bevel, -depth)
   const wall = contour(rim, 5 - depth)
@@ -144,7 +159,7 @@ export function paintRail(canvas, pose, progress, resolution) {
     face([side(y,-depth), side(y,-1), side(y+8,-1), side(y+8,-depth)], '#09152f62', '#0a142d77')
   }
   ctx.restore()
-  face(front, '#172945', '#3b5378')
+  face(front, gradient(top, bottom, [[0,'#42679e'],[.36,'#203c62'],[1,'#13223c']]), '#345278')
 
   // A softbox catches the polished bevel. Move the reflection along the real
   // projected quarter arc before it travels across the top to the other corner.
@@ -168,27 +183,17 @@ export function paintRail(canvas, pose, progress, resolution) {
   trace(glint, 13 + arc * 16 + sweep * 58, Math.max(0, Math.min(1, (progress - .14) * 8, (.65 - progress) * 9)))
   trace(project(halfWidth - 108 + (progress - .55) * 310, -halfHeight - 2, 0), 55,
     Math.max(0, 1 - Math.abs(progress - .55) / .105))
-  if (pose.y < 2) return
+  // The key silhouette remains present even when its face is edge-on.
   ctx.save()
-  ctx.globalAlpha = Math.min(.98, (pose.y - 2) / 5)
-  // Recess, shadow, side wall and brushed face of each switch.
-  for (const [middle, length] of [[-237,43],[-150,71],[-65,71]]) {
-    const cap = (x, r, shift = 0) => {
-      const points = []
-      for (let j = 0; j <= 1; j++) {
-        for (let i = 0; i <= 8; i++) {
-          const t = Math.PI * (j + i / 8)
-          points.push(project(x, middle + shift + (1 - 2 * j) * (length / 2 - r) + r * Math.sin(t), -26 + r * Math.cos(t)))
-        }
-      }
-      return points
-    }
-    const finish = gradient(side(middle-length/2,-24),side(middle+length/2,-24),[
-      [0,'#1d3051'],[.11,'#425776'],[.68,'#304361'],[.94,'#263956'],[1,'#0c182b'],
-    ])
-    face(cap(-208, 8.5, 1), '#0b152d', '#62759780')
-    face(cap(-209, 7), '#12213e')
-    face(cap(-211, 6.7), finish, '#152545ad')
+  ctx.globalAlpha = Math.min(1, pose.y / 5)
+  for (const [sign, y, length] of keys) {
+    if (sign > 0) continue
+    const base = switchShape(-207, y, length, 9.5)
+    const cap = switchShape(-211, y, length, 7.6)
+    face(silhouette([...base, ...cap]), '#0c1a31', '#172943')
+    face(cap, gradient(side(y-length/2,-22),side(y+length/2,-22),[
+      [0,'#4a6182'],[.18,'#394e6e'],[.96,'#2e4666'],[1,'#0c182b'],
+    ]), '#142747')
   }
   ctx.restore()
 }

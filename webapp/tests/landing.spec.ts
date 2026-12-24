@@ -191,6 +191,63 @@ test('Обложка следует за прокруткой в обе стор
   expect(still.clear).toBe(true)
 })
 
+test.describe('Корпус телефона', () => {
+  test.use({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 })
+
+  for (const fallback of [false, true]) {
+    test(`Во фронтальном положении видны все четыре клавиши · ${fallback ? 'Canvas' : 'WebGL'}`, async ({ page }) => {
+      if (fallback) {
+        await page.addInitScript(() => {
+          HTMLCanvasElement.prototype.getContext = new Proxy(HTMLCanvasElement.prototype.getContext, {
+            apply(target, self, args) {
+              return args[0] === 'webgl2' ? null : Reflect.apply(target, self, args)
+            },
+          })
+        })
+      }
+      await page.goto('/')
+      const model = page.locator('.scene .model')
+      await model.evaluate(async el => {
+        await document.fonts.ready
+        await el.querySelector('img')!.decode()
+        window.scrollTo({ top: el.clientHeight, behavior: 'instant' })
+      })
+      await expect(model).toHaveClass(/upright/)
+      const gpu = await page.evaluate(() => !!document.createElement('canvas').getContext('webgl2'))
+      const surface = model.locator(gpu ? '.handset' : '.preview')
+      await expect(surface).toBeVisible()
+      expect(await surface.evaluate((el: HTMLCanvasElement) => el.width / el.clientWidth)).toBeGreaterThan(1.95)
+
+      // Sample the composited silhouette, including any clipping or occlusion.
+      await page.addStyleTag({ content: '.scene .model { background: #00ff00 }' })
+      const shot = await model.screenshot({ animations: 'disabled' })
+      const protrusions = await page.evaluate(async png => {
+        const image = new Image()
+        image.src = 'data:image/png;base64,' + png
+        await image.decode()
+        const canvas = document.createElement('canvas')
+        canvas.width = image.width
+        canvas.height = image.height
+        const ctx = canvas.getContext('2d')!
+        ctx.drawImage(image, 0, 0)
+        const edges = (y: number) => {
+          const row = ctx.getImageData(0, Math.round(image.height * y), image.width, 1).data
+          let left = Math.round(image.width / 4), right = image.width - left
+          while (row[left * 4 + 1] > 170) left++
+          while (row[right * 4 + 1] > 170) right--
+          return { left, right }
+        }
+        const body = edges(.51)
+        return [.229, .323, .418].map(y => body.left - edges(y).left).concat(edges(.37).right - body.right)
+      }, shot.toString('base64'))
+      for (const pixels of protrusions) {
+        expect(pixels).toBeGreaterThanOrEqual(2)
+        expect(pixels).toBeLessThanOrEqual(7)
+      }
+    })
+  }
+})
+
 test('Мобильная обложка раскрывает щиты и монеты и синхронно меняет шапку', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.emulateMedia({ reducedMotion: 'no-preference' })
