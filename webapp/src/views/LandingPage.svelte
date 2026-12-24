@@ -4,6 +4,7 @@
   import { fetchPublicConfig } from '../lib/api.js'
   import ArcIcon from '../components/ArcIcon.svelte'
   import LandingScene from '../components/LandingScene.svelte'
+  import { cabinetQr } from '../lib/cabinetQr.js'
   import { daysWord } from '../lib/format.js'
 
   import LandingTour from '../components/LandingTour.svelte'
@@ -33,8 +34,37 @@
   let skyHeight = 0
   let skyPosition = 0
   let moreOpen = false
+  let moreHovered = false
+  let moreTimer
   let moreButton
   let more
+
+  function enterMore(event) {
+    clearTimeout(moreTimer)
+    if (event.pointerType !== 'mouse' || !matchMedia('(hover:hover) and (min-width:961px)').matches) return
+    qrOpen = false
+    if (!moreOpen) {
+      moreHovered = true
+      moreOpen = true
+    }
+  }
+
+  function leaveMore(event) {
+    if (event.pointerType !== 'mouse') return
+    // Allow a diagonal path from the button into the wider list.
+    moreTimer = setTimeout(() => {
+      if (!more.querySelector('.extra:focus-within')) moreOpen = false
+    }, 140)
+  }
+
+  function toggleMore(event) {
+    clearTimeout(moreTimer)
+    qrOpen = false
+    // The mouse enters before the first click. Keep that click from closing the list.
+    moreOpen = !moreOpen || (moreHovered && event.detail > 0)
+    moreHovered = false
+  }
+
   let introHeight = 0
   let tint = 0
   let compact = false
@@ -58,10 +88,7 @@
     if (qr || qrPending) return
     qrPending = true
     try {
-      const { default: QRCode } = await import('qrcode')
-      qr = await QRCode.toDataURL(new URL('/app', location.origin).href, {
-        width:360, margin:3, color:{ dark:'#06070a', light:'#ffffff' },
-      })
+      qr = await cabinetQr(new URL('/app', location.origin).href)
     } catch {
       qrOpen = false
     } finally {
@@ -287,6 +314,7 @@
       sizing.disconnect()
       motion.removeEventListener('change', changeMotion)
       clearTimeout(quoteTimer)
+      clearTimeout(moreTimer)
       quoteRequest?.abort()
       document.documentElement.classList.remove('landing-document')
     }
@@ -315,9 +343,10 @@
         {#each topLinks as [id,title]}
           <a aria-current={activeSection===id?'location':undefined} href={'#'+id} on:click={() => menuOpen=false}>{title}</a>
         {/each}
-        <div class="more" class:open={moreOpen} bind:this={more}>
+        <div class="more" class:open={moreOpen} bind:this={more}
+          on:pointerenter={enterMore} on:pointerleave={leaveMore}>
           <button bind:this={moreButton} aria-expanded={moreOpen} aria-controls="more-links"
-            on:click={() => moreOpen=!moreOpen}>Ещё <i><ArcIcon name="caret" size={16}/></i></button>
+            on:click={toggleMore}>Ещё <i><ArcIcon name="caret" size={16}/></i></button>
           <div class="extra" id="more-links">
             <a href="#subscription" aria-current={activeSection==='subscription'?'location':undefined}
               on:click={() => { menuOpen=false; moreOpen=false }}>Пробный доступ</a>
@@ -338,7 +367,9 @@
           Кабинет
           {#if qrOpen && qr}
             <span class="qr" aria-hidden="true">
-              <img src={qr} alt="" width="180" height="180" />
+              <span class="code" style:--mark={'url('+base+'assets/arc-flow/arc-logo.svg)'}>
+                <img src={qr} alt="" width="186" height="186" />
+              </span>
               Открыть на телефоне
             </span>
           {/if}
@@ -683,6 +714,9 @@
     background:var(--card); padding:7px; border-radius:21px; width:216px; color:var(--paper);
     box-shadow:var(--edge),0 14px 36px #00133e38; animation:arrive .18s ease-out;
   }
+  .more.open .extra::before {
+    content:''; position:absolute; inset:-5px 0 auto; height:6px;
+  }
   header:not(.darkHeader) .more.open .extra { background:white; color:#101526; }
   .extra a { padding-inline:14px; border-radius:15px; font-size:15px; }
   .account { position:relative; justify-self:end; }
@@ -701,12 +735,21 @@
     transition:color var(--tint-time),background-color var(--tint-time),filter .2s,transform .28s var(--spring); }
   .darkHeader .login,.lightHeader .login { background:var(--accent); color:white; }
   .qr {
-    position:absolute; right:0; top:100%; padding:24px 24px 20px; width:236px; z-index:2;
-    display:grid; justify-items:center; gap:8px; font-size:14px; letter-spacing:-.02em;
-    border-radius:23px; background:white; color:#101526; box-shadow:0 12px 48px #020b3345;
-    border-top:10px solid transparent; background-clip:padding-box; animation:arrive .22s ease-out;
+    position:absolute; right:0; top:calc(100% + 12px); width:250px; padding:32px 0 22px; z-index:2;
+    display:grid; justify-items:center; gap:22px; font-size:16px; font-weight:550; letter-spacing:-.025em;
+    border-radius:28px; background:white; color:#101526;
+    box-shadow:0 0 0 1px #1015261a,0 10px 32px #07133a1a;
+    animation:menuIn .2s ease-out;
   }
-  .qr img { display:block; }
+  .qr::before { content:''; position:absolute; inset:-13px 0 auto; height:14px; }
+  .code { display:grid; place-items:center; }
+  .code img,.code::after { display:block; grid-area:1/1; }
+  .code::after {
+    content:''; width:25px; height:23px; background:var(--accent);
+    -webkit-mask:var(--mark) center/contain no-repeat;
+    mask:var(--mark) center/contain no-repeat;
+  }
+  @keyframes menuIn { from { opacity:.5; transform:translateY(-5px); } }
   .action.primary { color:#fff; background:linear-gradient(165deg,#326cf3,#2357dc); box-shadow:inset 0 1px 0 #ffffff30,0 5px 18px #204ec923; }
   .inline { display:inline-flex; align-items:center; gap:8px; min-height:44px; color:var(--link); font-weight:530; transition:color .2s; }
   .action :global(.arc-icon),.inline :global(.arc-icon) { transition:transform .25s var(--spring); }
@@ -721,9 +764,9 @@
   h1 { font-size:48px; font-weight:520; letter-spacing:-.032em; line-height:1.1; color:white; }
   .actions .primary {
     display:inline-flex; align-items:center; gap:7px; font-size:16px; line-height:24px; letter-spacing:-.02em;
-    font-weight:570; color:white; margin-bottom:12px; border-radius:100px; padding:4px 11px 4px 5px;
-    border:1px solid #ffffff2b; background:#1645ab2e;
-    transition:background-color .2s,transform .28s var(--spring);
+    font-weight:600; color:white; margin-bottom:12px; border-radius:100px; padding:4px 11px 4px 5px;
+    border:1px solid #ffffff24;
+    transition:border-color .3s,transform .28s var(--spring);
   }
   .actions .primary span {
     display:inline-flex; align-items:center; height:29px; padding-inline:9px;
@@ -732,7 +775,9 @@
   .actions p,.terms { color:white; font-size:17px; font-weight:490; letter-spacing:-.01em; line-height:1.45; }
   .actions p { margin:19px 0 0; }
   .terms { display:inline-flex; align-items:center; gap:7px; padding-bottom:6px; }
-  .terms :global(.arc-icon),.actions .primary :global(.arc-icon) { transition:transform .28s var(--spring); }
+  .terms :global(.arc-icon) { transition:transform .28s var(--spring); }
+  .actions .primary :global(.arc-icon svg) { stroke:currentColor; stroke-width:1.3; }
+  .actions .primary:focus-visible { border-color:white; }
   @media (prefers-reduced-motion:no-preference) {
     .intro { animation:arrive .48s cubic-bezier(.16,.76,.26,1); }
     main :global(.arriving) { animation:enter-section .54s cubic-bezier(.2,.72,.24,1) backwards; }
@@ -853,9 +898,8 @@
     .links > a:hover,.more button:hover { background:#ffffff20; }
     .extra a:hover { background:#ffffff10; }
     header:not(.darkHeader) .more.open a:hover { background:#eef4ff; }
-    .login:hover { transform:scale(1.035); }
-    .actions .primary:hover { background:#ffffff30; }
-    .actions a:hover :global(.arc-icon) { transform:translateX(3px); }
+    .actions .primary:hover { border-color:white; }
+    .terms:hover :global(.arc-icon) { transform:translateX(3px); }
     footer nav a:hover,.inline:hover,
     .period-control button:hover,.custom-period button:hover,.answers button:hover span { color:white; }
     .action:hover,.darkHeader .login:hover,.device-count button:enabled:hover,.quota-options button:not(.active):hover { filter:brightness(1.16); }
@@ -891,7 +935,6 @@
     header:not(.darkHeader) .links { background:white; color:#101526; }
     header:not(.darkHeader) .links a:is(:active,:hover,[aria-current]) { background:#eef4ff; color:#1948c6; }
     .links [aria-current] { color:var(--link); }
-    @keyframes menuIn { from { opacity:.5; transform:translateY(-5px); } }
     .intro { padding-top:88px; padding-bottom:40px; }
     .landing :global(h2) { font-size:28px; }
     h1 { font-size:clamp(30px,9.3vw,36px); }
