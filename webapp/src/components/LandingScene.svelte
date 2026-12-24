@@ -1,4 +1,6 @@
 <script>
+  import { onMount } from 'svelte'
+  import { paintRail, pose } from './landingHandset.js'
   import ArcIcon from './ArcIcon.svelte'
   import reverse from '../assets/landing/reverse.webp'
   import handset from '../assets/landing/handset.webp'
@@ -12,15 +14,68 @@
   export let reducedMotion = false
 
   let height = 0
-  // Distances are relative to the upright handset, so a short viewport
-  // gets the same poses with less scrolling. Sticky handles the initial hold.
-  $: progress = reducedMotion ? 1 : height ? Math.min(1, scroll / (.97 * height)) : 0
-  $: turn = 1 - progress * progress * (3 - 2 * progress)
+  let canvas
+  let compact = false
+  let progress = 0
+  let frame
+  let lastTime
+  let goal = 0
+
+  // Keep the document's native scroll. Dampen individual wheel ticks without
+  // queuing tweens or letting the model fall behind a continuous gesture.
+  function advance(time) {
+    const dt = Math.max(0, time - lastTime)
+    lastTime = time
+    const delta = goal - progress
+    if (Math.abs(delta) < .0008) {
+      progress = goal
+      frame = null
+      return
+    }
+    const lag = Math.min(.08, Math.abs(delta) * Math.exp(-dt / 24))
+    progress = goal - Math.sign(delta) * lag
+    frame = requestAnimationFrame(advance)
+  }
+
+  function follow(value, instant) {
+    goal = value
+    if (instant || Math.abs(goal - progress) > .6) {
+      cancelAnimationFrame(frame)
+      progress = goal
+      frame = null
+    } else if (!frame && progress !== goal) {
+      lastTime = performance.now()
+      frame = requestAnimationFrame(advance)
+    }
+  }
+
+  onMount(() => {
+    const query = matchMedia('(max-width:720px)')
+    const update = () => compact = query.matches
+    update()
+    query.addEventListener('change', update)
+    return () => {
+      query.removeEventListener('change', update)
+      cancelAnimationFrame(frame)
+    }
+  })
+
+  $: target = reducedMotion ? 1 : height ? Math.min(1, scroll / (.97 * height)) : 0
+  $: follow(target, reducedMotion || !height)
+  $: angle = pose(progress, compact)
+  // Ease the change from sticky positioning to free travel over 42% of
+  // a handset height. This is the rounded corner of the two linear paths.
+  $: release = (compact ? .32 : .558) + .04
+  $: distance = height ? Math.abs(scroll / height - release) : 1
+  $: correction = reducedMotion ? 0 : height * Math.max(0, .21 - distance) ** 2 / .84
+  $: density = Math.min(2.4, window.devicePixelRatio * 1.65)
+  $: resolution = Math.max(16, Math.round(height / 851 * density * 38))
+  $: if (canvas) paintRail(canvas, angle, progress, resolution)
 </script>
 
 <div class="track" class:still={reducedMotion} style:--start={start+'px'} aria-hidden="true">
   <div class="pin">
-    <div class="scene" style:--turn={turn} style:--in={progress}>
+    <div class="scene" style:--in={progress} style:--ease-out={-correction+'px'}>
       <div class="objects">
         <img class="left" src={shieldLeft} alt="" width="592" height="669" />
         <img class="back" src={reverse} alt="" width="563" height="669" />
@@ -67,8 +122,8 @@
         <img class="far" src={shieldRight} alt="" width="549" height="669" />
       </div>
       <div class="model" class:upright={progress === 1} bind:clientHeight={height}>
-        <div class="phone">
-          <div class="chassis"><i></i><i></i><i></i></div>
+        <canvas bind:this={canvas}></canvas>
+        <div class="phone" style:--pose={angle.transform}>
           <picture>
             <img src={handset} alt="" width="1233" height="2553" fetchpriority="high" />
           </picture>
@@ -92,34 +147,22 @@
   .scene {
     position:relative; margin:0 auto; width:calc(var(--device) * 4.12); height:var(--height);
     container-type:inline-size; isolation:isolate;
+    translate:0 var(--ease-out);
   }
   .model { height:100%; perspective:calc(var(--height) * 8.8); position:relative; z-index:3; }
-  /* Paint the face at twice its layout size before the perspective transform.
-     The origin, travel and final width stay in the original scene coordinates. */
+  canvas {
+    position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
+    width:calc(var(--device) * 760 / 411); height:auto;
+  }
   .phone {
     width:calc(var(--device) * 2); position:relative; left:50%;
-    transform:translate(-50%,-25%) translateX(calc(2.65% * var(--turn))) rotateZ(calc(-8deg * var(--turn)))
-      rotateX(calc(12deg * var(--turn))) rotateY(calc(30deg * var(--turn)))
-      scale(calc(.625 - .125 * var(--in)));
+    transform:var(--pose);
   }
-  /* When the face is square to the viewer, skip the 3D compositor pass. */
+  @media (prefers-reduced-motion:no-preference) {
+    .model:not(.upright) .phone { will-change:transform; }
+  }
   .model.upright { perspective:none; }
   .upright .phone { width:var(--device); transform:translateX(-50%); }
-  .chassis {
-    position:absolute; inset:.26% .65% .4%; border-radius:16.5% / 8%;
-    background:
-      linear-gradient(90deg,#d9e7ff80,#1c2b4833 1%,transparent 1.8%,#0012294d 6.45%,transparent 7.5%),
-      linear-gradient(180deg,#324463,#a9c5e0 2%,#e0eeff 3.2%,#465775 6%,#263552 9.95%,#0a111f 10% 10.6%,#253350 10.65%,#415174 27%,#242f4a 48%,#161d2e 72%,#47587b 89%,#141926 89.2% 89.8%,#394760 90%,#91a7cb 97%,#191e2a);
-    box-shadow:inset 1px 0 0 #e4ecffcc,inset 4px 0 6px #0006,0 16px 27px #041e421e;
-    transform:translateX(calc(-6.9% * var(--turn)));
-  }
-  .chassis i {
-    position:absolute; left:1.25%; top:17%; width:2.35%; height:4%;
-    border-radius:60% / 15%; background:linear-gradient(90deg,#091326,#536482 23%,#293755 70%,#060f22 92%);
-    box-shadow:0 1px 2px #030715,inset 1px 0 #cdd8f580,0 0 0 1px #0e1731;
-  }
-  .chassis i+i { top:25%; height:7.6%; }
-  .chassis i:last-child { top:35%; }
   picture { display:block; position:relative; }
   picture img { display:block; width:100%; height:auto; }
   .objects { position:absolute; inset:0; z-index:0; transform:translateY(calc(-10.4% * (1 - var(--in)))); }
@@ -191,7 +234,6 @@
     box-sizing:border-box; width:18.2cqw; height:12cqw; padding:1.35cqw 1.65cqw;
     border-radius:2.9cqw; background:var(--card); color:var(--paper);
     line-height:1.16; letter-spacing:-.03em; white-space:nowrap;
-    box-shadow:inset 0 0 0 .075cqw #ffffff1a,0 .56cqw 1.55cqw #06204d14;
     transform:translate(-50%,-50%) scale(var(--in))
       translate(var(--x),var(--y)) rotate(var(--angle)) translateZ(0);
   }
@@ -237,11 +279,6 @@
       padding-bottom:calc(var(--height) * .28);
     }
     .scene { width:96vw; }
-    .phone {
-      transform:translate(-50%,-25%) translateX(calc(1.5% * var(--turn))) rotateZ(calc(-7deg * var(--turn)))
-        rotateX(calc(12deg * var(--turn))) rotateY(calc(29deg * var(--turn)))
-        scale(calc(.565 - .065 * var(--in)));
-    }
     .objects img { --dx:0%; --dy:30%; }
     .left { width:15%; left:0; top:17%; }
     .far { width:16.5%; right:1%; top:38%; }
@@ -256,6 +293,7 @@
   @media (max-height:520px) and (orientation:landscape) {
     .track { --hold:0px; }
     .pin { position:relative; top:auto; }
+    .scene { translate:none; }
   }
   .still { --hold:0px; --lift:0px; padding-bottom:calc(var(--height) * .21); }
   .still .pin { position:relative; top:auto; }

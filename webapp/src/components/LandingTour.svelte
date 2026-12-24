@@ -15,13 +15,11 @@
   let current = 0
   let start
   let instructions
-  let canRotate = false
-  let paused = false
+  let motion
   let inView = false
   let timer
   let announcement = ''
-  const interval = 6000
-  $: playbackLabel = paused ? 'Продолжить смену шагов' : 'Приостановить смену шагов'
+  const interval = 5000
   $: steps = [
     { title:'Выберите подписку', image:plan, alt:'Варианты подписки ArcVPN',
       copy:'Войдите в кабинет по почте или через Telegram. Выберите пробный доступ или тариф и нажмите «Подключить VPN».' },
@@ -33,17 +31,13 @@
 
   function schedule() {
     clearInterval(timer)
-    if (!canRotate || paused || !inView || document.hidden || start) return
+    if (!inView || motion.matches || document.hidden || start) return
     timer = setInterval(() => {
+      // Media and visibility events can be dispatched after a queued timer.
+      if (motion.matches || document.hidden) return
       announcement = ''
       current = (current + 1) % steps.length
     }, interval)
-  }
-
-  function setPaused(value) {
-    paused = value
-    if (!paused) announcement = ''
-    schedule()
   }
 
   function choose(index, message = '') {
@@ -74,11 +68,7 @@
     copies.forEach(copy => sizes.observe(copy))
     measure()
 
-    const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
-    const updateMotion = () => {
-      canRotate = !motion.matches
-      schedule()
-    }
+    motion = window.matchMedia('(prefers-reduced-motion: reduce)')
     // On short screens the illustration can already be above the viewport.
     const observer = new IntersectionObserver(([entry]) => {
       inView = entry.intersectionRatio >= .5
@@ -86,15 +76,14 @@
     }, { threshold: .5, rootMargin: '-70px 0px 0px' })
     observer.observe(instructions)
     document.addEventListener('visibilitychange', schedule)
-    motion.addEventListener('change', updateMotion)
-    updateMotion()
+    motion.addEventListener('change', schedule)
 
     return () => {
       clearInterval(timer)
       observer.disconnect()
       sizes.disconnect()
       document.removeEventListener('visibilitychange', schedule)
-      motion.removeEventListener('change', updateMotion)
+      motion.removeEventListener('change', schedule)
     }
   })
 
@@ -102,11 +91,12 @@
     if (!start || event.touches.length) return
     const end = event.changedTouches[0]
     const dx = end.clientX - start.clientX
-    if (Math.abs(dx) > 44 && Math.abs(dx) > Math.abs(end.clientY - start.clientY)) {
+    const dy = end.clientY - start.clientY
+    start = null
+    if (Math.abs(dx) > 44 && Math.abs(dx) > Math.abs(dy)) {
       const next = (current + (dx > 0 ? -1 : 1) + steps.length) % steps.length
       choose(next, steps[next].title + '. ' + steps[next].copy)
-    }
-    touch(null)
+    } else schedule()
   }
 </script>
 
@@ -125,19 +115,6 @@
     {/each}
   </div>
   <div id="sample">
-    {#if canRotate}
-      <button class="playback" on:click={() => setPaused(!paused)}
-        aria-label={playbackLabel} title={playbackLabel} aria-controls="steps">
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-          {#if paused}
-            <path d="M4 3.3a1 1 0 0 1 1.53-.85l7.5 4.7a1 1 0 0 1 0 1.7l-7.5 4.7A1 1 0 0 1 4 12.7z"/>
-          {:else}
-            <rect x="3" y="2" width="3.5" height="12" rx="1.25"/>
-            <rect x="9.5" y="2" width="3.5" height="12" rx="1.25"/>
-          {/if}
-        </svg>
-      </button>
-    {/if}
     <div class="viewport"
       on:touchstart|passive={event => touch(event.touches.length===1 ? event.touches[0] : null)}
       on:touchcancel={() => touch(null)} on:touchend={swipe}>
@@ -187,21 +164,16 @@
   .android { scale:1.2; translate:0 6%; }
   .apple { scale:.93; }
   .linux { scale:1.08; }
-  #sample { position:relative; }
-  .playback {
-    position:absolute; z-index:1; right:4%; bottom:0; width:44px; height:44px;
-    display:grid; place-items:center; color:var(--muted); border-radius:50%; transition:color .2s;
-  }
-  .playback::before {
-    content:''; position:absolute; inset:5px; background:var(--card); border-radius:50%; z-index:-1;
-  }
   .viewport { position:relative; touch-action:pan-y pinch-zoom; width:min(100%,500px); margin:auto; aspect-ratio:4/3; }
   img {
     display:block; width:100%; height:auto; position:absolute; inset:0;
-    opacity:0; transform:translateY(12px) scale(.93);
-    transition:transform .32s ease, opacity .2s ease;
+    opacity:0; transform:translateY(8px);
+    transition:opacity .28s ease-in, transform .34s ease;
   }
-  img.current { opacity:1; transform:none; transition:transform .46s .1s cubic-bezier(.18,.8,.24,1), opacity .24s .1s; }
+  img.current {
+    opacity:1; transform:none;
+    transition:opacity .34s ease-out, transform .48s cubic-bezier(.18,.8,.24,1);
+  }
   #steps { max-width:475px; margin-left:6%; }
   #steps button {
     display:grid; text-align:left; grid-template-columns:auto 1fr; align-items:center;
@@ -216,14 +188,17 @@
   .step { font-size:clamp(21px,1.8vw,28px); letter-spacing:-.034em; font-weight:570; line-height:1.18; }
   .detail {
     grid-column:2; height:0; overflow:hidden; opacity:0; color:var(--muted);
-    transition:height .32s ease,opacity .2s; text-wrap:pretty;
+    transition:height .4s cubic-bezier(.4,0,.2,1), opacity .14s ease-out; text-wrap:pretty;
   }
   .copy { display:block; padding-top:10px; }
-  [aria-pressed=true] .detail { height:var(--copy-height,auto); opacity:1; }
+  [aria-pressed=true] .detail {
+    height:var(--copy-height,auto); opacity:1;
+    transition-duration:.4s,.24s; transition-delay:0s,.12s;
+  }
   .sr { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
   @media (hover:hover) {
     .platforms button:hover svg { transform:translateY(-3px); }
-    .playback:hover,#steps button:hover { color:var(--paper); }
+    #steps button:hover { color:var(--paper); }
   }
   @media (max-width:960px) {
     #steps { margin-left:0; }
@@ -238,12 +213,11 @@
     .platforms button { gap:9px; font-size:clamp(12px,3.55vw,15px); padding:7px 0 12px; }
     .platforms svg { width:28px; height:28px; }
     .viewport { width:min(70vw,280px); }
-    .playback { right:max(0px,50% - 168px); }
     #steps { width:min(100%,405px); margin:auto; }
     .step { font-size:clamp(18px,5vw,21px); }
   }
   @media (prefers-reduced-motion:reduce) {
-    button,svg,.number,.detail,.platforms button::after,#steps button,img,img.current { transition:none; }
+    button,svg,.number,.detail,[aria-pressed=true] .detail,.platforms button::after,#steps button,img,img.current { transition:none; }
     .platforms button:hover svg { transform:none; }
   }
 </style>

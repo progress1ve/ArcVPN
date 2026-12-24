@@ -15,6 +15,10 @@ for (const width of [320, 360, 390, 430, 768, 1440, 1920]) {
     await expect(page.locator('.trial a').last()).toHaveAttribute('href', '/app')
     await expect(page.locator('.hero picture img')).toHaveJSProperty('complete', true)
     expect(await page.locator('.hero picture img').evaluate((e: HTMLImageElement) => e.naturalWidth)).toBeGreaterThan(0)
+    await expect(page.locator('footer .action, .faq .support, #sample .playback')).toHaveCount(0)
+    await expect(page.locator('footer a[href="/app"]')).toHaveText('Личный кабинет')
+    await expect(page.locator('footer a[href="/legal/user-agreement"]')).toBeVisible()
+    await expect(page.locator('.access .action').first()).toHaveCSS('box-shadow','none')
     const marks = page.locator('.platforms use')
     await expect(marks).toHaveCount(4)
     for (const mark of await marks.all()) {
@@ -147,6 +151,15 @@ test('Обложка следует за прокруткой в обе стор
   const frame = (part: number) => model.evaluate(async (el, part) => {
     window.scrollTo({ top: part * el.clientHeight, behavior: 'instant' })
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    // Wheel steps are interpolated. Measure once the physical pose has settled.
+    const expected = Math.min(1, window.scrollY / (.97 * el.clientHeight))
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const current = () => Number(el.parentElement!.style.getPropertyValue('--in'))
+      const deadline = performance.now() + 1500
+      while (current() !== expected && performance.now() < deadline)
+        await new Promise(resolve => requestAnimationFrame(resolve))
+      if (current() !== expected) throw new Error('Поворот телефона не завершился')
+    }
     const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect()
     const phone = box('.phone')
     const left = box('.share')
@@ -178,58 +191,98 @@ test('Обложка следует за прокруткой в обе стор
   expect(still.clear).toBe(true)
 })
 
-test('Шаги продолжают меняться через 6 секунд после выбора, кроме явной паузы', async ({ page }) => {
+test('Шаги меняются через 5 секунд после выбора, свайпа или возврата к инструкции', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.clock.install()
   await page.goto('/')
   const steps = page.locator('#steps button')
-  const toggle = page.locator('#sample .playback')
   const check = async (index: number) => {
     await expect(steps.nth(index)).toHaveAttribute('aria-pressed', 'true')
     await expect(page.locator('#sample img').nth(index)).toHaveAttribute('aria-hidden', 'false')
   }
-  await expect(toggle).toBeAttached()
-  await page.clock.fastForward(6500)
-  await check(0)
+  const checkRestart = async (index: number) => {
+    await page.clock.fastForward(4200)
+    await check(index)
+    await page.clock.fastForward(950)
+    await check((index + 1) % 3)
+  }
   const showSteps = async () => {
-    await page.locator('#steps').evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }))
+    await page.locator('#apps').evaluate(el => el.scrollIntoView({ block: 'start', behavior: 'instant' }))
     await expect(page.locator('#sample')).toBeInViewport({ ratio: .75 })
     await expect(page.locator('#steps')).toBeInViewport({ ratio: .75 })
   }
+  await expect(steps.first()).toBeAttached()
+  await expect(page.locator('#sample button')).toHaveCount(0)
+  await page.clock.fastForward(5500)
+  await check(0)
   await showSteps()
   for (const index of [1, 2, 0]) {
-    await page.clock.fastForward(6100)
+    await page.clock.fastForward(5100)
     await check(index)
   }
-  await toggle.click()
-  await page.clock.fastForward(6200)
-  await check(0)
-  await toggle.click()
-  await page.clock.fastForward(6200)
+  await page.clock.fastForward(2600)
+  await steps.nth(2).press('Enter')
+  await checkRestart(2)
+  await page.clock.fastForward(2300)
+  await page.locator('.platforms button').first().press('Enter')
+  await checkRestart(1)
+
+  await page.clock.fastForward(2400)
+  await page.locator('#sample .viewport').evaluate(target => {
+    const point = (clientX: number) => new Touch({ identifier: 1, target, clientX, clientY: 200 })
+    target.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, touches: [point(280)] }))
+    target.dispatchEvent(new TouchEvent('touchend', { bubbles: true, changedTouches: [point(100)] }))
+  })
+  await checkRestart(0)
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }))
+  await expect(page.locator('#steps')).not.toBeInViewport()
+  await page.clock.fastForward(5500)
   await check(1)
-  await page.clock.fastForward(3200)
-  await steps.nth(2).click()
-  await page.clock.fastForward(4200)
+  await showSteps()
+  await checkRestart(1)
+
+  const setHidden = (hidden: boolean) => page.evaluate(value => {
+    if (value) Object.defineProperty(document, 'hidden', { value, configurable: true })
+    else Reflect.deleteProperty(document, 'hidden')
+    document.dispatchEvent(new Event('visibilitychange'))
+  }, hidden)
+  await setHidden(true)
+  await page.clock.fastForward(5500)
   await check(2)
-  await page.clock.fastForward(2100)
-  await check(0)
-  await page.locator('.platforms button').first().click()
-  await check(1)
-  await page.clock.fastForward(6300)
-  await check(2)
-  await toggle.click()
-  await steps.nth(0).click()
-  await page.clock.fastForward(6200)
-  await check(0)
-  await page.locator('.platforms button').last().click()
-  await page.clock.fastForward(6200)
-  await check(1)
-  await toggle.click()
+  await setHidden(false)
+  await checkRestart(2)
+
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  await expect(toggle).toHaveCount(0)
-  await page.clock.fastForward(6500)
-  await check(1)
-  await steps.nth(0).click()
+  await expect(page.locator('#sample img.current')).toHaveCSS('transition-property', 'none')
+  await page.clock.fastForward(5500)
   await check(0)
+  await steps.nth(1).click()
+  await page.clock.fastForward(5500)
+  await check(1)
+})
+
+test('Подарок следует только за близким курсором и замирает при уменьшении движения', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.goto('/#subscription')
+  const art = page.locator('.trial .art')
+  const image = art.locator('img')
+  await expect(image).toBeInViewport()
+  await art.evaluate(async el => {
+    await document.fonts.ready
+    await Promise.all(el.parentElement!.getAnimations().map(anim => anim.finished))
+  })
+  const box = (await art.boundingBox())!
+  const y = box.y + box.height * .5
+  const x = box.x + box.width * .74
+  await page.mouse.move(box.x + box.width + 90, y)
+  await expect(image).toHaveCSS('transform', 'none')
+  await page.mouse.move(x, y)
+  await expect(image).not.toHaveCSS('transform', 'none')
+  await page.mouse.move(box.x + box.width + 90, y)
+  await expect(image).toHaveCSS('transform', 'none')
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.mouse.move(x, y)
+  await expect(image).toHaveCSS('transform', 'none')
 })

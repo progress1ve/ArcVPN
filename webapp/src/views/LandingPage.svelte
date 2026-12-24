@@ -8,7 +8,6 @@
 
   import LandingTour from '../components/LandingTour.svelte'
   import gift from '../cabinet/assets/referral-gift-phone-v4.webp'
-  import agent from '../cabinet/assets/support-agent-v2.webp'
 
   const base = import.meta.env.BASE_URL
   const productNames = { economy: 'Эконом', standard: 'Стандарт', family: 'Семейный' }
@@ -39,8 +38,8 @@
   let introHeight = 0
   let tint = 0
   let compact = false
-  $: lightHeader = tint > (compact ? .447 : .38) && tint < .832
-  $: darkHeader = tint >= .832
+  $: lightHeader = tint > (compact ? .447 : .38) && tint < .736
+  $: darkHeader = tint >= .736
   let hero
   let menuOpen = false
   let menuButton
@@ -197,6 +196,47 @@
     track('landing_tariff_select', { product: plan.product_code, months: plan.period_months })
     location.href = cabinetUrl({ screen: 'tariffs', product: plan.product_code, months: plan.period_months })
   }
+  function followGift(node) {
+    const near = matchMedia('(hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference)')
+    const image = node.querySelector('img')
+    const reset = () => image.style.removeProperty('transform')
+    function move(event) {
+      if (!near.matches || event.pointerType !== 'mouse') return
+      const box = node.getBoundingClientRect()
+      const x = (event.clientX - box.left) / box.width * 2 - 1
+      const y = (event.clientY - box.top) / box.height * 2 - 1
+      const strength = Math.min(1, Math.max(0, (1 - Math.hypot(x, y)) * 3))
+      if (!strength) return reset()
+      const dx = x * strength, dy = y * strength
+      image.style.transform = `perspective(620px) translate(${dx*16}px,${dy*14}px) rotateX(${-dy*12}deg) rotateY(${dx*14}deg) rotateZ(${dx*4}deg)`
+    }
+    node.addEventListener('pointermove', move)
+    node.addEventListener('pointerleave', reset)
+    near.addEventListener('change', reset)
+    return { destroy() {
+      node.removeEventListener('pointermove', move)
+      node.removeEventListener('pointerleave', reset)
+      near.removeEventListener('change', reset)
+    } }
+  }
+
+  function reveal(node) {
+    if (!window.IntersectionObserver) return
+    const observer = new IntersectionObserver(entries => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue
+        observer.unobserve(entry.target)
+        if (!reducedMotion && entry.boundingClientRect.top > 0) {
+          entry.target.classList.add('arriving')
+        }
+      }
+    })
+    for (const part of node.querySelectorAll('#apps h2, .platforms, .gift, .access article, .pricing-head, .compare, .custom-plan, aside, .faq h2, .answers')) {
+      observer.observe(part)
+    }
+    return { destroy: () => observer.disconnect() }
+  }
+
   onMount(() => {
     document.title = 'ArcVPN — VPN для телефона и компьютера'
     const description = document.querySelector('meta[name="description"]')
@@ -307,7 +347,7 @@
     </div>
   </header>
 
-  <main id="main">
+  <main id="main" use:reveal>
     <section class="hero" bind:this={hero} id="top" data-nav-section aria-labelledby="headline">
       <div class="wrap intro" bind:clientHeight={introHeight}>
         <div class="actions">
@@ -331,7 +371,9 @@
       <section id="subscription" data-nav-section aria-labelledby="trial-title" class="trial block">
         <div class="gift">
           <h2 id="trial-title">Попробуйте<br /> бесплатно</h2>
-          <img src={gift} width="450" height="517" loading="lazy" decoding="async" alt="" />
+          <div class="art" use:followGift>
+            <img src={gift} width="450" height="517" loading="lazy" decoding="async" alt="" />
+          </div>
         </div>
         <div class="access">
           <article>
@@ -497,44 +539,36 @@
           </article>
         {/each}
       </div>
-      {#if config.support_url}
-        <a class="support" href={config.support_url}>
-          <img src={agent} width="300" height="360" alt="" decoding="async" loading="lazy" />
-          <span>Написать в поддержку</span><ArcIcon name="external" size={19}/>
-        </a>
-      {/if}
     </section>
   </main>
 
   <footer class="wrap">
-    <div class="directory">
-      <div class="signoff">
-        <a class="brand" href="#top" aria-label="ArcVPN — в начало">
-          <img src={base+'assets/arc-flow/arc-logo.svg'} width="32" height="30" alt=""/>ArcVPN
-        </a>
-        <a class="action primary" href="/app" on:click={() => track('landing_cabinet_click',{place:'footer'})}>
-          Начать бесплатно <ArcIcon name="arrow" size={18} />
-        </a>
-      </div>
-      <nav aria-label="Разделы сайта">
-        {#each navigation as [id,title]}<a href={'#'+id}>{title}</a>{/each}
-      </nav>
-      <nav aria-label="Кабинет, помощь и сообщество">
-        <a href="/app">Личный кабинет</a>
+    <a class="brand" href="#top" aria-label="ArcVPN — в начало">
+      <img src={base+'assets/arc-flow/arc-logo.svg'} width="32" height="30" alt=""/>ArcVPN
+    </a>
+    <nav aria-label="Разделы сайта">
+      <strong>Сервис</strong>
+      {#each navigation as [id,title]}<a href={'#'+id}>{title}</a>{/each}
+    </nav>
+    <nav aria-label="Кабинет и помощь">
+      <strong>Пользователям</strong>
+      <a href="/app">Личный кабинет</a>
+      {#if config.support_url}<a href={config.support_url}>Поддержка</a>{/if}
+      {#if config.status_url}<a href={config.status_url}>Статус сервиса</a>{/if}
+      <a href="/legal/user-agreement">Пользовательское соглашение</a>
+    </nav>
+    {#if config.bot_url || config.channel_url || config.instagram_url || config.tiktok_url}
+      <nav aria-label="Сообщество">
+        <strong>Сообщество</strong>
         {#if config.bot_url}<a href={config.bot_url} target="_blank" rel="noopener">Telegram-бот</a>{/if}
-        {#if config.support_url}<a href={config.support_url}>Поддержка</a>{/if}
-        {#if config.status_url}<a href={config.status_url}>Статус сервиса</a>{/if}
         {#each [['channel','Telegram-канал'],['instagram','Instagram'],['tiktok','TikTok']] as [channel,title]}
           {#if config[channel+'_url']}
             <a href={config[channel+'_url']} target="_blank" rel="noopener" on:click={() => track('landing_social_click',{channel})}>{title}</a>
           {/if}
         {/each}
       </nav>
-    </div>
-    <div class="meta">
-      <small>© {new Date().getFullYear()} ArcVPN · Арк ВПН</small>
-      <a href="/legal/user-agreement">Пользовательское соглашение</a>
-    </div>
+    {/if}
+    <small>© {new Date().getFullYear()} ArcVPN</small>
   </footer>
 </div>
 
@@ -659,14 +693,12 @@
   }
   .qr img { display:block; }
   .action.primary { color:#fff; background:linear-gradient(165deg,#326cf3,#2357dc); box-shadow:inset 0 1px 0 #ffffff30,0 5px 18px #204ec923; }
-  .inline,.support { display:inline-flex; align-items:center; gap:8px; min-height:44px; color:var(--link); font-weight:530; transition:color .2s; }
+  .inline { display:inline-flex; align-items:center; gap:8px; min-height:44px; color:var(--link); font-weight:530; transition:color .2s; }
   .action :global(.arc-icon),.inline :global(.arc-icon) { transition:transform .25s var(--spring); }
 
   .hero { position:relative; isolation:isolate; overflow:clip; text-align:center; }
-  .hero::before,footer::before {
-    content:''; pointer-events:none; position:absolute; z-index:-1;
-  }
   .hero::before {
+    content:''; pointer-events:none; position:absolute; z-index:-1;
     inset:0; background-image:var(--sky); background-position:center top;
     background-size:var(--sky-width) 100%; background-repeat:no-repeat;
   }
@@ -689,18 +721,27 @@
   .terms :global(.arc-icon),.actions .primary :global(.arc-icon) { transition:transform .28s var(--spring); }
   @media (prefers-reduced-motion:no-preference) {
     .intro { animation:arrive .48s cubic-bezier(.16,.76,.26,1); }
+    main :global(.arriving) { animation:enter-section .54s cubic-bezier(.2,.72,.24,1) backwards; }
+    .access article+article { animation-delay:65ms; }
+  }
+  @keyframes enter-section {
+    from { opacity:.22; transform:translateY(17px); }
   }
   @keyframes arrive { from { opacity:.35; transform:translateY(14px); } }
 
-  .trial { display:grid; grid-template-columns:32% 1fr; gap:6%; }
-  .gift { display:flex; flex-direction:column; align-items:flex-start; gap:18px; }
-  .gift img { width:188px; height:auto; margin:0 0 -18px -8px; }
-  .access { display:grid; grid-template-columns:1fr 1fr; gap:clamp(32px,5vw,86px); }
-  .access article { display:flex; flex-direction:column; align-items:flex-start; }
-  .method { display:flex; gap:10px; align-items:center; font-size:18px; font-weight:550; }
-  .access h3 { margin-top:26px; font-size:clamp(36px,3.4vw,50px); }
-  .access p { font-size:17px; margin:16px 0 26px; }
-  .access .action { margin-top:auto; min-height:54px; }
+  .trial { display:grid; grid-template-columns:31% minmax(0,1fr); gap:4.5%; }
+  .gift { display:flex; flex-direction:column; justify-content:space-between; align-items:start; gap:14px; }
+  .art { width:min(79%,240px); margin:0 0 -12px -18px; padding:12px; }
+  .art img { width:100%; display:block; height:auto; transition:transform .42s cubic-bezier(.16,.76,.26,1); }
+  .access { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  .access article {
+    display:flex; flex-direction:column; align-items:flex-start; min-width:0;
+    background:var(--card); padding:clamp(22px,2.1vw,32px); border-radius:28px;
+  }
+  .method { display:flex; align-items:center; gap:10px; font-size:18px; font-weight:550; letter-spacing:-.025em; }
+  .access h3 { margin-top:32px; font-size:clamp(38px,3.55vw,52px); font-weight:580; }
+  .access p { font-size:16px; margin:14px 0 28px; color:#b9bfcd; line-height:1.48; text-wrap:pretty; }
+  .access .action { width:100%; margin-top:auto; min-height:50px; background:#28282e; box-shadow:none; }
   .pricing-head { display:flex; align-items:flex-end; justify-content:space-between; gap:18px; margin-bottom:36px; }
   .lead { font-size:18px; margin-top:16px; }
   .period-control,.custom-period {
@@ -770,10 +811,8 @@
   aside h3 { font-size:20px; letter-spacing:-.02em; line-height:1.4; }
   aside p { grid-area:1/2/3/3; line-height:1.6; }
   aside .inline { justify-self:start; }
-  .faq { display:grid; grid-template-columns:32% 1fr; grid-template-rows:auto 1fr; gap:18px 6%; }
-  .support { align-self:start; justify-self:start; }
-  .support img { width:54px; height:auto; margin-right:4px; }
-  .answers { grid-area:1/2/3/3; border-radius:24px; align-self:start; background:var(--card); padding-inline:clamp(20px,2.2vw,34px); }
+  .faq { display:grid; grid-template-columns:32% 1fr; gap:18px 6%; }
+  .answers { grid-area:1/2; border-radius:24px; align-self:start; background:var(--card); padding-inline:clamp(20px,2.2vw,34px); }
   .answers article+article { border-top:1px solid var(--rule); }
   .answers button {
     display:flex; align-items:center; justify-content:space-between; width:100%; padding:24px 0;
@@ -781,43 +820,29 @@
   }
   .answers span { color:var(--muted); }
   .answers p { padding:0 4% 24px 0; font-size:17px; line-height:1.55; }
-  footer { position:relative; isolation:isolate; padding-bottom:clamp(68px,7vw,118px); }
-  footer::before {
-    left:50%; bottom:0; transform:translateX(-50%); width:100vw; height:100%;
-    background:var(--daylight) center top / 100% 181% no-repeat;
-    mask-image:linear-gradient(transparent 5%,#0001 30%,#0007 64%,#000 95%);
+  footer {
+    display:grid; grid-template-columns:1fr 1fr 1.4fr 1fr auto;
+    align-items:start; gap:24px;
+    border-top:1px solid #ffffff1c; padding:clamp(38px,4vw,62px) 0 clamp(58px,6vw,96px);
   }
-  footer::after {
-    content:''; pointer-events:none; position:absolute; z-index:-1;
-    width:clamp(300px,32vw,580px); aspect-ratio:669/363;
-    left:50%; bottom:0; transform:translate(-50%,49%) rotate(-3deg);
-    background:url('../assets/landing/rim.webp') center / contain no-repeat;
+  footer nav { display:flex; flex-direction:column; align-items:start; }
+  footer strong,footer small { line-height:30px; }
+  footer strong { font-weight:580; letter-spacing:-.024em; margin-bottom:5px; }
+  footer small { grid-column:-2; font-size:15px; color:var(--muted); white-space:nowrap; }
+  footer nav a {
+    display:inline-flex; min-height:36px; align-items:center;
+    color:#b6bdcc; line-height:1.35; transition:color .22s,transform .28s ease-out;
   }
-  @media (max-width:960px) {
-    footer { padding-bottom:82px; }
-    footer::after { width:288px; }
-  }
-  @media (max-width:720px) {
-    footer { padding-bottom:74px; }
-    footer::before { height:82%; background-size:150% 181%; }
-    footer::after { width:285px; left:75%; }
-  }
-  .directory { display:grid; grid-template-columns:38% 34% 1fr; align-items:start; }
-  .signoff { display:flex; flex-direction:column; gap:26px; align-items:flex-start; }
-  .signoff .action { min-height:50px; font-size:15px; padding-inline:21px; }
-  .directory nav { display:flex; flex-direction:column; align-items:start; }
-  .directory nav a,.meta a { display:inline-flex; min-height:40px; align-items:center; color:#bcc4d4; transition:color .2s; }
-  .meta { display:flex; justify-content:space-between; align-items:center; margin-top:42px; padding-bottom:30px; gap:6px; flex-wrap:wrap; }
-  .meta small,.meta a { color:#e4ecff; font-size:14px; }
 
   @media (hover:hover) {
+    footer nav a:hover { transform:translateX(3px); }
     .links > a:hover,.more button:hover { opacity:.83; }
     .extra a:hover { background:#ffffff10; }
     header:not(.darkHeader) .more.open a:hover { background:#eef4ff; }
     .login:hover { transform:translateY(-1px); }
     .actions .primary:hover { background:#ffffff30; }
     .actions a:hover :global(.arc-icon) { transform:translateX(3px); }
-    .directory nav a:hover,.meta a:hover,.inline:hover,.support:hover,
+    footer nav a:hover,.inline:hover,
     .period-control button:hover,.custom-period button:hover,.answers button:hover span { color:white; }
     .action:hover,.darkHeader .login:hover,.device-count button:enabled:hover,.quota-options button:not(.active):hover { filter:brightness(1.16); }
     .action.primary:hover { filter:brightness(1.07); }
@@ -845,7 +870,6 @@
   @media (max-width:1150px) {
     .landing { --gutter:5vw; --sky:linear-gradient(180deg,#07193e17,#06153d24 35%,transparent 45%),var(--daylight); }
     .links { gap:28px; }
-    .access p { font-size:16px; }
     .trial,.faq,aside { gap:16px 4%; }
     .custom-layout { gap:6%; padding:28px; }
   }
@@ -872,8 +896,7 @@
     .action { font-size:15px; padding-inline:20px; min-height:52px; gap:7px; }
     .trial { grid-template-columns:1fr; gap:24px; }
     .gift { flex-direction:row; align-items:center; justify-content:space-between; }
-    .gift img { width:124px; margin:0; }
-    .access { gap:6%; }
+    .art { width:146px; margin:-8px 0; }
     .access h3 { margin-top:18px; }
     .lead { max-width:18em; font-size:16px; }
     .compare article { grid-template-columns:1fr 1fr 1fr auto; gap:8px; min-height:110px; }
@@ -887,7 +910,10 @@
     .faq h2 { text-wrap:wrap; }
     .faq h2 br { display:none; }
     .faq { gap:24px; }
-    .directory { grid-template-columns:40% 32% 1fr; font-size:15px; }
+    footer { grid-template-columns:1fr 1.55fr 1fr; gap:28px 20px; font-size:15px; }
+    footer .brand { grid-area:1/1; }
+    footer small { grid-area:1/3; justify-self:end; }
+    footer nav:first-of-type { grid-column:1; }
   }
   @media (max-width:720px) {
     .landing {
@@ -907,10 +933,10 @@
     .actions p,.terms { font-size:clamp(15px,4.15vw,18px); }
     .actions p { margin-top:17px; }
     .landing :global(h2) { font-size:clamp(32px,8.6vw,42px); }
-    .gift img { width:30%; max-width:115px; }
-    .access { grid-template-columns:1fr; gap:24px; }
-    .access article { display:grid; grid-template-columns:1fr auto; gap:12px; align-items:center; }
-    .access article+article { border-top:1px solid var(--rule); padding-top:24px; }
+    .art { width:34%; max-width:142px; margin:-12px; }
+    .access { grid-template-columns:1fr; gap:12px; }
+    .access article { display:grid; grid-template-columns:1fr auto; gap:14px; align-items:center; padding:22px; border-radius:24px; }
+    .method { font-size:17px; gap:8px; }
     .access h3 { font-size:24px; margin:0; }
     .access p { margin:0 0 6px; font-size:15px; }
     .access p,.access .action { grid-column:1/-1; }
@@ -935,15 +961,11 @@
     .answers { padding-inline:18px; border-radius:22px; }
     .answers button { padding-block:19px; font-size:16px; gap:12px; }
     .answers p { padding:0 0 20px; font-size:15px; }
-    .support img { width:46px; }
-    .directory { grid-template-columns:1fr auto; gap:20px 12px; }
-    .signoff { grid-column:1/-1; flex-direction:row; gap:12px; align-items:center; justify-content:space-between; }
-    .signoff .brand { font-size:21px; gap:7px; }
-    .signoff .brand img { width:27px; height:26px; }
-    .signoff .action { min-height:46px; font-size:14px; padding-inline:16px; }
-    .signoff .action :global(.arc-icon) { display:none; }
-    .directory nav a { min-height:44px; }
-    .meta { margin-top:24px; flex-direction:column; align-items:flex-start; gap:0; padding-bottom:22px; }
+    footer { grid-template-columns:1fr 1.15fr; padding:30px 0 42px; gap:28px 16px; }
+    footer .brand { font-size:21px; }
+    footer small { grid-area:1/2; justify-self:end; }
+    footer nav a { min-height:41px; }
+    footer nav:nth-of-type(3) { grid-column:1/-1; }
   }
   @media (max-width:374px) {
     .bar .brand { font-size:19px; }
@@ -958,8 +980,10 @@
     .limits,.limits span+span { font-size:13px; }
     .compare .action { padding-inline:12px; }
     .custom-layout { padding:20px 12px; }
-    .directory { font-size:14px; }
-    .signoff .brand { font-size:19px; }
+    footer { font-size:14px; gap:24px 12px; }
+    .access article { padding:18px; }
+    .access h3 { font-size:22px; }
+    .method { font-size:16px; }
   }
   @media (prefers-reduced-motion:reduce) {
     :global(html.landing-document) { scroll-behavior:auto; }
