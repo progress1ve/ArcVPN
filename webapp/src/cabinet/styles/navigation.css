@@ -44,17 +44,6 @@
   background: var(--nav-highlight);
 }
 .arc-nav.is-lifted .nav-lens { transition: transform 50ms linear; }
-@media (max-width: 899px) {
-  /* Keep the scrolling document and its focus targets clear of the dock. */
-  .arc:has(.arc-nav)::after {
-    content: '';
-    position: fixed;
-    inset: auto 0 0;
-    height: calc(var(--safe-bottom) + var(--nav-space) + 8px);
-    background: var(--canvas);
-    z-index: 9;
-  }
-}
 @media (min-width: 900px) {
   .arc-nav {
     inset: var(--safe-top) auto var(--safe-bottom) calc(var(--safe-left) + clamp(20px,4.25vw,80px));

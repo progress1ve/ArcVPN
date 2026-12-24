@@ -197,6 +197,34 @@ test('В профиле Telegram фото даёт размытый фон, а �
   await expect(page.getByText(email, { exact: true })).toBeVisible()
 })
 
+test('Повторный вход в профиль использует загруженное фото до смены адреса Telegram', async ({ page }) => {
+  const photo = 'https://example.test/portrait'
+  const requests: string[] = []
+  await telegram(page, photo)
+  await page.route(photo + '*', (route) => {
+    requests.push(route.request().url())
+    return route.fulfill({
+      path: 'src/cabinet/assets/referral-gift-v2.webp',
+      headers: { 'Cache-Control': 'private, max-age=3600' },
+    })
+  })
+  await page.goto('/app')
+  const backdrop = page.locator('.avatar-backdrop img')
+  for (let visit = 0; visit < 2; visit++) {
+    await tab(page, 'Профиль').click()
+    await expect(backdrop).toHaveAttribute('src', photo)
+    await tab(page, 'Главная').click()
+    await expect(page.locator('.avatar')).toHaveCount(0)
+  }
+  expect(requests).toEqual([photo])
+  const updated = photo + '-new'
+  await page.evaluate(`window.Telegram.WebApp.initDataUnsafe.user.photo_url = "${updated}"`)
+  await tab(page, 'Профиль').click()
+  await expect(page.locator('.avatar img')).toHaveAttribute('src', updated)
+  await expect(backdrop).toHaveAttribute('src', updated)
+  expect(requests).toEqual([photo, updated])
+})
+
 test('Если фото Telegram повреждено, в профиле остаётся инициал без фоновой картинки', async ({ page }) => {
   const photo = 'https://example.test/unavailable'
   await telegram(page, photo)
@@ -236,6 +264,39 @@ test('Ошибка чата оставляет черновик, повтор о
 
 test.describe('Мобильная навигация', () => {
   test.use({ hasTouch: true, isMobile: true, viewport: { width: 360, height: 780 } })
+  test('Контент прокручивается за нижней панелью, последняя строка доступна целиком', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 640 })
+    await telegram(page)
+    await page.goto('/app')
+    await tab(page, 'Профиль').tap()
+    const nav = page.locator('.arc-nav')
+    const rows = page.locator('.profile-settings button')
+    await expect(rows.last()).toBeVisible()
+    await snap(page, 'profile-top')
+    const dock = await nav.evaluate((el) => {
+      const { top, bottom } = el.getBoundingClientRect()
+      return { top, bottom }
+    })
+    expect(640 - dock.bottom).toBeCloseTo(14 + 13 + 2, 0)
+    await page.getByRole('button', { name: /Email/ }).evaluate((el, y) => {
+      const row = el.getBoundingClientRect()
+      window.scrollBy(0, row.top + row.height / 2 - y)
+    }, dock.bottom + 12)
+    await snap(page, 'profile-scroll')
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0)
+    for (const [x, y] of [[195, dock.bottom + 12], [8, dock.top + 10], [195, dock.top - 4]]) {
+      const hitsPage = await page.evaluate(
+        ([x, y]) => !!document.elementFromPoint(x, y)?.closest('.arc-page'),
+        [x, y],
+      )
+      expect(hitsPage).toBe(true)
+    }
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+    await snap(page, 'profile-end')
+    await expect(rows.last()).toBeInViewport({ ratio: 0.99 })
+    expect(await rows.last().evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThan(dock.top)
+  })
+
   test('Тап, безопасные области и возврат из шторки', async ({ page }) => {
     await telegram(page)
     await page.goto('/app')

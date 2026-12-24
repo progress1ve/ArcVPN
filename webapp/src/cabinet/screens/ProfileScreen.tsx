@@ -10,7 +10,7 @@ import {
   PaperPlaneTilt,
 } from '../components/Icons'
 import { getUser, tg } from '../../lib/telegram'
-import { getTelegramPhoto } from '../lib/avatar'
+import { getTelegramPhoto, isTelegramPhotoReady } from '../lib/avatar'
 import { useCabinet } from '../hooks/useCabinet'
 import { dayLabel } from '../lib/format'
 import { Metric, Row, Problem } from '../components/Controls'
@@ -19,8 +19,8 @@ import { Logout } from '../components/Logout'
 export function ProfileScreen() {
   const { session, nav } = useCabinet()
   const { account, billing, devices, access, referral } = session
-  const [failedPhoto, setFailedPhoto] = useState(false)
-  const [photoReady, setPhotoReady] = useState(false)
+  const [failedPhoto, setFailedPhoto] = useState<string | null>(null)
+  const [loadedPhoto, setLoadedPhoto] = useState<string | null>(null)
   const user = getUser()
   const bonusDays = referral?.earned_days
   const username = account?.username || user?.username
@@ -33,7 +33,9 @@ export function ProfileScreen() {
     (accountName && accountName.length <= 18 ? accountName : 'Мой профиль')
   const handle =
     account?.identity_source === 'email' ? email : username && name !== username ? '@' + username : email
-  const photo = failedPhoto ? null : getTelegramPhoto()
+  const url = getTelegramPhoto()
+  const photo = url === failedPhoto ? null : url
+  const photoReady = photo && (photo === loadedPhoto || isTelegramPhotoReady(photo))
   const slots = devices ? devices.devices.length + ' из ' + devices.device_limit : '—'
   const joined = account?.registered_on
   const created = joined ? Date.parse(joined + 'T00:00:00Z') : NaN
@@ -54,13 +56,15 @@ export function ProfileScreen() {
               Array.from(String(name === 'Мой профиль' ? accountName || 'A' : name))[0]?.toLocaleUpperCase('ru-RU')}
             {photo && (
               <img
+                key={photo}
                 src={photo}
                 alt=""
                 referrerPolicy="no-referrer"
                 fetchPriority="high"
                 decoding="async"
-                onLoad={() => setPhotoReady(true)}
-                onError={() => setFailedPhoto(true)}
+                className={photoReady ? undefined : 'loading'}
+                onLoad={() => setLoadedPhoto(photo)}
+                onError={() => setFailedPhoto(photo)}
               />
             )}
           </div>

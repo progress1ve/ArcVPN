@@ -1,4 +1,5 @@
 import './app.css'
+import { preloadTelegramPhoto } from './cabinet/lib/avatar'
 import { initTelegram, tg } from './lib/telegram.js'
 
 const target = document.getElementById('app')
@@ -21,6 +22,7 @@ async function start() {
     document.querySelector('meta[name="description"]').content = 'Личный кабинет ArcVPN. Подписка, устройства, тарифы, трафик и поддержка.'
     if (tg?.initData) target.setAttribute('data-telegram', '')
     target.setAttribute('aria-busy', 'true')
+    preloadTelegramPhoto()
     const { mountCabinet } = await import('./cabinet/index.tsx')
     target.removeAttribute('aria-busy')
     return mountCabinet(target)
