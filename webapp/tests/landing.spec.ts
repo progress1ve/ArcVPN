@@ -191,6 +191,56 @@ test('Обложка следует за прокруткой в обе стор
   expect(still.clear).toBe(true)
 })
 
+test('Мобильная обложка раскрывает щиты и монеты и синхронно меняет шапку', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.goto('/')
+  const header = page.locator('header')
+  const login = header.locator('.login')
+  const model = page.locator('.model')
+  const positions = () => model.evaluate(el => {
+    const rect = (selector: string) => el.parentElement!.querySelector(selector)!.getBoundingClientRect()
+    return ['.left', '.low', '.top', '.far'].map(selector => {
+      const { x, width } = rect(selector)
+      return x + width / 2
+    })
+  })
+  await model.evaluate(async el => {
+    await document.fonts.ready
+    await Promise.all(el.getAnimations().map(anim => anim.finished))
+    // Freeze idle floating so only the scroll-linked displacement is measured.
+    const objects = el.parentElement!.querySelectorAll('.objects img')
+    await Promise.all(Array.from(objects).flatMap(item => item.getAnimations()).map(anim => {
+      anim.pause()
+      return anim.ready
+    }))
+  })
+  const start = await positions()
+  const height = await model.evaluate(el => el.clientHeight)
+  const scroll = (top: number) => page.evaluate(top => window.scrollTo({ top, behavior: 'instant' }), top)
+  await scroll(height)
+  await expect(model).toHaveClass(/upright/)
+  const end = await positions()
+  for (let i = 0; i < end.length; i++) {
+    expect((end[i] - start[i]) * (i < 2 ? -1 : 1)).toBeGreaterThan(10)
+    expect(end[i]).toBeGreaterThan(15)
+    expect(end[i]).toBeLessThan(375)
+  }
+  const phone = page.locator('.phone')
+  expect((await phone.boundingBox())!.width).toBeCloseTo(390 * .56, 0)
+  await expect(login).toHaveCSS('background-color', 'rgb(255, 255, 255)')
+  const origin = await phone.evaluate(el => scrollY + el.getBoundingClientRect().top)
+  await scroll(origin + 20)
+  await expect(header).toHaveCSS('color', 'rgb(0, 0, 0)')
+  await expect(login).toHaveCSS('background-color', 'rgb(46, 100, 237)')
+  await scroll(origin + height)
+  await expect(header).toHaveCSS('color', 'rgb(255, 255, 255)')
+  await expect(login).toHaveCSS('background-color', 'rgb(46, 100, 237)')
+  await scroll(0)
+  await expect(login).toHaveCSS('background-color', 'rgb(255, 255, 255)')
+  await expect.poll(positions).toEqual(start)
+})
+
 test('Шаги меняются через 5 секунд после выбора, свайпа или возврата к инструкции', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.emulateMedia({ reducedMotion: 'no-preference' })

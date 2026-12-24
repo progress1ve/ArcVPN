@@ -14,6 +14,8 @@
   export let reducedMotion = false
 
   let height = 0
+  let travel = 0
+  let entry = 0
   let canvas
   let compact = false
   let progress = 0
@@ -63,11 +65,12 @@
   $: target = reducedMotion ? 1 : height ? Math.min(1, scroll / (.97 * height)) : 0
   $: follow(target, reducedMotion || !height)
   $: angle = pose(progress, compact)
-  // Ease the change from sticky positioning to free travel over 42% of
-  // a handset height. This is the rounded corner of the two linear paths.
-  $: release = (compact ? .32 : .558) + .04
-  $: distance = height ? Math.abs(scroll / height - release) : 1
-  $: correction = reducedMotion ? 0 : height * Math.max(0, .21 - distance) ** 2 / .84
+  // Round the two corners of the native sticky path, in CSS pixels.
+  function bend(offset, radius) {
+    return radius ? Math.max(0, radius - Math.abs(offset)) ** 2 / (4 * radius) : 0
+  }
+  $: correction = reducedMotion ? 0
+    : bend(scroll - travel, height * .21) - bend(scroll - entry, Math.min(entry, height * .1))
   $: density = Math.min(2.4, window.devicePixelRatio * 1.65)
   $: resolution = Math.max(16, Math.round(height / 851 * density * 38))
   $: if (canvas) paintRail(canvas, angle, progress, resolution)
@@ -131,19 +134,22 @@
       </div>
     </div>
   </div>
+  <div class="travel" bind:clientHeight={travel}><div bind:clientHeight={entry}></div></div>
 </div>
 
 <style>
   .track {
-    --device:min(23.6vw,clamp(215px,min(max(18.25vw,250px),29.7svh),362px));
+    --device:min(23.6vw,288px);
     --height:calc(var(--device) * 1702 / 822);
-    --hold:calc(var(--height) * .558);
+    --hold:min(33svh,var(--height) * .64);
+    --entry:clamp(var(--height) * .04, 925px - 100svh, var(--height) * .30);
     --lift:calc(var(--height) * .104);
     margin-top:var(--lift);
-    position:relative; pointer-events:none; padding-bottom:calc(var(--height) * .34);
+    position:relative; pointer-events:none; padding-bottom:calc(var(--height) * .25);
   }
-  .track::after { content:''; display:block; height:var(--hold); }
-  .pin { position:sticky; top:calc(var(--start) + var(--lift) - var(--height) * .04); }
+  .travel { height:calc(var(--hold) + var(--entry)); margin-top:calc(-1 * var(--entry)); }
+  .travel > div { height:var(--entry); }
+  .pin { position:sticky; top:calc(var(--start) + var(--lift) - var(--entry)); }
   .scene {
     position:relative; margin:0 auto; width:calc(var(--device) * 4.12); height:var(--height);
     container-type:inline-size; isolation:isolate;
@@ -274,20 +280,20 @@
 
   @media (max-width:720px) {
     .track {
-      --device:clamp(158px,49vw,260px);
-      --hold:calc(var(--height) * .32);
+      --device:clamp(166px,min(56vw,32svh),290px);
+      --hold:calc(var(--height) * .45);
+      --entry:calc(var(--height) * .17);
       padding-bottom:calc(var(--height) * .28);
     }
     .scene { width:96vw; }
-    .objects img { --dx:0%; --dy:30%; }
-    .left { width:15%; left:0; top:17%; }
-    .far { width:16.5%; right:1%; top:38%; }
-    .top { width:14%; right:6%; top:6%; }
-    .low { width:15%; left:4%; top:47%; }
-    .one { top:35%; left:10%; width:4%; --dx:-26%; }
-    .two { top:59%; left:7%; width:3%; }
-    .three { top:24%; right:9%; width:4%; }
-    .four { top:59%; right:7%; width:3%; --dx:0%; }
+    .left { width:16%; left:5%; top:16%; --dx:-34%; --dy:50%; }
+    .far { width:17.5%; right:9%; top:36%; --dx:49%; --dy:69%; }
+    .top { width:15%; right:12%; top:7%; --dx:65%; --dy:54%; }
+    .low { width:17%; left:8.5%; top:46%; --dx:-42%; --dy:152%; }
+    .one { top:35%; left:10%; width:4%; --dx:-93%; }
+    .two { top:59%; left:12%; width:3%; --dx:-84%; }
+    .three { top:24%; right:9%; width:4%; --dx:83%; }
+    .four { top:59%; right:9%; width:3%; --dx:74%; }
     .back,.edge,.five,.six,.notes { display:none; }
   }
   @media (max-height:520px) and (orientation:landscape) {
@@ -295,7 +301,7 @@
     .pin { position:relative; top:auto; }
     .scene { translate:none; }
   }
-  .still { --hold:0px; --lift:0px; padding-bottom:calc(var(--height) * .21); }
+  .still { --entry:0px; --hold:0px; --lift:0px; padding-bottom:calc(var(--height) * .21); }
   .still .pin { position:relative; top:auto; }
   .still .objects img { animation:none; }
 </style>

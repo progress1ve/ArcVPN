@@ -2,7 +2,7 @@
 // The glass is a DOM plane so the browser can sample the original screen directly.
 const halfWidth = 205.5
 const halfHeight = 425.5
-const depth = 46
+const depth = 49
 const camera = 851 * 8.8
 const rad = Math.PI / 180
 
@@ -20,11 +20,29 @@ function outline(inset) {
   }
   return rim
 }
-const rim = outline(0)
+const rim = outline(-2)
 const bevel = outline(2.4)
 
+// Convex hull of the projected back, side wall and front lip.
+function silhouette(points) {
+  const edge = (path, point) => {
+    while (path.length > 1) {
+      const [x, y] = path[path.length - 2]
+      const [u, v] = path[path.length - 1]
+      if ((u - x) * (point[1] - y) > (v - y) * (point[0] - x)) break
+      path.pop()
+    }
+    path.push(point)
+    return path
+  }
+  points.sort((a, b) => a[0] - b[0] || a[1] - b[1])
+  return [...points.reduce(edge, []).slice(1), ...points.reduceRight(edge, []).slice(1)]
+}
+
+
 export function pose(progress, compact) {
-  const turn = 1 - progress * progress * (3 - 2 * progress)
+  const rotation = compact ? progress : Math.min(1, progress * 1.08)
+  const turn = 1 - rotation * rotation * (3 - 2 * rotation)
   const scale = 1 + (compact ? .13 : .25) * (1 - progress)
   const x = turn * 12
   const y = turn * (compact ? 29 : 30)
@@ -59,7 +77,6 @@ export function paintRail(canvas, pose, progress, resolution) {
   const unit = canvas.width / 760
   ctx.setTransform(unit, 0, 0, unit, canvas.width / 2, canvas.height / 2)
   ctx.clearRect(-380, -620, 760, 1240)
-  if (progress === 1) return
   const project = projection(pose)
   const gradient = (a, b, colors) => {
     const light = ctx.createLinearGradient(...a, ...b)
@@ -78,68 +95,100 @@ export function paintRail(canvas, pose, progress, resolution) {
       ctx.stroke()
     }
   }
-  const top = project(-halfWidth, -halfHeight, -depth / 2)
-  const bottom = project(-halfWidth, halfHeight, -depth / 2)
-  const metal = gradient(top, bottom, [
-    [0, '#1c2332'], [.022, '#556784'], [.05, '#8a9ebc'], [.087, '#364761'],
-    [.25, '#627696'], [.48, '#25334a'], [.72, '#11192b'], [.87, '#33435e'],
-    [.94, '#7285a5'], [.98, '#bbc9da'], [1, '#344259'],
-  ])
   const contour = (ring, z) => ring.map(([x, y]) => project(x, y, z))
-  const rear = contour(bevel, -depth)
-  const rail = contour(rim, 2.5 - depth)
-  const front = contour(rim, -2)
-  face(rear, '#1b2433', '#8494ae')
-  face(rail, metal, '#b7c8e3')
-  // Only the left, top and rounded corners can face the camera in this motion.
-  // Continuous strips avoid cracks between facets at fractional pixel ratios.
-  const strip = [...rail.slice(17), ...front.slice(17).reverse()]
-  face(strip, metal)
-  face(front, metal, '#8294b1')
-  const side = (y, z) => project(-halfWidth, y, z)
-  for (const y of [-341, 335]) {
-    face([side(y,-44),side(y,-2),side(y+6,-2),side(y+6,-44)], '#131d30')
+  const side = (y, z) => project(-halfWidth - 2, y, z)
+  const top = side(-halfHeight, -depth / 2)
+  const bottom = side(halfHeight, -depth / 2)
+  const front = contour(rim, 0)
+  if (progress === 1) {
+    face(front, '#172945', '#3b5378')
+    return
   }
+  const back = contour(bevel, -depth)
+  const wall = contour(rim, 5 - depth)
+  // Connect the two silhouettes at their common tangents. Use one continuous
+  // surface so the rounded shoulder can't split into strips on narrow screens.
+  const body = silhouette([...back, ...wall, ...front])
+  face(body, gradient(top, bottom, [
+    [0, '#3f5473'], [.074, '#657d9e'], [.15, '#40547a'], [.36, '#34466a'],
+    [.67, '#273858'], [.89, '#213455'], [.96, '#4e6486'], [1, '#172638'],
+  ]))
 
-  // A softbox passes across the machined edge as the phone turns.
-  const shine = .095 + progress * .81
-  const light = gradient(top, bottom, [
-    [0, '#c6e4ff00'], [shine - .09, '#c6e4ff00'], [shine - .024, '#abcdff63'],
-    [shine, '#f8fcffdc'], [shine + .018, '#d5ebff7a'], [shine + .09, '#d6e8ff00'],
-  ])
-  face(strip, light)
-  // Trace the lip using the same projected contour. Only the metal reflects.
-  const gleam = gradient(project(-halfWidth, -halfHeight, 0), project(halfWidth, halfHeight, 0), [
-    [shine - .09, '#a2cbff00'], [shine - .022, '#aad1ff80'], [shine, '#fff'],
-    [shine + .032, '#c6e5ff66'], [shine + .09, '#c6e5ff00'],
-  ])
-  ctx.beginPath()
-  for (const [x, y] of contour(rim, 0)) ctx.lineTo(x, y)
-  ctx.closePath()
-  ctx.strokeStyle = gleam
-  ctx.lineWidth = 3 * Math.sin(progress * Math.PI) + .1
-  ctx.stroke()
+  const light = (at, radius, stops) => {
+    const fill = ctx.createRadialGradient(...at, 0, ...at, radius)
+    for (const [stop, color] of stops) fill.addColorStop(stop, color)
+    return fill
+  }
+  ctx.save()
+  ctx.clip()
+  // Light rolls off across the rounded cross-section, perpendicular to the rail.
+  const dx = bottom[0] - top[0]
+  const dy = bottom[1] - top[1]
+  const rear = side(0, -depth)
+  const glass = side(0, 0)
+  const width = ((glass[0] - rear[0]) * dy - (glass[1] - rear[1]) * dx) / (dx * dx + dy * dy)
+  if (width > 0) {
+    ctx.fillStyle = gradient(rear, [rear[0] + dy * width, rear[1] - dx * width], [
+      [0, '#1935577a'], [.14, '#7f9abb12'], [.42, '#223a6200'], [.72, '#0717339c'],
+      [.84, '#051635d9'], [.96, '#2148789e'], [1, '#0f1b30'],
+    ])
+    ctx.fillRect(-380, -620, 760, 1240)
+  }
+  const crown = project(-halfWidth + 26, -halfHeight + 20, -depth * .6)
+  ctx.fillStyle = light(crown, 43, [[0, '#b7d9ff77'], [1, '#aacaff00']])
+  ctx.fillRect(crown[0] - 43, crown[1] - 43, 86, 86)
+  const bounce = side(-halfHeight + 53 - 34 * progress, -depth * .65)
+  ctx.fillStyle = light(bounce, 57, [[0, '#d1e6ff87'], [.48, '#a7ccfb50'], [1, '#aacaff00']])
+  ctx.fillRect(bounce[0] - 57, bounce[1] - 57, 114, 114)
+  for (const y of [-341, 335]) {
+    face([side(y,-depth), side(y,-1), side(y+8,-1), side(y+8,-depth)], '#09152f62', '#0a142d77')
+  }
+  ctx.restore()
+  face(front, '#172945', '#3b5378')
+
+  // A softbox catches the polished bevel. Move the reflection along the real
+  // projected quarter arc before it travels across the top to the other corner.
+  const trace = (centre, radius, strength) => {
+    // Keep a faint ambient reflection, even outside the peak. Keeping the
+    // translucent material throughout avoids changing GPU paint modes mid-turn.
+    ctx.save()
+    ctx.globalAlpha = .035 + .955 * strength
+    ctx.lineWidth = 3.2
+    ctx.strokeStyle = light(centre, radius, [
+      [0, '#f3faff'], [.24, '#dfedffdf'], [.62, '#bddcff65'], [1, '#b8d7ff00'],
+    ])
+    ctx.stroke()
+    ctx.restore()
+  }
+  const arc = Math.max(0, Math.min(1, (progress - .15) / .34))
+  const sweep = Math.max(0, (progress - .49) / .16)
+  const t = arc * Math.PI / 2
+  const glint = project(-halfWidth + 68 - 70 * Math.cos(t) ** (2 / 2.32) + 188 * sweep,
+    -halfHeight + 68 - 70 * Math.sin(t) ** (2 / 2.32), 0)
+  trace(glint, 13 + arc * 16 + sweep * 58, Math.max(0, Math.min(1, (progress - .14) * 8, (.65 - progress) * 9)))
+  trace(project(halfWidth - 108 + (progress - .55) * 310, -halfHeight - 2, 0), 55,
+    Math.max(0, 1 - Math.abs(progress - .55) / .105))
   if (pose.y < 2) return
   ctx.save()
-  ctx.globalAlpha = Math.min(1, (pose.y - 2) / 5)
-  // Extruded capsule switches on the left rail.
-  for (const [middle, length] of [[-262,36],[-180,62],[-100,62]]) {
-    const cap = (x, r) => {
+  ctx.globalAlpha = Math.min(.98, (pose.y - 2) / 5)
+  // Recess, shadow, side wall and brushed face of each switch.
+  for (const [middle, length] of [[-237,43],[-150,71],[-65,71]]) {
+    const cap = (x, r, shift = 0) => {
       const points = []
       for (let j = 0; j <= 1; j++) {
         for (let i = 0; i <= 8; i++) {
           const t = Math.PI * (j + i / 8)
-          points.push(project(x, middle + (1 - j * 2) * (length / 2 - r) + r * Math.sin(t), -23 + r * Math.cos(t)))
+          points.push(project(x, middle + shift + (1 - 2 * j) * (length / 2 - r) + r * Math.sin(t), -26 + r * Math.cos(t)))
         }
       }
       return points
     }
-    const finish = gradient(side(middle,-32),side(middle,-14),[
-      [0,'#1c2432'],[.16,'#8190ab'],[.35,'#52627c'],[.8,'#243249'],[1,'#bccfea'],
+    const finish = gradient(side(middle-length/2,-24),side(middle+length/2,-24),[
+      [0,'#1d3051'],[.11,'#425776'],[.68,'#304361'],[.94,'#263956'],[1,'#0c182b'],
     ])
-    face(cap(-205.5, 10), '#030610', '#98aac5')
-    face(cap(-208, 8.5), '#172135')
-    face(cap(-209, 8), finish, '#9caecc')
+    face(cap(-208, 8.5, 1), '#0b152d', '#62759780')
+    face(cap(-209, 7), '#12213e')
+    face(cap(-211, 6.7), finish, '#152545ad')
   }
   ctx.restore()
 }

@@ -140,7 +140,7 @@
 <style>
   section {
     display:grid; grid-template-columns:1fr 1fr; align-items:center;
-    padding-top:clamp(46px,4vw,70px);
+    padding-top:clamp(64px,9vw,140px);
   }
   h2,.platforms { grid-column:1/-1; text-align:center; }
   button {
@@ -149,7 +149,7 @@
   }
   .platforms {
     display:grid; grid-template-columns:repeat(4,1fr);
-    width:min(600px,100%); margin:clamp(24px,2.2vw,36px) auto 38px;
+    width:min(556px,100%); margin:24px auto 28px;
   }
   .platforms button {
     display:grid; justify-items:center; align-items:center; gap:12px; position:relative;
@@ -185,7 +185,7 @@
     background:var(--card); font-weight:560; transition:background .28s;
   }
   [aria-pressed=true] .number { background:var(--accent); }
-  .step { font-size:clamp(21px,1.8vw,28px); letter-spacing:-.034em; font-weight:570; line-height:1.18; }
+  .step { font-size:23px; letter-spacing:-.026em; font-weight:540; line-height:1.18; }
   .detail {
     grid-column:2; height:0; overflow:hidden; opacity:0; color:var(--muted);
     transition:height .4s cubic-bezier(.4,0,.2,1), opacity .14s ease-out; text-wrap:pretty;
