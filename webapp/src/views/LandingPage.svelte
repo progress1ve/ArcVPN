@@ -764,12 +764,12 @@
   h1 { font-size:48px; font-weight:520; letter-spacing:-.032em; line-height:1.1; color:white; }
   .actions .primary {
     display:inline-flex; align-items:center; gap:7px; font-size:16px; line-height:24px; letter-spacing:-.02em;
-    font-weight:600; color:white; margin-bottom:12px; border-radius:100px; padding:4px 11px 4px 5px;
+    font-weight:600; color:white; margin-bottom:12px; border-radius:100px; padding:4px 11px 4px 4px;
     border:1px solid #ffffff24;
     transition:border-color .3s,transform .28s var(--spring);
   }
   .actions .primary span {
-    display:inline-flex; align-items:center; height:29px; padding-inline:9px;
+    display:inline-flex; align-items:center; height:29px; padding-inline:9.5px;
     background:white; color:#1948c6; font-size:14px; font-weight:640; letter-spacing:-.01em; border-radius:100px;
   }
   .actions p,.terms { color:white; font-size:17px; font-weight:490; letter-spacing:-.01em; line-height:1.45; }
@@ -939,6 +939,7 @@
     .landing :global(h2) { font-size:28px; }
     h1 { font-size:clamp(30px,9.3vw,36px); }
     .actions .primary { margin-bottom:16px; padding:5px 10px 5px 5px; }
+    .actions .primary span { padding-inline:9px; }
     .actions p,.terms { font-size:16px; }
     .login { min-height:32px; padding-inline:15px; font-size:14px; }
     .bar .brand { font-size:19px; }

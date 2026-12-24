@@ -9,7 +9,14 @@ for (const width of [320, 360, 390, 430, 768, 1440, 1920]) {
     const links = page.locator('#sections')
     await expect(page.locator('.landing h1')).toBeVisible()
     await expect(page.locator('.scene .objects img').first()).toHaveCSS('animation-name', 'none')
-    await expect(page.locator('.hero .primary')).toHaveAttribute('href', '/app')
+    const primary = page.locator('.hero .primary')
+    await expect(primary).toHaveAttribute('href', '/app')
+    const gaps = await primary.evaluate(el => {
+      const outer = el.getBoundingClientRect()
+      const badge = el.querySelector('span')!.getBoundingClientRect()
+      return [badge.left - outer.left, badge.top - outer.top, outer.bottom - badge.bottom]
+    })
+    expect(Math.max(...gaps) - Math.min(...gaps)).toBeLessThan(.1)
     await expect(page.locator('.terms')).toContainText('78 ₽ в месяц при оплате за год')
     await expect(page.locator('.trial a').first()).toHaveAttribute('href', 'https://t.me/example')
     await expect(page.locator('.trial a').last()).toHaveAttribute('href', '/app')
