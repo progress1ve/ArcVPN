@@ -1,6 +1,7 @@
 import unittest
+from unittest.mock import patch
 
-from scripts.ops.cdn_transfer_probe import parse_result, verdict, select_routes, TARGETS
+from scripts.ops.cdn_transfer_probe import parse_result, verdict, select_routes, transfer, TARGETS
 
 
 def ok():
@@ -22,6 +23,29 @@ def sample():
 
 
 class TestTransfer(unittest.TestCase):
+    def test_bulk_requires_full_size_in_both_directions(self):
+        for kind, body in (("down", "8388608|"), ("up", "0|4194304")):
+            metrics = "200|.2|2|" + body
+            self.assertTrue(parse_result(kind, 0, metrics, bulk=True)["ok"])
+            self.assertFalse(parse_result(kind, 0, metrics)["ok"])
+            self.assertFalse(parse_result(kind, 28, metrics, bulk=True)["ok"])
+        self.assertFalse(parse_result("down", 0, "200|.2|2|8388607|", bulk=True)["ok"])
+        self.assertFalse(parse_result("up", 0, "200|.2|2|0|131072", bulk=True)["ok"])
+
+    @patch("scripts.ops.cdn_transfer_probe.subprocess.run")
+    def test_bulk_curl_uses_extended_timeout_and_preserves_default(self, run):
+        run.return_value.returncode = 0
+        run.return_value.stdout = b"200|.2|2|0|4194304"
+        self.assertTrue(transfer(1234, "up", bulk=True)["ok"])
+        self.assertEqual(len(run.call_args.kwargs["input"]), 4194304)
+        self.assertEqual(run.call_args.kwargs["timeout"], 25)
+        run.return_value.stdout = b"200|.2|2|8388608|"
+        self.assertTrue(transfer(1234, "down", bulk=True)["ok"])
+        self.assertTrue(run.call_args.args[0][-1].endswith("bytes=8388608"))
+        run.return_value.stdout = b"200|.2|2|524288|"
+        self.assertTrue(transfer(1234, "down")["ok"])
+        self.assertEqual(run.call_args.kwargs["timeout"], 13)
+
     def test_flat_conversion_does_not_change_source_or_transport(self):
         source = sample()
         for item in source[0]["outbounds"]:

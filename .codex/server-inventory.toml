@@ -92,7 +92,7 @@ location = "Netherlands/Amsterdam"
 host = "45.141.202.248"
 public_domain = "nl.arccnet.space"
 ssh_user = "root"
-status = "Active direct NL TCP443 and Yandex CDN origin. Local WARP proxy active but owner JSON has no dedicated AI profile on 2026-12-24."
+status = "Active direct NL TCP443 and Yandex CDN origin. warp-svc stopped and disabled on 2026-12-24. AI catalog entry disabled. Legacy inbound 8444 remains in Remnawave, do not publish."
 # Local SSH identity: ~/.ssh/id_ed25519_arcvpn_nl_ops
 # Temporary owner A/B: arcvpn-reality-ab.service TCP9443/9445, expiry2026-11-08T06:43:30Z; independent process, main node unchanged.
 

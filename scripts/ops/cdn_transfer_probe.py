@@ -19,6 +19,8 @@ SPEED = "https://speed.cloudflare.com"
 TARGETS = {"control": (PROBE, 0), "small": (SPEED + "/__down?bytes=1000", 1000),
            "down": (SPEED + f"/__down?bytes={DOWNLOAD}", DOWNLOAD),
            "up": (SPEED + "/__up", UPLOAD)}
+BULK_TARGETS = {**TARGETS, "down": (SPEED + "/__down?bytes=8388608", 8 * 1024**2),
+                "up": (SPEED + "/__up", 4 * 1024**2)}
 
 
 def select_routes(profiles, flat=False):
@@ -88,13 +90,13 @@ def local_proxy(binary, outbound):
                 proc.wait()
 
 
-def parse_result(kind, rc, output):
+def parse_result(kind, rc, output, *, bulk=False):
     fields = output.strip().split("|")
     if len(fields) != 5:
         return {"ok": False, "error": "metrics", "curl": rc}
     status, first, elapsed, received, confirmed = fields
     expected_status = "204" if kind == "control" else "200"
-    size = TARGETS[kind][1]
+    size = (BULK_TARGETS if bulk else TARGETS)[kind][1]
     count = confirmed if kind == "up" else received
     ok = rc == 0 and status == expected_status and count == str(size)
     seconds = float(elapsed)
@@ -103,17 +105,18 @@ def parse_result(kind, rc, output):
             "mbps": round(8*size/seconds/1e6, 2) if ok and seconds and size else None}
 
 
-def transfer(port, kind):
-    url, size = TARGETS[kind]
+def transfer(port, kind, *, bulk=False):
+    url, size = (BULK_TARGETS if bulk else TARGETS)[kind]
+    limit = 22 if bulk and kind in ("down", "up") else 10
     fmt = "%{http_code}|%{time_starttransfer}|%{time_total}|%{size_download}|%header{cf-meta-upload-bytes}"
-    args = ["curl", "-q", "--silent", "--max-time", "10", "--output", os.devnull, "--write-out", fmt,
+    args = ["curl", "-q", "--silent", "--max-time", str(limit), "--output", os.devnull, "--write-out", fmt,
             "--noproxy", "localhost", "--socks5-hostname", f"127.0.0.1:{port}"]
     if kind == "up":
         args += ["-H", "Expect:", "--data-binary", "@-"]
     data = os.urandom(size) if kind == "up" else b""
     try:
-        r = subprocess.run([*args, url], input=data, capture_output=True, timeout=13)
-        return parse_result(kind, r.returncode, r.stdout.decode("ascii"))
+        r = subprocess.run([*args, url], input=data, capture_output=True, timeout=limit + 3)
+        return parse_result(kind, r.returncode, r.stdout.decode("ascii"), bulk=bulk)
     except subprocess.TimeoutExpired:
         return {"ok": False, "error": "timeout"}
 
@@ -133,6 +136,8 @@ def verdict(before, current, after):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--xray", required=True, help="Local trusted Xray executable")
+    parser.add_argument("--bulk", action="store_true",
+                        help="Measure 8 MiB down and 4 MiB up per path, including both NL controls")
     parser.add_argument("--flat-vless", action="store_true",
                         help="Adapt VLESS for a probe client requiring flat settings (e.g. 26.12.22)")
     options = parser.parse_args()
@@ -141,11 +146,12 @@ def main():
     for label in [*routes, "nl"]:
         try:
             with local_proxy(options.xray, routes[label]) as port:
-                row = {kind: transfer(port, kind) for kind in TARGETS}
+                row = {kind: transfer(port, kind, bulk=options.bulk) for kind in TARGETS}
         except (OSError, RuntimeError):
             row = {}
         rows.append(row)
-        print(json.dumps({"route": label, "results": row, "flat": options.flat_vless}), flush=True)
+        print(json.dumps({"route": label, "results": row, "flat": options.flat_vless,
+                          "bulk": options.bulk}), flush=True)
     results = {label: verdict(rows[0], row, rows[-1])
                for label, row in zip(list(routes)[1:], rows[1:-1])}
     print(json.dumps({"verdict": results}), flush=True)
