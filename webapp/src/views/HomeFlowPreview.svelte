@@ -44,8 +44,8 @@
       label: 'Happ',
       art: `${asset}/connect-happ-phone-v2.png`,
       stores: {
-        iphone: 'https://apps.apple.com/ru/app/happ-proxy-utility/id6783623643',
-        android: 'https://play.google.com/store/apps/details?id=com.happproxy',
+        iphone: 'https://apps.apple.com/us/app/happ-proxy-utility/id6504287215',
+        android: 'https://github.com/Happ-proxy/happ-android/releases/latest/download/Happ.apk',
         windows: 'https://github.com/Happ-proxy/happ-desktop/releases/latest/download/setup-Happ.x64.exe',
         linux: 'https://happ.info/',
       },
@@ -54,16 +54,16 @@
       label: 'INCY',
       art: `${asset}/connect-incy-phone-v1.png`,
       stores: {
-        iphone: 'https://apps.apple.com/ru/app/incy/id6756943388',
+        iphone: 'https://apps.apple.com/us/app/incy/id6756943388',
         android: 'https://play.google.com/store/apps/details?id=llc.itdev.incy',
         windows: 'https://github.com/INCY-DEV/incy-platforms/releases/latest/download/incy-windows-setup.exe',
-        linux: 'https://incy.host/download/linux',
+        linux: 'https://github.com/INCY-DEV/incy-platforms/releases/latest',
       },
     },
   }
   const devicesList = [
-    { id: 'iphone', label: 'iPhone / iPad', hint: 'App Store', icon: 'apple' },
-    { id: 'android', label: 'Android', hint: 'Google Play', icon: 'android' },
+    { id: 'iphone', label: 'iPhone / iPad', hint: 'App Store (US)', icon: 'apple' },
+    { id: 'android', label: 'Android', hint: 'APK / Google Play', icon: 'android' },
     { id: 'windows', label: 'Windows', hint: 'PC', icon: 'windows' },
     { id: 'linux', label: 'Linux', hint: 'Desktop', icon: 'linux' },
   ]

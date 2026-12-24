@@ -320,7 +320,11 @@ test('Telegram, безопасные области, уведомления, и�
     await page.locator('.arc-page').evaluate((el) => parseFloat(getComputedStyle(el).paddingTop)),
   ).toBeGreaterThan(60)
   await page.getByRole('button', { name: /Android/ }).click()
+  await button(page, 'Установить Happ (APK)').click()
+  expect(await page.evaluate('tgCalls.at(-1)')).toContain('/happ-android/releases/latest/download/Happ.apk')
   await page.getByRole('button', { name: /INCY/ }).click()
+  await button(page, 'Установить INCY').click()
+  expect(await page.evaluate('tgCalls.at(-1)')).toContain('id=llc.itdev.incy')
   await button(page, 'К импорту подписки').click()
   await button(page, 'Импортировать в INCY').click()
   expect(await page.evaluate('tgCalls.some(url=>url.includes("client=incy"))')).toBeTruthy()

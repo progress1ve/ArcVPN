@@ -257,7 +257,7 @@ _HAPP_FOOTER = (
 )
 INSTRUCTION_DEVICES = {
     "instruction_apple": {
-        "download_url": "https://apps.apple.com/ru/app/happ-proxy-utility-plus/id6746188973",
+        "download_url": "https://apps.apple.com/us/app/happ-proxy-utility/id6504287215",
         "text": (
             "<b>Apple · iPhone, iPad, Mac</b>\n\n"
             "<b>1.</b> Установите Happ.\n"
@@ -267,7 +267,7 @@ INSTRUCTION_DEVICES = {
         ),
     },
     "instruction_android": {
-        "download_url": "https://play.google.com/store/apps/details?id=com.happproxy&hl=ru",
+        "download_url": "https://github.com/Happ-proxy/happ-android/releases/latest/download/Happ.apk",
         "text": (
             "<b>Android</b>\n\n"
             "<b>1.</b> Установите Happ.\n"
@@ -277,7 +277,7 @@ INSTRUCTION_DEVICES = {
         ),
     },
     "instruction_windows": {
-        "download_url": "https://github.com/Happ-proxy/happ-desktop/releases/tag/2.9.1",
+        "download_url": "https://github.com/Happ-proxy/happ-desktop/releases/latest/download/setup-Happ.x64.exe",
         "text": (
             "<b>Windows</b>\n\n"
             "<b>1.</b> Установите Happ.\n"
@@ -314,7 +314,7 @@ async def instruction_device_handler(callback: CallbackQuery):
         import_url = f"{SUBSCRIPTION_URL}/import/{key_data['sub_id']}"
 
         builder = InlineKeyboardBuilder()
-        builder.row(InlineKeyboardButton(text="📥 Скачать Happ", url=cfg["download_url"]))
+        builder.row(InlineKeyboardButton(text="📥 Скачать Happ" + (" (APK)" if cfg["download_url"].endswith(".apk") else ""), url=cfg["download_url"]))
         builder.row(InlineKeyboardButton(text="📲 Импортировать подписку", url=import_url, style="primary"))
         builder.row(
             InlineKeyboardButton(text="← Назад", callback_data="device_instructions"),
@@ -349,6 +349,10 @@ async def show_subscription_handler(callback: CallbackQuery):
         style="primary",
     ))
     builder.row(InlineKeyboardButton(text="📲 Импортировать в INCY", url=import_url + "?client=incy"))
+    builder.row(
+        InlineKeyboardButton(text="Скачать Happ", url="https://happ.info/"),
+        InlineKeyboardButton(text="Скачать INCY", url="https://incy.cc/"),
+    )
     builder.row(
         InlineKeyboardButton(text="← Назад", callback_data="my_keys"),
         InlineKeyboardButton(text="🏠 На главную", callback_data="start"),

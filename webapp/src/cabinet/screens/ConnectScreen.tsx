@@ -7,25 +7,25 @@ import { Platform, DeviceLink } from '../components/DeviceLink'
 import { useCabinet } from '../hooks/useCabinet'
 
 const platforms = [
-  ['iphone', 'iPhone / iPad', 'App Store'],
-  ['android', 'Android', 'Google Play'],
+  ['iphone', 'iPhone / iPad', 'App Store (US)'],
+  ['android', 'Android', 'APK / Google Play'],
   ['windows', 'Windows', 'Компьютер'],
   ['linux', 'Linux', 'Компьютер'],
 ] as const
 const clients = {
   happ: {
     name: 'Happ',
-    iphone: 'https://apps.apple.com/ru/app/happ-proxy-utility/id6783623643',
-    android: 'https://play.google.com/store/apps/details?id=com.happproxy',
+    iphone: 'https://apps.apple.com/us/app/happ-proxy-utility/id6504287215',
+    android: 'https://github.com/Happ-proxy/happ-android/releases/latest/download/Happ.apk',
     windows: 'https://github.com/Happ-proxy/happ-desktop/releases/latest/download/setup-Happ.x64.exe',
     linux: 'https://happ.info/',
   },
   incy: {
     name: 'INCY',
-    iphone: 'https://apps.apple.com/ru/app/incy/id6756943388',
+    iphone: 'https://apps.apple.com/us/app/incy/id6756943388',
     android: 'https://play.google.com/store/apps/details?id=llc.itdev.incy',
     windows: 'https://github.com/INCY-DEV/incy-platforms/releases/latest/download/incy-windows-setup.exe',
-    linux: 'https://incy.host/download/linux',
+    linux: 'https://github.com/INCY-DEV/incy-platforms/releases/latest',
   },
 }
 
@@ -141,7 +141,7 @@ export function ConnectScreen() {
               </div>
               <div className="arc-actions">
                 <Button icon={Download} onClick={() => openExternal(app[device[0]])}>
-                  Установить {app.name}
+                  Установить {app.name}{device[0] === 'android' && client === 'happ' ? ' (APK)' : ''}
                 </Button>
                 <Button variant="secondary" onClick={() => setImporting(true)}>
                   К импорту подписки

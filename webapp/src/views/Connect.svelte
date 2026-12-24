@@ -10,8 +10,8 @@
 
   // Устройства → ссылка на установку клиента Happ. Десктоп/ТВ делят клиент.
   const STORE = {
-    ios: 'https://apps.apple.com/app/happ-proxy-utility/id6504287215',
-    android: 'https://play.google.com/store/apps/details?id=com.happproxy',
+    ios: 'https://apps.apple.com/us/app/happ-proxy-utility/id6504287215',
+    android: 'https://github.com/Happ-proxy/happ-android/releases/latest/download/Happ.apk',
     desktop: 'https://happ.su/',
   }
   const DEVICES = [
