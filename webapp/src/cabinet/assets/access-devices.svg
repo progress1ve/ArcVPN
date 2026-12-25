@@ -10,12 +10,6 @@
     <radialGradient id="sky" cx=".59" cy="1" r="1.02">
       <stop stop-color="#366efa"/><stop offset=".58" stop-color="#142d72"/><stop offset="1" stop-color="#080f21"/>
     </radialGradient>
-    <linearGradient id="wave" x1=".2" y1=".1" x2=".7" y2="1">
-      <stop stop-color="#92b9ff"/><stop offset=".24" stop-color="#2e64ed"/><stop offset=".77" stop-color="#112956"/><stop offset="1" stop-color="#081125"/>
-    </linearGradient>
-    <linearGradient id="wave2" x1="0" y1=".3" x2=".92" y2=".82">
-      <stop stop-color="#132353"/><stop offset=".42" stop-color="#2441a4"/><stop offset=".8" stop-color="#427bff"/><stop offset="1" stop-color="#9fcaff"/>
-    </linearGradient>
     <radialGradient id="shadow">
       <stop stop-color="#000" stop-opacity=".85"/><stop offset="1" stop-color="#000" stop-opacity="0"/>
     </radialGradient>
@@ -30,9 +24,6 @@
   <rect x="50" y="7" width="236" height="151" rx="12" fill="#060911" stroke="url(#frame)" stroke-width="2"/>
   <g clip-path="url(#screen)">
     <path fill="url(#sky)" d="M55 12h226v141H55z"/>
-    <path fill="url(#wave)" d="M50 47C86 30 127 141 194 106S246 22 292 21v135H50z"/>
-    <path fill="url(#wave2)" d="M50 84C124 49 164 178 261 82l32-32v107H50z"/>
-    <path fill="url(#wave)" d="M36 116C102 48 198 220 304 68v102H36z"/>
     <use href="#mark" transform="translate(168 77) scale(1.05)"/>
     <rect x="152" y="10" width="32" height="9" rx="3" fill="#060911"/>
   </g>
@@ -43,9 +34,6 @@
   <rect x="235" y="40" width="65" height="130" rx="16" fill="#05070c"/>
   <g clip-path="url(#mobile)">
     <path fill="url(#sky)" d="M237 43h61v124h-61z"/>
-    <path fill="url(#wave)" d="M237 84C250 122 287 123 310 51v120h-73Z"/>
-    <path fill="url(#wave2)" d="M232 133C257 103 286 146 307 96v80h-75Z"/>
-    <path fill="url(#wave)" d="M230 121C276 171 308 110 310 81v92h-80Z"/>
     <use href="#mark" transform="translate(267.5 93) scale(.61)"/>
     <rect x="258" y="47" width="19" height="5" rx="2.5" fill="#020409"/>
     <rect x="257" y="161.5" width="21" height="1.5" rx=".75" fill="#e1edff"/>
