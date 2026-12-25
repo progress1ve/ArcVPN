@@ -31,7 +31,10 @@ def select_routes(profiles, flat=False):
         raise ValueError("unexpected primary")
     by_tag = {o["tag"]: o for o in auto["outbounds"]}
     routes = {}
-    tags = groups["auto-cdn-ping"]
+    tags = list(groups["auto-cdn-ping"])
+    if "reserve-small-ping" in groups:
+        # Also measure the emergency path independently of current observations.
+        tags.extend(groups["reserve-small-ping"])
     if not 1 <= len(tags) <= 4 or len(set(tags)) != len(tags):
         raise ValueError("unexpected reserve")
     for tag in ["nl-primary", *tags]:

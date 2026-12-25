@@ -56,7 +56,7 @@ class HappFallbackBalancerTests(unittest.TestCase):
             else:
                 self.assertEqual(rules[tiktok_index]["outboundTag"], "proxy")
 
-    def test_customer_profile_order_keeps_five_bypass_balancers(self):
+    def test_customer_profile_order_skips_retired_finland_and_keeps_all_bypass_profiles(self):
         key = ActiveKeyRecord(1, 1, "test", "2099-01-01", 0, 0, "test", 1)
         links = "\n".join([
             "vless://11111111-1111-1111-1111-111111111111@nl.example:443?security=none&type=tcp#Нидерланды%20%231",
@@ -66,6 +66,7 @@ class HappFallbackBalancerTests(unittest.TestCase):
             "hysteria2://88888888-8888-4888-8888-888888888888@al.example:3343?insecure=1#Албания%20%232",
             "vless://55555555-5555-5555-5555-555555555555@ee.example:443?security=none&type=tcp#Эстония%20%231",
             "hysteria2://eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee@ee.example:8443?insecure=1#Эстония%20%232",
+            "vless://55555555-5555-5555-5555-555555555555@fi.example:443?security=none&type=tcp#Финляндия%20%231",
             "vless://22222222-2222-2222-2222-222222222222@de.example:443?security=none&type=tcp#Германия%20%231",
             "hysteria2://bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb@de.example:8443?insecure=1#Германия%20%232%20%E2%9A%A1",
             "vless://33333333-3333-3333-3333-333333333333@cdn-nd.arccnet.space:443?security=tls&type=xhttp#Обход%20глушилок%20%234",
@@ -75,7 +76,6 @@ class HappFallbackBalancerTests(unittest.TestCase):
             profiles = json.loads(_build_happ_json_subscription(key, links))
         self.assertEqual([item["remarks"] for item in profiles], [
             "Автовыбор | Самый быстрый", "🇷🇺 Ютуб без рекламы", "🇪🇪 Эстония",
-            "🇫🇮 Финляндия",
             "🇪🇺 Лучший обход",
             "🇪🇺 Обход глушилок #2", "🇪🇺 Обход глушилок #3",
             "🇪🇺 Обход глушилок #4", "🇪🇺 Обход глушилок #5",

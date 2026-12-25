@@ -2115,6 +2115,8 @@ def _build_happ_json_subscription(key: ActiveKeyRecord, links_text: str) -> str:
         rendered_profiles = apply_m3t_routing(rendered_profiles, key.telegram_id)
     from monitoring.owner_reality_fingerprints import apply as apply_fingerprint_trial
     rendered_profiles = apply_fingerprint_trial(rendered_profiles, key.telegram_id)
+    from monitoring.cdn_priority import apply as prioritize_cdn
+    rendered_profiles = prioritize_cdn(rendered_profiles)
     return json.dumps(
         rendered_profiles,
         ensure_ascii=False,
