@@ -404,11 +404,11 @@ test('Мобильная обложка раскрывает монеты и с�
     expect(end[i]).toBeLessThan(375)
   }
   const phone = page.locator('.phone')
-  expect((await phone.boundingBox())!.width).toBeCloseTo(390 * .56, 0)
+  expect((await phone.boundingBox())!.width).toBeCloseTo(390 * .65, 0)
   await expect(login).toHaveCSS('background-color', 'rgb(255, 255, 255)')
   const origin = await phone.evaluate(el => scrollY + el.getBoundingClientRect().top)
   await scroll(origin + 20)
-  await expect(header).toHaveCSS('color', 'rgb(0, 0, 0)')
+  await expect(header).toHaveCSS('color', 'rgb(255, 255, 255)')
   await expect(login).toHaveCSS('background-color', 'rgb(46, 100, 237)')
   await scroll(origin + height)
   await expect(header).toHaveCSS('color', 'rgb(255, 255, 255)')

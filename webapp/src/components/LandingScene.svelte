@@ -309,18 +309,18 @@
   }
   @media (max-width:720px) {
     .track {
-      --device:clamp(166px,min(56vw,32svh),290px);
+      --device:clamp(180px,min(65vw,36svh),334px);
       --hold:calc(var(--height) * .45);
       --entry:calc(var(--height) * .17);
       padding-bottom:calc(var(--height) * .28);
     }
     .scene { width:96vw; }
     /* Keep vertical clearance on short screens as the three medals fan out. */
-    .left { width:min(25%,var(--height) * .207); left:13%; top:19%; --dx:-14%; --dy:75%; }
-    .back { width:min(21%,var(--height) * .174); left:16%; top:45%; --dx:-14%; --dy:71%; }
+    .left { width:min(25%,var(--height) * .207); left:13%; top:8%; --dx:-14%; --dy:134%; }
+    .back { width:min(21%,var(--height) * .174); left:11.5%; top:45%; --dx:-10%; --dy:71%; }
     .top { width:min(25%,var(--height) * .207); left:87%; top:15%; --dx:14%; --dy:54%; }
     .low { width:min(28%,var(--height) * .232); left:15%; top:76%; --dx:-12%; --dy:28%; }
-    .edge { width:min(26%,var(--height) * .216); left:85%; top:59%; --dx:8%; --dy:-19%; }
+    .edge { width:min(26%,var(--height) * .216); left:87%; top:59%; --dx:8%; --dy:-19%; }
     .far { width:min(26%,var(--height) * .216); left:86%; top:83%; --dx:13%; --dy:28%; }
     .notes { display:none; }
   }

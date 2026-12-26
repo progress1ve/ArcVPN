@@ -68,9 +68,8 @@
   let introHeight = 0
   let tint = 0
   let compact = false
-  // Both edges follow the light band in the blue wave, even when motion is reduced.
-  $: darkHeader = tint >= .833
-  $: lightHeader = tint >= .53 && !darkHeader
+  // The wave stays dark throughout. Only the cabinet action changes colour.
+  $: darkHeader = tint >= .50
   let hero
   let menuOpen = false
   let menuButton
@@ -331,7 +330,7 @@
 
 <div class="landing">
   <a class="skip" href="#main">К содержанию</a>
-  <header class:settled={tint>=.965} class:darkHeader class:lightHeader
+  <header class:settled={tint>=.965} class:darkHeader
     class:expanded={menuOpen}
     style:--shade={Math.max(.04, Math.min(1, (tint - .235) * 5))}
     style:--sky-y={-skyPosition+'px'} style:--sky-height={skyHeight+'px'} bind:this={header}>
@@ -689,10 +688,8 @@
   header.settled .sky::before, header.settled .sky::after { visibility:hidden; }
   header::after {
     content:''; pointer-events:none; position:absolute; inset:0 0 -95%; z-index:-1;
-    background:linear-gradient(#0004 30%,transparent); opacity:var(--shade); transition:opacity var(--tint-time);
+    background:linear-gradient(#0006 30%,transparent); opacity:var(--shade); transition:opacity var(--tint-time);
   }
-  header.lightHeader::after { background:linear-gradient(#fff4 30%,transparent); opacity:1; }
-  header.darkHeader::after { opacity:.53; }
   header.settled::after { opacity:0; }
   .bar {
     display:grid; height:70px; width:min(1160px,100% - 40px); grid-template-columns:1fr auto 1fr;
@@ -700,8 +697,6 @@
   }
   .brand { justify-self:start; display:inline-flex; align-items:center; gap:6px; font-size:23px; letter-spacing:-.055em; font-weight:710; }
   .brand img { object-fit:contain; width:29px; height:28px; transition:filter var(--tint-time); }
-  .lightHeader { color:#000; }
-  .lightHeader .brand img { filter:brightness(.08); }
   .links { display:flex; gap:38px; align-items:center; }
   .links a,.more button {
     display:flex; align-items:center; min-height:44px; gap:5px; padding:0;
@@ -743,7 +738,7 @@
   }
   .login { min-height:38px; padding-inline:18px; font-size:16px; letter-spacing:-.02em; background:white; color:#101526; box-shadow:none;
     transition:color var(--tint-time),background-color var(--tint-time),filter .2s,transform .28s var(--spring); }
-  .darkHeader .login,.lightHeader .login { background:var(--accent); color:white; }
+  .darkHeader .login { background:var(--accent); color:white; }
   .qr {
     position:absolute; right:0; top:calc(100% + 12px); width:250px; padding:32px 0 22px; z-index:2;
     display:grid; justify-items:center; gap:22px; font-size:16px; font-weight:550; letter-spacing:-.025em;
