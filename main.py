@@ -14,7 +14,7 @@ from aiogram.fsm.storage.memory import MemoryStorage
 
 from config import BOT_TOKEN
 from database.migrations import run_migrations
-from bot.utils.bot_profile import build_bot_descriptions
+from bot.utils.bot_profile import build_bot_description
 
 from bot.services.vpn_api import close_all_clients
 from bot.services.broadcast_worker import run_broadcast_worker
@@ -75,9 +75,8 @@ async def on_startup(bot: Bot):
     logger.info(f"✅ Бот запущен: @{bot_info.username}")
 
     try:
-        short_description, description = build_bot_descriptions()
-        await bot.set_my_short_description(short_description=short_description)
-        await bot.set_my_description(description=description)
+        # The owner maintains the separate short bio and news link in Telegram.
+        await bot.set_my_description(description=build_bot_description())
         logger.info("✅ Описание профиля бота обновлено")
     except Exception as exc:
         logger.warning("⚠️ Не удалось обновить описание профиля бота: %s", exc)

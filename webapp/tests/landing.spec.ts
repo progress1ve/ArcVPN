@@ -13,7 +13,7 @@ for (const width of [320, 360, 390, 430, 768, 1440, 1920]) {
       return Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight))
     })
     expect(lines).toBe(width <= 430 ? 3 : 2)
-    await expect(page.locator('.scene .objects img').first()).toHaveCSS('animation-name', 'none')
+    await expect(page.locator('.scene .medal').first()).toHaveCSS('animation-name', 'none')
     await expect(page.locator('.hero .sky').evaluate(el => getComputedStyle(el, '::after').animationName)).resolves.toBe('none')
     const medals = page.locator('.scene .objects img')
     await expect(medals).toHaveCount(6)
@@ -335,6 +335,65 @@ test.describe('Корпус телефона', () => {
   }
 })
 
+test('Свет на металле движется вместе со сценой и возвращается при обратном скролле', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.goto('/')
+  const scene = page.locator('.scene')
+  const medals = scene.locator('.medal')
+  await expect(medals).toHaveCount(6)
+  const masks = await medals.evaluateAll(async items => Promise.all(items.map(async el => {
+    const mask = getComputedStyle(el.querySelector('.reflection')!).maskImage
+    const texture = new Image()
+    texture.src = mask.slice(5, -2)
+    await texture.decode()
+    return [texture.naturalWidth, texture.naturalHeight, getComputedStyle(el.querySelector('img')!).filter]
+  })))
+  for (const [w, h, filter] of masks) {
+    expect([w, h]).toEqual([320, 320])
+    expect(filter).toContain('drop-shadow')
+  }
+  const position = (progress: number) => scene.evaluate(async (el, progress) => {
+    const range = el.querySelector('.model')!.clientHeight * .97
+    const top = Math.ceil(progress * range)
+    window.scrollTo({ top, behavior: 'instant' })
+    const deadline = performance.now() + 2500
+    const target = Math.min(1, top / range)
+    while (Math.abs(Number((el as HTMLElement).style.getPropertyValue('--in')) - target) > .0001) {
+      if (performance.now() > deadline) throw new Error('Прокрутка не завершилась')
+      await new Promise(resolve => requestAnimationFrame(resolve))
+    }
+    return Array.from(el.querySelectorAll('.reflection'), item =>
+      new DOMMatrix(getComputedStyle(item, '::before').transform).m41)
+  }, progress)
+  const darkReflection = (selector: string) => scene.locator(selector + ' .reflection').evaluate(el =>
+    new DOMMatrix(getComputedStyle(el, '::after').transform).m42 / el.getBoundingClientRect().width)
+  const first = await position(0)
+  const clear = await darkReflection('.low')
+  expect(clear).toBeGreaterThan(.9)
+  const middle = await position(.5)
+  const end = await position(1)
+  expect(await darkReflection('.low')).toBeLessThan(.1)
+  expect(await darkReflection('.top')).toBeGreaterThan(.65)
+  for (let i = 0; i < first.length; i++) {
+    expect(Math.abs(first[i] - end[i])).toBeGreaterThan(30)
+    expect(middle[i]).toBeGreaterThan(Math.min(first[i], end[i]))
+    expect(middle[i]).toBeLessThan(Math.max(first[i], end[i]))
+  }
+  expect(await position(.5)).toEqual(middle)
+  expect(await position(0)).toEqual(first)
+  expect(await darkReflection('.low')).toBeCloseTo(clear, 2)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect.poll(() => darkReflection('.low')).toBeGreaterThan(.9)
+  await position(1)
+  expect(await darkReflection('.low')).toBeLessThan(.1)
+  expect(await darkReflection('.far')).toBeLessThan(.1)
+  expect(await darkReflection('.top')).toBeGreaterThan(.65)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect.poll(() => scene.locator('.objects').first().evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(0)
+  await expect(scene.locator('.reflection').first().evaluate(el => getComputedStyle(el, '::before').animationName)).resolves.toBe('none')
+})
+
 test('Медальоны остаются по сторонам телефона при плавной прокрутке в обе стороны', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   for (const width of [1440, 390]) {
@@ -404,7 +463,7 @@ test('Мобильная обложка раскрывает монеты и с�
     await document.fonts.ready
     await Promise.all(el.getAnimations().map(anim => anim.finished))
     // Freeze idle floating so only the scroll-linked displacement is measured.
-    const objects = el.parentElement!.querySelectorAll('.objects img')
+    const objects = el.parentElement!.querySelectorAll('.medal')
     await Promise.all(Array.from(objects).flatMap(item => item.getAnimations()).map(anim => {
       anim.pause()
       return anim.ready

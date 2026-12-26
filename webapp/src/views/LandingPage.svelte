@@ -406,7 +406,7 @@
           </a>
         </div>
       </div>
-      <LandingScene scroll={skyPosition} start={introHeight} {reducedMotion} />
+      <LandingScene scroll={skyPosition} start={introHeight} {skyHeight} {reducedMotion} />
     </section>
 
     <div class="wrap">

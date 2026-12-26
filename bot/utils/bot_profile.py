@@ -1,20 +1,18 @@
-"""Telegram profile text, generated from the current public trial settings."""
+"""Telegram Bot Info. The short profile bio is managed separately in BotFather."""
 
 from database.db_settings import get_trial_days, is_trial_enabled
-from bot.utils.referral_text import referral_days as day_label
 
 
-def build_bot_descriptions() -> tuple[str, str]:
-    """Return short and full descriptions for Telegram Bot Info."""
-    short = "VPN для телефона и компьютера. Управляйте подпиской и устройствами прямо в Telegram."
-    full = (
-        "ArcVPN — одна подписка для телефона и компьютера.\n\n"
-        "Подключите VPN в личном кабинете. Там можно добавить устройство, "
-        "выбрать тариф и написать в поддержку."
+def build_bot_description() -> str:
+    details = (
+        "В личном кабинете можно подключить телефон и компьютер, "
+        "продлить подписку или написать в поддержку."
     )
     days = get_trial_days() if is_trial_enabled() else 0
     if days > 0:
-        offer = f"\n\n🎁 Новым пользователям — {day_label(days)} бесплатно."
-        if len(full + offer) <= 512:
-            full += offer
-    return short, full
+        # «В течение» requires the genitive, including for 1, 21, 31…
+        unit = "дня" if days % 10 == 1 and days % 100 != 11 else "дней"
+        description = f"Попробуйте ArcVPN бесплатно в течение {days} {unit}.\n\n{details}"
+        if len(description) <= 512:
+            return description
+    return details

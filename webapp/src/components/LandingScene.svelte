@@ -13,6 +13,7 @@
 
   export let scroll = 0
   export let start = 0
+  export let skyHeight = 0
   export let reducedMotion = false
 
   let height = 0
@@ -109,6 +110,10 @@
     return Math.min(y, start) + Math.max(0, y - end)
   }
   $: position = progress * range
+  // Match the dark band in the lower fifth of the sky. The sticky track only
+  // travels through the background between entry and release.
+  $: pinned = position - displacement(position, entry, travel)
+  $: dusk = skyHeight * .81 - start - pinned
   $: lag = displacement(Math.min(scroll, range), entry, travel) - displacement(position, entry, travel)
   $: correction = reducedMotion ? 0
     : bend(position - travel, height * .21) - bend(position - entry, Math.min(entry, height * .1))
@@ -119,12 +124,24 @@
 
 <div class="track" class:still={reducedMotion} style:--start={start+'px'} aria-hidden="true">
   <div class="pin">
-    <div class="scene" style:--in={progress} style:--ease-out={-correction+'px'}>
+    <div class="scene" style:--in={progress} style:--dusk={dusk+'px'} style:--ease-out={-correction+'px'}>
       <div class="objects">
-        <img class="left" src={arc} alt="" width="640" height="640" />
-        <img class="back" src={pulse} alt="" width="640" height="640" />
-        <img class="top" src={mark} alt="" width="640" height="640" />
-        <img class="far" src={shield} alt="" width="640" height="640" />
+        <div class="medal left">
+          <img src={arc} alt="" width="640" height="640" />
+          <span class="reflection"></span>
+        </div>
+        <div class="medal back">
+          <img src={pulse} alt="" width="640" height="640" />
+          <span class="reflection"></span>
+        </div>
+        <div class="medal top">
+          <img src={mark} alt="" width="640" height="640" />
+          <span class="reflection"></span>
+        </div>
+        <div class="medal far">
+          <img src={shield} alt="" width="640" height="640" />
+          <span class="reflection"></span>
+        </div>
       </div>
       <div class="notes">
         <div class="note share">
@@ -159,8 +176,14 @@
         </div>
       </div>
       <div class="objects near">
-        <img class="edge" src={infinity} alt="" width="640" height="640" />
-        <img class="low" src={bolt} alt="" width="640" height="640" />
+        <div class="medal edge">
+          <img src={infinity} alt="" width="640" height="640" />
+          <span class="reflection"></span>
+        </div>
+        <div class="medal low">
+          <img src={bolt} alt="" width="640" height="640" />
+          <span class="reflection"></span>
+        </div>
       </div>
       <div class="model" class:rendered={!!renderer} class:upright={progress === 1} bind:clientHeight={height}>
         <canvas class="handset" bind:this={canvas}></canvas>
@@ -215,32 +238,67 @@
   picture { display:block; position:relative; }
   picture img { display:block; width:100%; height:auto; }
   .objects { position:absolute; inset:0; z-index:0; transform:translateY(calc(-10.4% * (1 - var(--in)))); }
-  .near { z-index:2; }
-  .objects img {
-    position:absolute; height:auto;
-    translate:calc(-50% + var(--dx) * var(--in)) calc(-50% + var(--dy) * var(--in));
+  .near { z-index:2; --shade-opacity:34%; }
+  .medal {
+    --shift-y:calc((var(--dy) + var(--arc,0%) * (1 - var(--in))) * var(--in));
+    position:absolute; top:calc(var(--level) * 100%); aspect-ratio:1; container-type:inline-size;
+    translate:calc(-50% + var(--dx) * var(--in)) calc(-50% + var(--shift-y));
     rotate:calc(var(--spin) * var(--in));
     scale:calc(1 - var(--shrink,.12) * var(--in));
     animation:drift 5s ease-in-out var(--delay,0s) infinite alternate;
   }
+  /* Light catches the raised metal, not the transparent corners of the render.
+     The base shadow is static. Only the reflection moves inside its mask. */
+  .medal img {
+    display:block; width:100%; height:auto;
+    filter:drop-shadow(1cqw 4.8cqw 5.2cqw rgb(1 11 47 / var(--shade-opacity,29%)));
+  }
+  .back { --shade-opacity:21%; }
+  @supports (mask-image:linear-gradient(white,black)) or (-webkit-mask-image:linear-gradient(white,black)) {
+    .reflection {
+      position:absolute; inset:0; overflow:hidden;
+      background:linear-gradient(150deg,#d9eaff36,transparent 39% 61%,#00113632);
+      -webkit-mask:var(--finish) center / contain no-repeat;
+      mask:var(--finish) center / contain no-repeat;
+    }
+    /* Reflect the lower sky only on metal. The same vertical coordinates drive
+       the path and the reflection, so the bottom medals pick up darkness first. */
+    .reflection::after {
+      content:''; position:absolute; inset:0;
+      --center:calc(var(--level) * var(--height) + var(--shift-y) + var(--lift) * var(--in));
+      transform:translateY(clamp(0%,var(--dusk) - var(--center),100%));
+      background:linear-gradient(transparent 25%, #01092122 58%, #02081d40 85%, #03081b4c);
+    }
+    .reflection::before {
+      content:''; position:absolute; inset:-30% 0;
+      background:linear-gradient(90deg, transparent 9%, #10234a30 24%, transparent 32%,
+        #d2e6ff22 38%, #e8f4ff70 46%, #f6fbffb0 50%, #eff8ff62 54%,
+        #bedaff20 64%, transparent 80%);
+      transform:rotate(var(--tilt)) translateX(calc(var(--from) + var(--sweep) * var(--in)));
+    }
+  }
+  .left { --finish:url('../assets/landing/specular-arc.webp'); --from:-19%; --sweep:43%; --tilt:26deg; }
+  .back { --finish:url('../assets/landing/specular-pulse.webp'); --from:18%; --sweep:-43%; --tilt:-23deg; }
+  .top { --finish:url('../assets/landing/specular-mark.webp'); --from:-10%; --sweep:42%; --tilt:-31deg; }
+  .far { --finish:url('../assets/landing/specular-shield.webp'); --from:28%; --sweep:-50%; --tilt:-32deg; }
+  .edge { --finish:url('../assets/landing/specular-infinity.webp'); --from:20%; --sweep:-54%; --tilt:21deg; }
+  .low { --finish:url('../assets/landing/specular-bolt.webp'); --from:-22%; --sweep:55%; --tilt:35deg; }
+  @media (prefers-reduced-motion:no-preference) {
+    .reflection::before { animation:catch-light 5s ease-in-out var(--delay,0s) infinite alternate; }
+  }
+  @keyframes catch-light { from { translate:-5% 0; } to { translate:5% 0; } }
   /* Centre each pre-tilted medal on the same axis as its scroll path. */
-  .left { width:16.7%; left:8.5%; top:26%; --dx:-26%; --dy:115%; --spin:12deg; --shrink:0; }
-  .back { width:17.2%; left:35%; top:36%; --dx:-3%; --dy:-5%; --spin:-12deg; --delay:-2s; }
-  .top { width:17.7%; left:76%; top:24%; --dx:65%; --dy:10%; --spin:-14deg; --delay:-2.3s; --shrink:.23; }
-  .edge { width:15.5%; left:67%; top:46%; --dx:-14%; --dy:38%; --spin:-8deg; }
-  .low { width:17.8%; left:23%; top:55%; --dx:10%; --dy:77%; --spin:6deg; --delay:-3.8s; }
-  .far { width:17.8%; left:91%; top:54%; --dx:17%; --dy:34%; --spin:-20deg; --delay:-5.5s; --shrink:.24; }
+  .left { width:16.7%; left:8.5%; --level:0.26; --dx:-26%; --dy:115%; --spin:12deg; --shrink:0; }
+  .back { width:17.2%; left:35%; --level:0.36; --dx:-3%; --dy:-5%; --spin:-12deg; --delay:-2s; }
+  .top { width:17.7%; left:76%; --level:0.24; --dx:65%; --dy:10%; --spin:-14deg; --delay:-2.3s; --shrink:.23; }
+  .edge { width:15.5%; left:67%; --level:0.46; --dx:-14%; --dy:38%; --spin:-8deg; }
+  .low { width:17.8%; left:23%; --level:0.55; --dx:10%; --dy:77%; --spin:6deg; --delay:-3.8s; }
+  .far { width:17.8%; left:91%; --level:0.54; --dx:17%; --dy:34%; --spin:-20deg; --delay:-5.5s; --shrink:.24; }
   @media (min-width:721px) {
-    .objects .edge {
-      /* Follow the right rail and descend below the emerging traffic label. */
-      translate:calc(-50% + var(--dx) * var(--in))
-                calc(-50% + (var(--dy) + 60% * (1 - var(--in))) * var(--in));
-    }
+    /* Follow the right rail and descend below the emerging traffic label. */
+    .objects .edge { --arc:60%; }
     .total { translate:0 calc(-18cqw * (1 - var(--in))); }
-    .objects .low {
-      translate:calc(-50% + var(--dx) * var(--in))
-                calc(-50% + (var(--dy) + 205% * (1 - var(--in))) * var(--in));
-    }
+    .objects .low { --arc:205%; }
   }
 
   /* Opaque cards share an origin behind the handset. Their edges emerge
@@ -316,12 +374,12 @@
     }
     .scene { width:96vw; }
     /* Keep vertical clearance on short screens as the three medals fan out. */
-    .left { width:min(25%,var(--height) * .207); left:13%; top:8%; --dx:-14%; --dy:134%; }
-    .back { width:min(21%,var(--height) * .174); left:11.5%; top:45%; --dx:-10%; --dy:71%; }
-    .top { width:min(25%,var(--height) * .207); left:87%; top:15%; --dx:14%; --dy:54%; }
-    .low { width:min(28%,var(--height) * .232); left:15%; top:76%; --dx:-12%; --dy:28%; }
-    .edge { width:min(26%,var(--height) * .216); left:87%; top:59%; --dx:8%; --dy:-19%; }
-    .far { width:min(26%,var(--height) * .216); left:86%; top:83%; --dx:13%; --dy:28%; }
+    .left { width:min(25%,var(--height) * .207); left:13%; --level:0.08; --dx:-14%; --dy:134%; }
+    .back { width:min(21%,var(--height) * .174); left:11.5%; --level:0.45; --dx:-10%; --dy:71%; }
+    .top { width:min(25%,var(--height) * .207); left:87%; --level:0.15; --dx:14%; --dy:54%; }
+    .low { width:min(28%,var(--height) * .232); left:15%; --level:0.76; --dx:-12%; --dy:28%; }
+    .edge { width:min(26%,var(--height) * .216); left:87%; --level:0.59; --dx:8%; --dy:-19%; }
+    .far { width:min(26%,var(--height) * .216); left:86%; --level:0.83; --dx:13%; --dy:28%; }
     .notes { display:none; }
   }
   @media (max-height:520px) and (orientation:landscape) {
@@ -331,5 +389,5 @@
   }
   .still { --entry:0px; --hold:0px; --lift:0px; padding-bottom:calc(var(--height) * .21); }
   .still .pin { position:relative; top:auto; }
-  .still .objects img { animation:none; }
+  .still .medal, .still .reflection::before { animation:none; }
 </style>
