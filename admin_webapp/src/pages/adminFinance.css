@@ -42,7 +42,6 @@
   border-radius: 999px;
   overflow: hidden;
 }
-.ops-payment [data-state="manual_review"],
 .ops-payment [data-state="failed"] {
   color: #ff9677;
 }

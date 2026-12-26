@@ -83,6 +83,36 @@ describe('Финансовая панель', () => {
     expect(screen.queryByText('Платежи')).toBeNull();
     expect(api.getJson).not.toHaveBeenCalled();
   });
+  it('объясняет неполную выдачу только в деталях платежа', async () => {
+    api.getJson.mockResolvedValue({
+      items: [
+        {
+          id: 17,
+          status: 'paid',
+          order_id: 'test',
+          payment_type: 'yookassa_qr',
+          amount_rub: 145,
+          tariff_name: 'Стандарт',
+          fulfillment_status: 'manual_review',
+        },
+      ],
+      weekly: [],
+      total: 1,
+      methods: [],
+      pages: 1,
+      review_count: 1,
+    });
+    mount(<AdminPayments />, '/admin/payments');
+    const product = await screen.findByText('Стандарт');
+    expect(product.textContent).toBe('Стандарт');
+    expect(screen.queryByText(/Нужна ручная проверка/)).toBeNull();
+    const summary = screen.getByText(/#17 ·/);
+    const details = summary.closest('details');
+    expect(details?.open).toBe(false);
+    fireEvent.click(summary);
+    expect(details?.open).toBe(true);
+    expect(details?.textContent).toContain('Сверьте подписку в профиле');
+  });
   it('отдельно запрашивает возвраты и ошибки выдачи и сбрасывает номер страницы', async () => {
     api.getJson.mockResolvedValue({ items: [], weekly: [], total: 0, methods: [], pages: 0 });
     mount(<AdminPayments />, '/admin/payments?page=2&period=all');

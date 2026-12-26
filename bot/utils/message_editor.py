@@ -27,7 +27,7 @@ ALL_MEDIA_TYPES = ['text', 'photo', 'video', 'animation']
 # Используем обложки вместо старых фото из Telegram. При следующей
 # загрузке через редактор custom_photo вернёт приоритет выбранному фото.
 _TEMPLATE_COVERS = {
-    "main_page_text": "arc-cabinet-v8.png",
+    "main_page_text": "arc-cabinet-v9.png",
     "tariff_select_text": "arc-tariffs-v1.png",
     "payment_select_text": "arc-payment-v3.png",
     "help_page_text": "arc-help-v1.png",

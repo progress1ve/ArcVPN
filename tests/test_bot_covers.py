@@ -45,7 +45,7 @@ def test_help_command_and_callback_use_latest_cover_and_keep_buttons(monkeypatch
 
 
 @pytest.mark.parametrize("key, filename", [
-    ("main_page_text", "arc-cabinet-v8.png"),
+    ("main_page_text", "arc-cabinet-v9.png"),
     ("tariff_select_text", "arc-tariffs-v1.png"),
     ("payment_select_text", "arc-payment-v3.png"),
 ])

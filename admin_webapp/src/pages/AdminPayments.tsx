@@ -70,8 +70,6 @@ const labels: Record<string, string> = {
 function fulfillmentLabel(row: Payment) {
   if (!['paid', 'succeeded'].includes(row.status)) return null;
   switch (row.fulfillment_status) {
-    case 'manual_review':
-      return 'Нужна ручная проверка';
     case 'failed':
       return 'Ошибка выдачи';
     case 'pending':
@@ -324,9 +322,13 @@ export default function AdminPayments() {
                           Платёж прошёл, выдача не завершена. Проверьте подписку в профиле.
                         </small>
                       )}
-                      {row.fulfillment_status === 'manual_review' && (
-                        <small>Заказ требует ручной проверки. Сверьте подписку в профиле.</small>
-                      )}
+                      {['paid', 'succeeded'].includes(row.status) &&
+                        row.fulfillment_status === 'manual_review' && (
+                          <small>
+                            Оплата прошла. Выдача услуги подтверждена не полностью. Сверьте подписку
+                            в профиле.
+                          </small>
+                        )}
                     </details>
                   </div>
                   <span className="ops-product">

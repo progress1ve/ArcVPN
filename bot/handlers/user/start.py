@@ -106,7 +106,7 @@ def _device_line(user: dict) -> str:
 
 
 def _cabinet_banner() -> Optional[FSInputFile]:
-    cover = Path(__file__).resolve().parents[2] / "assets" / "arc-cabinet-v8.png"
+    cover = Path(__file__).resolve().parents[2] / "assets" / "arc-cabinet-v9.png"
     return FSInputFile(cover) if cover.is_file() else None
 
 

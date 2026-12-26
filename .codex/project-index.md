@@ -1,5 +1,7 @@
 # ArcVPN project index
 
+- Visual style, bot artwork, theme tokens and UI checklist: [ArcVPN style guide](../docs/design/arcvpn-style.md).
+
 - Bot runtime: `bot/`
 - Customer cabinet and Telegram Mini App at `/app` use React + TypeScript. `webapp/src/main.js` selects the entry. `webapp/src/cabinet/index.tsx` mounts `Cabinet.tsx`. See `screens/`, `components/`, `hooks/`, `lib/` and `styles/` for the live cabinet. Shared transport and Telegram integration are in `webapp/src/lib/api.js` and `telegram.js`.
 - The public landing stays on Svelte in `webapp/src/Root.svelte` and `webapp/src/views/LandingPage.svelte`. `HomeFlowPreview.svelte` is the earlier cabinet. Vite builds `webapp_dist/` without removing previous hashed assets. Keep `assets/import-incy-v1.js` stable.
