@@ -238,7 +238,7 @@
   picture { display:block; position:relative; }
   picture img { display:block; width:100%; height:auto; }
   .objects { position:absolute; inset:0; z-index:0; transform:translateY(calc(-10.4% * (1 - var(--in)))); }
-  .near { z-index:2; --shade-opacity:34%; }
+  .near { z-index:2; }
   .medal {
     --shift-y:calc((var(--dy) + var(--arc,0%) * (1 - var(--in))) * var(--in));
     position:absolute; top:calc(var(--level) * 100%); aspect-ratio:1; container-type:inline-size;
@@ -247,13 +247,8 @@
     scale:calc(1 - var(--shrink,.12) * var(--in));
     animation:drift 5s ease-in-out var(--delay,0s) infinite alternate;
   }
-  /* Light catches the raised metal, not the transparent corners of the render.
-     The base shadow is static. Only the reflection moves inside its mask. */
-  .medal img {
-    display:block; width:100%; height:auto;
-    filter:drop-shadow(1cqw 4.8cqw 5.2cqw rgb(1 11 47 / var(--shade-opacity,29%)));
-  }
-  .back { --shade-opacity:21%; }
+  /* Reflect light on the raised metal only. Keep the sky clear around the edge. */
+  .medal img { display:block; width:100%; height:auto; }
   @supports (mask-image:linear-gradient(white,black)) or (-webkit-mask-image:linear-gradient(white,black)) {
     .reflection {
       position:absolute; inset:0; overflow:hidden;

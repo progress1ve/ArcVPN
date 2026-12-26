@@ -382,7 +382,7 @@ test('Свет на металле движется вместе со сцено
   })))
   for (const [w, h, filter] of masks) {
     expect([w, h]).toEqual([320, 320])
-    expect(filter).toContain('drop-shadow')
+    expect(filter).toBe('none')
   }
   const position = (progress: number) => scene.evaluate(async (el, progress) => {
     const range = el.querySelector('.model')!.clientHeight * .97
