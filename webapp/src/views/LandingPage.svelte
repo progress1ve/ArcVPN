@@ -811,7 +811,7 @@
   }
   .actions .primary span {
     display:inline-flex; align-items:center; height:29px; padding-inline:9.5px;
-    background:white; color:#1948c6; font-size:14px; font-weight:640; letter-spacing:-.01em; border-radius:100px;
+    background:white; color:#071b49; font-size:14px; font-weight:640; letter-spacing:-.01em; border-radius:100px;
   }
   .actions p,.terms { color:white; font-size:17px; font-weight:490; letter-spacing:-.01em; line-height:1.45; }
   .actions p { margin:19px 0 0; }

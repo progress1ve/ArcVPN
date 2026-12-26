@@ -16,6 +16,7 @@ for (const width of [320, 360, 390, 430, 768, 1440, 1920]) {
       img instanceof HTMLImageElement && img.naturalWidth === 640 && img.naturalHeight === 640
     ))).toBe(true)
     const primary = page.locator('.hero .primary')
+    await expect(primary.locator('span').first()).toHaveCSS('color', 'rgb(7, 27, 73)')
     await expect(primary).toHaveAttribute('href', '/app')
     const gaps = await primary.evaluate(el => {
       const outer = el.getBoundingClientRect()
@@ -313,6 +314,53 @@ test.describe('Корпус телефона', () => {
         expect(pixels).toBeLessThanOrEqual(7)
       }
     })
+  }
+})
+
+test('Медальоны остаются по сторонам телефона при плавной прокрутке в обе стороны', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/')
+    const scene = page.locator('.scene')
+    const frames = await scene.evaluate(async el => {
+      await document.fonts.ready
+      const model = el.querySelector('.model')!
+      await Promise.all(model.getAnimations().map(anim => anim.finished))
+      const read = () => Number((el as HTMLElement).style.getPropertyValue('--in'))
+      const tick = () => new Promise(resolve => requestAnimationFrame(resolve))
+      const box = (name: string) => el.querySelector(name)!.getBoundingClientRect()
+      const samples = []
+      for (const to of [Math.ceil(model.clientHeight * .97), 0]) {
+        scrollTo({ top: to, behavior: 'instant' })
+        const deadline = performance.now() + 2000
+        const path = []
+        do {
+          await tick()
+          const phone = model.getBoundingClientRect()
+          const wave = box('.back')
+          const right = box('.edge')
+          path.push({
+            pose: read(),
+            right: (right.x + right.width / 2 - phone.x) / phone.width,
+            left: (wave.x + wave.width / 2 - phone.x) / phone.width,
+            separated: box('.left').bottom < wave.top && wave.bottom < box('.low').top,
+          })
+        } while (read() !== (to ? 1 : 0) && performance.now() < deadline)
+        samples.push(path)
+      }
+      return samples
+    })
+    for (const [direction, path] of frames.entries()) {
+      expect(path[path.length - 1].pose).toBe(1 - direction)
+      expect(path.some(sample => sample.pose > 0 && sample.pose < 1)).toBe(true)
+      expect(path.every((sample, i) => !i || (sample.pose - path[i - 1].pose) * (direction ? -1 : 1) >= 0)).toBe(true)
+      if (width > 720) expect(path.every(sample => sample.right > .64)).toBe(true)
+      else {
+        expect(path.every(sample => sample.left < .18)).toBe(true)
+        expect(path.every(sample => sample.separated)).toBe(true)
+      }
+    }
   }
 })
 

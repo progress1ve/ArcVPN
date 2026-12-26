@@ -29,29 +29,39 @@
   let lastTime
   let goal = 0
 
-  // Keep the document's native scroll. Dampen individual wheel ticks without
-  // queuing tweens or letting the model fall behind a continuous gesture.
+  // Critical damping keeps the pose and the cards on a single, reversible timeline.
+  // Solve the spring analytically so the timing is independent of the refresh rate.
+  let velocity = 0
   function advance(time) {
-    const dt = Math.max(0, time - lastTime)
+    const dt = Math.max(0, Math.min(50, time - lastTime)) / 1000
     lastTime = time
-    const delta = goal - progress
-    if (Math.abs(delta) < .0008) {
+    const rate = 24
+    const decay = Math.exp(-rate * dt)
+    const offset = progress - goal
+    const slope = velocity + rate * offset
+    const remaining = (offset + slope * dt) * decay
+    velocity = (velocity - rate * slope * dt) * decay
+    if (Math.abs(remaining) < .0005 || remaining * offset <= 0) {
       progress = goal
+      velocity = 0
       frame = null
       return
     }
-    const lag = Math.min(.08, Math.abs(delta) * Math.exp(-dt / 24))
-    progress = goal - Math.sign(delta) * lag
+    progress = goal + remaining
     frame = requestAnimationFrame(advance)
   }
 
   function follow(value, instant) {
     goal = value
-    if (instant || Math.abs(goal - progress) > .6) {
+    if (instant) {
       cancelAnimationFrame(frame)
       progress = goal
+      velocity = 0
       frame = null
-    } else if (!frame && progress !== goal) {
+      return
+    }
+    if ((goal - progress) * velocity < 0) velocity = 0
+    if (frame == null && progress !== goal) {
       lastTime = performance.now()
       frame = requestAnimationFrame(advance)
     }
@@ -86,15 +96,23 @@
     }
   })
 
-  $: target = reducedMotion ? 1 : height ? Math.min(1, scroll / (.97 * height)) : 0
+  $: range = .97 * height
+  $: target = reducedMotion ? 1 : range ? Math.min(1, scroll / range) : 0
   $: follow(target, reducedMotion || !height)
   $: angle = pose(progress, compact)
   // Round the two corners of the native sticky path, in CSS pixels.
   function bend(offset, radius) {
     return radius ? Math.max(0, radius - Math.abs(offset)) ** 2 / (4 * radius) : 0
   }
+  // Smooth the entry and exit of the sticky scene without hijacking document scroll.
+  function displacement(y, start, end) {
+    return Math.min(y, start) + Math.max(0, y - end)
+  }
+  $: position = progress * range
+  $: lag = displacement(Math.min(scroll, range), entry, travel) - displacement(position, entry, travel)
   $: correction = reducedMotion ? 0
-    : bend(scroll - travel, height * .21) - bend(scroll - entry, Math.min(entry, height * .1))
+    : bend(position - travel, height * .21) - bend(position - entry, Math.min(entry, height * .1))
+      - 96 * Math.tanh(lag / 96)
   $: if (height && renderer) renderer.draw(angle, progress, height, dpr)
   $: if (height && preview && !renderer) paintRail(preview, angle, progress, height, dpr)
 </script>
@@ -214,10 +232,11 @@
   .far { width:17.8%; left:91%; top:54%; --dx:17%; --dy:34%; --spin:-20deg; --delay:-5.5s; --shrink:.24; }
   @media (min-width:721px) {
     .objects .edge {
-      /* Sweep behind the handset before reaching the corner of the card. */
-      translate:calc(-50% + (var(--dx) - 320% * (1 - var(--in))) * var(--in))
-                calc(-50% + var(--dy) * var(--in));
+      /* Follow the right rail and descend below the emerging traffic label. */
+      translate:calc(-50% + var(--dx) * var(--in))
+                calc(-50% + (var(--dy) + 60% * (1 - var(--in))) * var(--in));
     }
+    .total { translate:0 calc(-18cqw * (1 - var(--in))); }
     .objects .low {
       translate:calc(-50% + var(--dx) * var(--in))
                 calc(-50% + (var(--dy) + 205% * (1 - var(--in))) * var(--in));
@@ -296,12 +315,13 @@
       padding-bottom:calc(var(--height) * .28);
     }
     .scene { width:96vw; }
-    .left { width:25%; left:13%; top:19%; --dx:-14%; --dy:75%; }
-    .back { width:21%; left:16%; top:45%; --dx:64%; --dy:-257%; }
-    .top { width:25%; left:87%; top:15%; --dx:14%; --dy:54%; }
-    .low { width:28%; left:15%; top:76%; --dx:-12%; --dy:28%; }
-    .edge { width:26%; left:85%; top:59%; --dx:8%; --dy:-19%; }
-    .far { width:26%; left:86%; top:83%; --dx:13%; --dy:28%; }
+    /* Keep vertical clearance on short screens as the three medals fan out. */
+    .left { width:min(25%,var(--height) * .207); left:13%; top:19%; --dx:-14%; --dy:75%; }
+    .back { width:min(21%,var(--height) * .174); left:16%; top:45%; --dx:-14%; --dy:71%; }
+    .top { width:min(25%,var(--height) * .207); left:87%; top:15%; --dx:14%; --dy:54%; }
+    .low { width:min(28%,var(--height) * .232); left:15%; top:76%; --dx:-12%; --dy:28%; }
+    .edge { width:min(26%,var(--height) * .216); left:85%; top:59%; --dx:8%; --dy:-19%; }
+    .far { width:min(26%,var(--height) * .216); left:86%; top:83%; --dx:13%; --dy:28%; }
     .notes { display:none; }
   }
   @media (max-height:520px) and (orientation:landscape) {
