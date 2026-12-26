@@ -2184,3 +2184,5 @@ The owner selected the M3T 98daeed RU-Direct routing rules for all working JSON 
 ## ArcVPN admin workspace · 2026-12-26
 
 The React admin uses the effective permissions from /api/admin/access. The API independently enforces permissions. Configured admins and the acting Telegram account are protected in role management. The trial switch affects new bot activations. The dashboard uses Moscow calendar days for weekly sales and links to the matching payment filter. Paid users use the shared active_paid_subscriber_ids selection. Retention groups customers by first purchase month and shows their current paid, free or inactive access. Inventory traffic periods use UTC. Operator replies include the last message revision. The catalog editor posts visible profiles with a revision and preserves hidden rows. Old static chunks remain available across releases.
+
+- 26.12.2026. Для «Дымки» на / владелец оставил только отражения на самих медальонах. Внешней тени на фоне нет. Профиль бота при старте получает только полное описание из bot/utils/bot_profile.py. Не перезаписывать короткую подпись со ссылкой на новости, которую владелец редактирует отдельно в Telegram.
