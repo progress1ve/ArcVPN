@@ -21,6 +21,6 @@
 | Публичный сайт, Svelte | [LandingPage](webapp/src/views/LandingPage.svelte), [сцена](webapp/src/components/LandingScene.svelte), [инструкция](webapp/src/components/LandingTour.svelte) | [Телефон](docs/design/screens/landing-mobile.webp), [десктоп](docs/design/screens/landing.webp) |
 | Telegram-бот | [Старт](bot/handlers/user/start.py), [шаблоны](bot/utils/message_editor.py) | [Девять баннеров](docs/design/screens/bot.webp) |
 
-Эталоны лендинга сняты в Chrome на опубликованной версии 467b1948. Остальные экраны сняты на версии 84d099e2 с тестовыми данными, без пользовательских сессий. Снимки Mini App используют эмуляцию Telegram. Коллаж бота собран из новых PNG. Цены, даты, имена и статистика в примерах иллюстративны. Источник данных — соответствующий API.
+Эталоны лендинга сняты в Chrome на опубликованной версии d8ab705d. Остальные экраны сняты на версии 84d099e2 с тестовыми данными, без пользовательских сессий. Снимки Mini App используют эмуляцию Telegram. Коллаж бота собран из новых PNG. Цены, даты, имена и статистика в примерах иллюстративны. Источник данных — соответствующий API.
 
 [Задание на раннюю версию лендинга](docs/design/arcvpn-landing-page-prompt.md) хранит историю. Стили старых экранов Svelte и файлы сборки не задают правила для React-кабинета.
