@@ -65,7 +65,7 @@ export function renderBrandingHtml(html: string, options: BrandingHtmlOptions): 
   const apiUrl = resolveApiUrl(options.apiUrl);
   const withName = replaceAll(html, BRANDING_PLACEHOLDERS.name, escapeHtml(name));
   // The ArcVPN panel serves a local PNG. Other deployments retain their branding API.
-  const icon = name === 'ArcVPN' ? '/arc-tab-v1.png' : faviconUrl(apiUrl);
+  const icon = name === 'ArcVPN' ? '/arc-tab-v2.png' : faviconUrl(apiUrl);
   const withIcon = replaceAll(withName, BRANDING_PLACEHOLDERS.icon, escapeHtml(icon));
   return replaceAll(withIcon, BRANDING_PLACEHOLDERS.apiUrl, escapeJsString(apiUrl));
 }

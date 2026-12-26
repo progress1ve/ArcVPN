@@ -172,15 +172,17 @@
     --color-champagne-900: 61, 52, 36;
     --color-champagne-950: 31, 26, 18;
 
-    /* Accent palette (RGB values) - dynamically set by ThemeColorsProvider */
+    /* ArcVPN action shared by admin and partner. Partner has no ThemeColorsProvider. */
+    --arc-action: linear-gradient(165deg, #326cf3, #2357dc);
+    /* Fallback palette, overridden by ThemeColorsProvider in the admin app. */
     --color-accent-50: 239, 246, 255;
     --color-accent-100: 219, 234, 254;
     --color-accent-200: 191, 219, 254;
     --color-accent-300: 147, 197, 253;
-    --color-accent-400: 96, 165, 250;
-    --color-accent-500: 59, 130, 246;
-    --color-accent-600: 37, 99, 235;
-    --color-accent-700: 29, 78, 216;
+    --color-accent-400: 135, 174, 255;
+    --color-accent-500: 46, 100, 237;
+    --color-accent-600: 35, 87, 220;
+    --color-accent-700: 27, 70, 183;
     --color-accent-800: 30, 64, 175;
     --color-accent-900: 30, 58, 138;
     --color-accent-950: 23, 37, 84;
@@ -625,6 +627,15 @@ img.twemoji {
     /* Same logic for icon-only buttons. */
     @apply min-h-[44px] min-w-[44px] rounded-lg p-2 text-dark-400 duration-200 hover:bg-dark-800 hover:text-dark-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500/50 active:scale-95 sm:min-h-0 sm:min-w-0;
     transition-property: color, background-color, transform;
+  }
+
+  button.bg-accent-500.text-on-accent {
+    background-image: var(--arc-action);
+    color: #fff;
+  }
+
+  button.bg-accent-500.text-on-accent:enabled:hover {
+    filter: brightness(.96);
   }
 
   .btn-primary {

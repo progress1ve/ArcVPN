@@ -360,7 +360,7 @@
   $: lteUsedBytes = Number(primary?.lte_used_bytes || account?.lte_used_bytes || 0)
   $: lteValue = lteQuotaBytes ? formatBytes(Math.max(0, lteQuotaBytes - lteUsedBytes)) : '—'
   $: ref = $referral.data ?? {}
-  $: referralBonus = Number(ref.purchase_bonus_days ?? 15)
+  $: referralBonus = Number(ref.purchase_bonus_days ?? 20)
   $: referralEntryBonus = Number(ref.trial_bonus_days ?? 5)
   $: referralSiteLink = ref.site_link || (ref.code ? `${location.origin}/invite/${encodeURIComponent(ref.code)}` : '')
   $: referralTelegramLink = ref.telegram_link || ref.link || ''

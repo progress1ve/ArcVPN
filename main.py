@@ -14,7 +14,7 @@ from aiogram.fsm.storage.memory import MemoryStorage
 
 from config import BOT_TOKEN
 from database.migrations import run_migrations
-from database.db_settings import get_trial_days, is_trial_enabled
+from bot.utils.bot_profile import build_bot_descriptions
 
 from bot.services.vpn_api import close_all_clients
 from bot.services.broadcast_worker import run_broadcast_worker
@@ -75,17 +75,9 @@ async def on_startup(bot: Bot):
     logger.info(f"✅ Бот запущен: @{bot_info.username}")
 
     try:
-        await bot.set_my_short_description(
-            short_description="ArcVPN — быстрый VPN, который просто работает."
-        )
-        await bot.set_my_description(description=(
-            "🛡 ArcVPN — быстрый и надёжный VPN без лишних сложностей.\n\n"
-            "⚡ Стабильные серверы для видео, мессенджеров и сайтов.\n"
-            "🔥 Российские сервисы продолжают работать с VPN.\n"
-            "📱 Кабинет подскажет, как подключить ваше устройство."
-            + (f"\n🎁 Бесплатный триал для новых пользователей — {get_trial_days()} дн."
-               if is_trial_enabled() else "")
-        ))
+        short_description, description = build_bot_descriptions()
+        await bot.set_my_short_description(short_description=short_description)
+        await bot.set_my_description(description=description)
         logger.info("✅ Описание профиля бота обновлено")
     except Exception as exc:
         logger.warning("⚠️ Не удалось обновить описание профиля бота: %s", exc)

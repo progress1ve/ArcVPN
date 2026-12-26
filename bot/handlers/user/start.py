@@ -106,7 +106,7 @@ def _device_line(user: dict) -> str:
 
 
 def _cabinet_banner() -> Optional[FSInputFile]:
-    cover = Path(__file__).resolve().parents[2] / "assets" / "arc-cabinet-v9.png"
+    cover = Path(__file__).resolve().parents[2] / "assets" / "arc-cabinet-v10.png"
     return FSInputFile(cover) if cover.is_file() else None
 
 
@@ -612,7 +612,7 @@ async def bot_settings_menu_handler(callback: CallbackQuery):
         "<b>ArcVPN</b>\n\n"
         "⚙️ <b>Настройки</b>\n\n"
         "Управляйте подключёнными устройствами, email и автопродлением подписки.",
-        photo=FSInputFile(Path(__file__).resolve().parents[2] / "assets" / "arc-settings-v3.png"),
+        photo=FSInputFile(Path(__file__).resolve().parents[2] / "assets" / "arc-settings-v4.png"),
         reply_markup=builder.as_markup(),
     )
     await callback.answer()

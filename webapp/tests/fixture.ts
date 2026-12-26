@@ -205,7 +205,7 @@ export const test = base.extend<{ data: ReturnType<typeof state> }>({
             site_link: 'https://example.test/invite/alexey',
             link: 'https://t.me/example?start=invite',
             trial_bonus_days: 5,
-            purchase_bonus_days: 15,
+            purchase_bonus_days: 20,
             total_invited: 4,
             earned_days: 30,
           })

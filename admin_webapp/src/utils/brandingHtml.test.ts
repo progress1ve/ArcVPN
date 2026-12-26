@@ -18,7 +18,7 @@ import {
 describe('brandingHtml', () => {
   it('для ArcVPN отдаёт локальный значок уже в исходном HTML', () => {
     const html = renderBrandingHtml(htmlSource, { name: 'ArcVPN' });
-    expect(html).toContain('<link rel="icon" href="/arc-tab-v1.png" />');
+    expect(html).toContain('<link rel="icon" href="/arc-tab-v2.png" />');
   });
 
   it('index.html содержит плейсхолдеры имени, иконки и адреса API', () => {

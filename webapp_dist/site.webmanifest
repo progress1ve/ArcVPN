@@ -5,7 +5,7 @@
   "start_url": "/app/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#07111d",
-  "theme_color": "#07111d",
+  "background_color": "#000000",
+  "theme_color": "#000000",
   "icons": [{ "src": "/app/arcvpn-logo.png", "sizes": "1254x1254", "type": "image/png", "purpose": "any maskable" }]
 }

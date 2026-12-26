@@ -39,7 +39,7 @@ Use only truthful product facts:
 - plans can be purchased for 1, 3, 6 or 12 months;
 - a custom tariff builder lets the user choose devices, bypass allowance and
   period;
-- referral rewards are +5 days when a friend joins and +15 days after the
+- referral rewards are +5 days for a friend’s first connection and +20 days after the
   friend's first purchase;
 - do not invent server counts, speeds, uptime percentages, user counts, reviews,
   awards or security certifications.
@@ -326,7 +326,7 @@ Heading: **«Приглашайте друзей.»**
 Terms displayed directly, without a separate “conditions” card:
 
 - `+5 дней` — когда друг присоединится;
-- `+15 дней` — после его первой покупки, вам и другу.
+- `+20 дней` — после его первой покупки, вам и другу.
 
 CTA: `Получить ссылку` → `/app?screen=referral` if available, otherwise `/app`.
 

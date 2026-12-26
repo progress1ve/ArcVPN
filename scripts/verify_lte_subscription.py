@@ -53,7 +53,7 @@ def main() -> int:
         (lte_links if "Лучший обход" in name or "Обход глушилок" in name or "LTE" in name else main_links).append(link)
     def credentials_match(items, expected):
         return bool(items) and all(urllib.parse.urlparse(item).username == expected for item in items)
-    expected_announce = "❗Лимит ГБ тратиться только на Обход глушилок.❗"
+    expected_announce = "Лимит ГБ расходуется только в режиме обхода."
     json_url = f"http://127.0.0.1:8080/sub/{urllib.parse.quote(row['sub_id'], safe='')}?format=json"
     with urllib.request.urlopen(json_url, timeout=15) as response:
         profiles = json.loads(response.read().decode("utf-8"))

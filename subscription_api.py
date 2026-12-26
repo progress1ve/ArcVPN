@@ -30,7 +30,7 @@ import time
 import urllib.parse
 import urllib.request
 from collections import OrderedDict, defaultdict, deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from email.message import EmailMessage
@@ -45,6 +45,7 @@ from bot.services.panels.base import VPNAPIError
 from bot.services.panels.xui import XUIClient
 from bot.services.panels.remnawave import RemnawaveClient
 from bot.utils.key_generator import generate_link
+from bot.utils.referral_text import referral_days
 from bot.utils.telegram_webapp import get_telegram_id
 import config
 from database.connection import DB_PATH, get_db
@@ -74,6 +75,7 @@ from database.requests import (
     get_referral_stats,
     get_referral_friends,
     get_referral_earned_days,
+    get_referral_bonus_days,
     is_referral_enabled,
     get_referral_reward_type,
     get_all_tariffs,
@@ -216,19 +218,6 @@ CDN_TRAFFIC_LIMIT_GB = int(get_setting("cdn_traffic_limit_gb", "0") or "0")
 # Публичный порт, который клиенты видят в VLESS-ссылке, может отличаться от
 # реального порта xray на сервере (например, nginx stream проксирует 443→xray).
 PORT_OVERRIDES = getattr(config, "PORT_OVERRIDES", {})
-
-# Информационные строки в подписке — отображаются как комментарии в VPN-клиенте.
-# Каждая строка — отдельный #-комментарий. Переопределяется в config.py.
-SUBSCRIPTION_INFO_LINES = [
-    "#",
-    "# ❗ Не работает VPN? Жми кнопку - 🔁 обновить подписку.",
-    "# 🔥РФ сервисы РАБОТАЮТ с VPN",
-    "#",
-    "# 🎁 Приглашайте друзей",
-    "# +5 дней — после первого подключения друга",
-    "# +15 дней каждому — после первой оплаты друга",
-    "#",
-]
 
 # Переопределение имён inbound для серверов, где remark нельзя менять
 # через панель мастера (ноды 3x-ui синхронизируют remark обратно).
@@ -765,15 +754,10 @@ VALID_SUBSCRIPTION_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{20,128}$")
 # Брендинг можно переопределить в config.py; по умолчанию — текущие значения ArcVPN.
 PROFILE_TITLE = "ArcVPN"
 PROFILE_TITLE_BASE64 = base64.b64encode(PROFILE_TITLE.encode("utf-8")).decode("ascii")
-SUBSCRIPTION_ANNOUNCE = (
-    "❗Лимит ГБ тратиться только на Обход глушилок.❗\n"
-    "Не работает VPN? Жми кнопку —  🔁 Обновить подписку.\n\n"
-    "🎁 Приглашайте друзей: +5 дней — после первого подключения друга\n"
-    "+15 дней каждому — после первой оплаты друга"
+SUBSCRIPTION_TIPS = (
+    "Лимит ГБ расходуется только в режиме обхода.\n"
+    "Если VPN не работает, нажмите «Обновить подписку»."
 )
-SUBSCRIPTION_ANNOUNCE_BASE64 = base64.b64encode(
-    SUBSCRIPTION_ANNOUNCE.encode("utf-8")
-).decode("ascii")
 SUPPORT_URL = getattr(config, "SUPPORT_URL", "https://t.me/Turan11627")
 PROFILE_WEB_PAGE_URL = getattr(config, "PROFILE_WEB_PAGE_URL", "https://t.me/arcvpn1")
 
@@ -903,13 +887,32 @@ class ServerRecord:
         }
 
 
+def _subscription_announce_base64(key: Optional[ActiveKeyRecord] = None) -> str:
+    """The announcement and the purchase flow use the same live reward settings."""
+    try:
+        trial, purchase = get_referral_bonus_days()
+    except sqlite3.Error:
+        # Keep the subscription usable if the optional reward lookup fails.
+        trial, purchase = 0, 0
+    offers = []
+    if trial:
+        offers.append(f"За первое подключение друга вы получите +{referral_days(trial)}.")
+    if purchase:
+        subject = "его первую оплату" if trial else "первую оплату друга"
+        offers.append(f"За {subject} — по {referral_days(purchase)} каждому.")
+    text = SUBSCRIPTION_TIPS
+    if offers:
+        text += "\n\n🎁 " + "\n".join(offers)
+    return base64.b64encode(text.encode("utf-8")).decode("ascii")
+
+
 @dataclass(frozen=True)
 class PreparedSubscription:
     body: str
     content_type: str
     userinfo_header: str
     routing_link: Optional[str] = None
-    announce_base64: str = SUBSCRIPTION_ANNOUNCE_BASE64
+    announce_base64: str = field(default_factory=_subscription_announce_base64)
 
 
 @dataclass(frozen=True)
@@ -1315,8 +1318,10 @@ def _build_plain_text_subscription(
     link: str,
     routing_link: Optional[str],
     userinfo_header: str,
-    announce_base64: str = SUBSCRIPTION_ANNOUNCE_BASE64,
+    announce_base64: Optional[str] = None,
 ) -> str:
+    if announce_base64 is None:
+        announce_base64 = _subscription_announce_base64()
     lines = [
         f"#profile-title: base64:{PROFILE_TITLE_BASE64}",
         f"#announce: base64:{announce_base64}",
@@ -1326,18 +1331,14 @@ def _build_plain_text_subscription(
         f"#support-url: {_subscription_support_url()}",
         f"#profile-web-page-url: {PROFILE_WEB_PAGE_URL}",
     ]
-    # Информационный блок (как у конкурентов — подсказки для пользователей)
-    if SUBSCRIPTION_INFO_LINES:
-        lines.extend(SUBSCRIPTION_INFO_LINES)
+    # Reuse the exact header snapshot for clients that only show plain comments.
+    lines.append("#")
+    lines.extend(("# " + line).rstrip() for line in base64.b64decode(announce_base64).decode("utf-8").splitlines())
+    lines.append("#")
     if routing_link:
         lines.append(routing_link)
     lines.append(link)
     return "\n".join(lines) + "\n"
-
-
-def _subscription_announce_base64(key: ActiveKeyRecord) -> str:
-    """The usage bar carries the live LTE remainder; announce stays stable."""
-    return SUBSCRIPTION_ANNOUNCE_BASE64
 
 
 def _uses_dns_v2(key: ActiveKeyRecord) -> bool:
@@ -5308,6 +5309,7 @@ def api_referral():
         for f in friends_raw
     ]
     paid_invited = sum(1 for f in friends if f["has_paid"])
+    trial_bonus, purchase_bonus = get_referral_bonus_days()
 
     response = jsonify({
         "ok": True,
@@ -5318,8 +5320,8 @@ def api_referral():
         "balance_cents": int(get_user_balance(user_id) or 0),
         "reward_type": get_referral_reward_type(),
         "earned_days": int(get_referral_earned_days(user_id) or 0),
-        "trial_bonus_days": int(get_setting('referral_trial_bonus_days', '5') or 5),
-        "purchase_bonus_days": int(get_setting('referral_purchase_bonus_days', '15') or 15),
+        "trial_bonus_days": trial_bonus,
+        "purchase_bonus_days": purchase_bonus,
         "total_invited": total_invited,
         "paid_invited": paid_invited,
         "friends": friends,
@@ -9465,23 +9467,33 @@ def referral_invite(code: str):
 
     target = f"https://t.me/{username}?start=ref_{urllib.parse.quote(code, safe='')}"
     safe_target = html.escape(target, quote=True)
+    trial_bonus, purchase_bonus = get_referral_bonus_days()
+    benefits = ["Перейдите по приглашению и подключите VPN."]
+    if trial_bonus:
+        benefits.append(
+            f'За ваше первое подключение друг получит <b class="bonus">+{referral_days(trial_bonus)}</b>.'
+        )
+    if purchase_bonus:
+        benefits.append(
+            f'После вашей первой оплаты подписки вы оба получите <b class="bonus">по {referral_days(purchase_bonus)}</b>.'
+        )
     page = f"""<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#050a12"><title>Приглашение в ArcVPN</title>
 <style>
 *{{box-sizing:border-box}}html,body{{margin:0;min-height:100%;font-family:Inter,system-ui,-apple-system,sans-serif}}
 body{{min-height:100dvh;display:grid;place-items:center;padding:24px;color:#f5f9ff;background:#050a12;
-background-image:radial-gradient(55% 65% at 0 100%,#174b7355,transparent 72%),radial-gradient(50% 60% at 100% 0,#58b9ed38,transparent 74%)}}
-main{{width:min(100%,520px);padding:36px 28px;border:1px solid #b9ddf31a;border-radius:36px;background:#0a1320e8;
+background-image:radial-gradient(55% 65% at 0 100%,#22335455,transparent 72%),radial-gradient(50% 60% at 100% 0,#2e64ed38,transparent 74%)}}
+main{{width:min(100%,520px);padding:36px 28px;border:1px solid #bfcdf71a;border-radius:36px;background:#101727e8;
 box-shadow:0 30px 90px #0008;text-align:center}}.logo{{width:64px;height:64px;display:grid;place-items:center;margin:auto;
-border-radius:22px;background:linear-gradient(145deg,#bceaff,#65bff2);color:#06121d;font-weight:900;font-size:25px}}
+border-radius:22px;background:#2e64ed;color:#fff;font-weight:900;font-size:25px}}
 h1{{margin:24px 0 12px;font-size:clamp(30px,7vw,46px);line-height:1.05;letter-spacing:-.045em}}
-p{{margin:0 auto;color:#aebdca;font-size:16px;line-height:1.55}}.bonus{{color:#8ed5fa}}
+p{{margin:0 auto;color:#aebdca;font-size:16px;line-height:1.55}}.bonus{{color:#87aeff;white-space:nowrap}}
 a{{min-height:58px;display:flex;align-items:center;justify-content:center;margin-top:28px;border-radius:999px;
-color:#06121d;background:linear-gradient(135deg,#bceaff,#69c1f2);font-weight:800;text-decoration:none}}
-small{{display:block;margin-top:16px;color:#718296;line-height:1.45}}
+color:#fff;background:linear-gradient(165deg,#326cf3,#2357dc);font-weight:800;text-decoration:none}}
+small{{display:block;margin-top:16px;color:#969fb3;line-height:1.45}}
 </style></head><body><main><div class="logo">A</div><h1>ArcVPN уже ждёт</h1>
-<p>Перейдите по приглашению и подключите VPN. Пригласивший получит <b class="bonus">+5 дней</b>, а после первой покупки вы оба получите <b class="bonus">по 15 дней</b>.</p>
+<p>{' '.join(benefits)}</p>
 <a href="{safe_target}">Продолжить в Telegram</a><small>Ссылка откроет официального бота ArcVPN и сохранит приглашение.</small>
 </main></body></html>"""
     response = Response(page, mimetype="text/html")

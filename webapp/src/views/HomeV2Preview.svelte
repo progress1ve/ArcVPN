@@ -62,7 +62,7 @@
     <section class="quick-grid">
       <button class="quick referral">
         <span class="quick-icon"><Icon name="gift" size={22} /></span>
-        <b>Пригласи друга</b><small>Вам обоим по 15 дней</small>
+        <b>Пригласи друга</b><small>Вам обоим по 20 дней</small>
         <span class="quick-link">Подробнее <Icon name="chevron" size={15} /></span>
       </button>
       <button class="quick support">

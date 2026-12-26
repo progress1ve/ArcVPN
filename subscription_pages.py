@@ -27,7 +27,7 @@ def _import_shell(name: str) -> str:
       padding:calc(26px + env(safe-area-inset-top,0px)) max(18px,env(safe-area-inset-right,0px)) calc(26px + env(safe-area-inset-bottom,0px)) max(18px,env(safe-area-inset-left,0px))}
     body::before{content:'';position:absolute;inset:0 0 auto;z-index:-1;pointer-events:none;
       height:clamp(240px,45dvh,480px);
-      background:radial-gradient(ellipse min(70vw,580px) 95% at 50% -18%,#3868d9,#193979 30%,#0e1c3e 55%,transparent 100%)}
+      background:radial-gradient(ellipse min(70vw,580px) 95% at 50% -18%,#2e64ed,#193979 30%,#0e1c3e 55%,transparent 100%)}
     header{display:flex;align-items:center;gap:7px;letter-spacing:-.035em;font-weight:700;font-size:21px}
     main{width:min(100%,360px);margin-block:auto;padding-block:22px 52px;text-wrap:balance;overflow-wrap:anywhere}
     picture,img{display:block}
@@ -555,16 +555,16 @@ def render_user_agreement(
 <meta name="theme-color" content="#03070e"><title>Соглашение и конфиденциальность — {title}</title>
 <style>
 :root{{color-scheme:dark;font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#03070e;color:#f7f9fd;scroll-behavior:smooth}}
-*{{box-sizing:border-box}}body{{margin:0;background:radial-gradient(60% 24% at 85% 0,#16385c55,transparent 75%),#03070e}}
+*{{box-sizing:border-box}}body{{margin:0;background:radial-gradient(60% 24% at 85% 0,#22335455,transparent 75%),#03070e}}
 main{{width:min(100% - 32px,820px);margin:auto;padding:42px 0 88px}}.brand{{color:#f8fbff;font-size:18px;font-weight:800;text-decoration:none}}
-.meta{{margin:8px 0 28px;color:#8492a3;font-size:13px}}.hero{{padding:clamp(24px,6vw,48px);border:1px solid #a6dafa18;border-radius:30px;background:#08101ae8}}
+.meta{{margin:8px 0 28px;color:#8492a3;font-size:13px}}.hero{{padding:clamp(24px,6vw,48px);border:1px solid #bfcdf718;border-radius:30px;background:#08101ae8}}
 h1{{max-width:680px;margin:0;font-size:clamp(32px,7vw,54px);line-height:1.02;letter-spacing:-.05em}}.lede{{max-width:650px;margin:18px 0 0;color:#aebac8;line-height:1.65}}
-nav{{display:flex;flex-wrap:wrap;gap:8px;margin-top:28px}}nav a{{padding:10px 14px;border:1px solid #9ad9fa22;border-radius:999px;color:#b9def3;font-size:13px;text-decoration:none}}
+nav{{display:flex;flex-wrap:wrap;gap:8px;margin-top:28px}}nav a{{padding:10px 14px;border:1px solid #87aeff38;border-radius:999px;color:#c1d4ff;font-size:13px;text-decoration:none}}
 article{{margin-top:18px;padding:clamp(22px,5vw,42px);border:1px solid #ffffff0c;border-radius:28px;background:#080f18}}
 h2{{margin:0 0 8px;font-size:clamp(25px,5vw,36px);letter-spacing:-.035em}}h3{{margin:30px 0 9px;font-size:18px;line-height:1.3}}
-p,li{{color:#b5c0cc;font-size:14px;line-height:1.7}}ul{{padding-left:22px}}li+li{{margin-top:6px}}a{{color:#91d3f8}}.eyebrow{{margin:0 0 12px;color:#74c3ee;font-size:11px;font-weight:800;letter-spacing:.12em;text-transform:uppercase}}
-.note{{padding:15px 17px;border:1px solid #9edcff16;border-radius:15px;background:#101b29}}.details{{display:grid;grid-template-columns:max-content 1fr;gap:8px 16px;margin-top:18px}}.details dt{{color:#7f8d9d}}.details dd{{margin:0;color:#c7d0da;overflow-wrap:anywhere}}
-@media(max-width:520px){{main{{width:min(100% - 20px,820px);padding-top:18px}}.hero,article{{border-radius:22px}}.details{{grid-template-columns:1fr;gap:3px}}.details dd{{margin-bottom:10px}}}}
+p,li{{color:#b5c0cc;font-size:14px;line-height:1.7}}ul{{padding-left:22px}}li+li{{margin-top:6px}}a{{color:#87aeff}}.eyebrow{{margin:0 0 12px;color:#87aeff;font-size:11px;font-weight:800;letter-spacing:.12em;text-transform:uppercase}}
+.note{{padding:15px 17px;border:1px solid #87aeff22;border-radius:15px;background:#101b29}}.details{{display:grid;grid-template-columns:max-content 1fr;gap:8px 16px;margin-top:18px}}.details dt{{color:#7f8d9d}}.details dd{{margin:0;color:#c7d0da;overflow-wrap:anywhere}}
+@media(max-width:520px){{main{{width:min(100% - 20px,820px);padding-top:18px}}h1{{font-size:clamp(24px,10vw - 7px,32px);overflow-wrap:anywhere}}.hero,article{{border-radius:22px}}.details{{grid-template-columns:1fr;gap:3px}}.details dd{{margin-bottom:10px}}}}
 @media(prefers-reduced-motion:reduce){{:root{{scroll-behavior:auto}}}}
 </style></head><body><main><a class="brand" href="/">{title}</a><p class="meta">Редакция от {updated}</p>
 <header class="hero"><p class="eyebrow">Правила сервиса</p><h1>Пользовательское соглашение и конфиденциальность</h1>

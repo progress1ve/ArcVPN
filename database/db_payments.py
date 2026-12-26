@@ -49,6 +49,7 @@ __all__ = [
     'grant_referral_bonus_once',
     'get_referral_earned_days',
     'is_referral_enabled',
+    'get_referral_bonus_days',
     'get_referral_reward_type',
     'get_referral_conditions_text',
     'update_referral_setting',
@@ -1238,6 +1239,25 @@ def get_referral_earned_days(user_id: int) -> int:
         )
         row = cursor.fetchone()
         return int(row['d']) if row else 0
+
+
+def get_referral_bonus_days() -> tuple[int, int]:
+    """Read the connection and purchase rewards together for payouts and public copy."""
+    with get_db() as conn:
+        settings = dict(conn.execute("""
+            SELECT key, value FROM settings
+             WHERE key IN ('referral_enabled', 'referral_trial_bonus_days', 'referral_purchase_bonus_days')
+        """))
+    if settings.get("referral_enabled") != "1":
+        return 0, 0
+
+    def days(key: str, default: int) -> int:
+        try:
+            return max(0, int(settings.get(key, default)))
+        except (ValueError, TypeError):
+            return default
+
+    return days("referral_trial_bonus_days", 5), days("referral_purchase_bonus_days", 20)
 
 
 def is_referral_enabled() -> bool:

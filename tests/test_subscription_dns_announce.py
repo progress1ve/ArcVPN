@@ -10,6 +10,7 @@ from subscription_api import (
     _response_from_prepared,
     _subscription_announce_base64,
     PreparedSubscription,
+    referral_invite,
 )
 
 
@@ -18,17 +19,46 @@ def _key(telegram_id=42):
 
 
 def test_lte_announce_is_complete_and_explains_usage_bar():
-    with patch("subscription_api.get_user_entitlements", return_value={
-        "lte_quota_gb": 45,
-        "lte_remaining_bytes": int(44.2 * 1024**3),
-    }):
+    with patch("subscription_api.get_referral_bonus_days", return_value=(5, 20)):
         text = base64.b64decode(_subscription_announce_base64(_key())).decode("utf-8")
     assert text == (
-        "❗Лимит ГБ тратиться только на Обход глушилок.❗\n"
-        "Не работает VPN? Жми кнопку —  🔁 Обновить подписку.\n\n"
-        "🎁 Приглашайте друзей: +5 дней — после первого подключения друга\n"
-        "+15 дней каждому — после первой оплаты друга"
+        "Лимит ГБ расходуется только в режиме обхода.\n"
+        "Если VPN не работает, нажмите «Обновить подписку».\n\n"
+        "🎁 За первое подключение друга вы получите +5 дней.\n"
+        "За его первую оплату — по 20 дней каждому."
     )
+    assert len(text) <= 200
+
+
+def test_subscription_and_invite_follow_custom_rewards():
+    with patch("subscription_api.get_referral_bonus_days", return_value=(3, 21)), patch(
+        "subscription_api._get_bot_username", return_value="example_bot"
+    ):
+        encoded = _subscription_announce_base64(_key())
+        invite = referral_invite("demo").get_data(as_text=True)
+    assert "+3 дня" in invite and "по 21 день" in invite
+    body = _build_plain_text_subscription("example", None, "upload=0", encoded)
+    response = _response_from_prepared(
+        PreparedSubscription(body, "text/plain", "upload=0", announce_base64=encoded)
+    )
+    assert response.headers["announce"] == f"base64:{encoded}"
+    assert f"#announce: base64:{encoded}" in body
+    assert "# 🎁 За первое подключение друга вы получите +3 дня." in body
+    assert "# За его первую оплату — по 21 день каждому." in body
+
+
+def test_disabled_rewards_are_not_advertised():
+    with patch("subscription_api.get_referral_bonus_days", return_value=(0, 0)), patch(
+        "subscription_api._get_bot_username", return_value="example_bot"
+    ):
+        text = base64.b64decode(_subscription_announce_base64(_key())).decode("utf-8")
+        invite = referral_invite("demo").get_data(as_text=True)
+    assert "Обновить подписку" in text and "🎁" not in text
+    assert "получит" not in invite
+    with patch("subscription_api.get_referral_bonus_days", return_value=(0, 20)):
+        text = base64.b64decode(_subscription_announce_base64(_key())).decode("utf-8")
+    assert "За первую оплату друга — по 20 дней каждому." in text
+    assert "первое подключение" not in text
 
 
 def test_dns_v2_is_canary_gated_and_has_no_google_or_cloudflare():

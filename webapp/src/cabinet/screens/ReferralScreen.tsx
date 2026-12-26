@@ -87,7 +87,7 @@ export function ReferralScreen() {
       <h1>Приглашайте друзей</h1>
       <p>
         {trial > 0 && 'За первое подключение друга вы получите ' + dayLabel(trial) + '. '}
-        {bonus > 0 && 'После первой оплаты каждый получит ещё ' + dayLabel(bonus) + '.'}
+        {bonus > 0 && (trial ? 'За его первую оплату' : 'За первую оплату друга') + ' — по ' + dayLabel(bonus) + ' каждому.'}
       </p>
       <div className="arc-pair friend-stats">
         <div>

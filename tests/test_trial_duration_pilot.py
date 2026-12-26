@@ -638,18 +638,18 @@ def test_referral_dynamic_copy_pluralization_and_primary_cta():
     text_def, kb_def = referral_handler.build_referral_screen(
         "https://t.me/arcvpnnbot?start=ref_ABC12345",
         trial_bonus=5,
-        purchase_bonus=15,
+        purchase_bonus=20,
         total_invited=4,
         earned_days=21,
     )
     assert "+5 дней вам" in text_def
     assert "после первого подключения друга на устройстве" in text_def
-    assert "+15 дней вам и другу" in text_def
+    assert "+20 дней вам и другу" in text_def
     assert "после его первой оплаты подписки" in text_def
     assert "21 день" in text_def
 
     share_btn = kb_def.inline_keyboard[0][0]
-    assert share_btn.text == "🎁 Пригласить друга (+5 и +15 дн.)"
+    assert share_btn.text == "🎁 Пригласить друга (+5 и +20 дн.)"
     assert getattr(share_btn, "style", None) == "primary"
     assert share_btn.url.startswith("https://t.me/share/url?url=https%3A%2F%2Ft.me%2Farcvpnnbot%3Fstart%3Dref_ABC12345&text=")
     assert kb_def.inline_keyboard[1][0].callback_data == "start"

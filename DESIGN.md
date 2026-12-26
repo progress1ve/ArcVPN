@@ -1,6 +1,6 @@
 # Дизайн-система ArcVPN
 
-Визуальный эталон — действующий личный кабинет. Чёрный холст, графитовые поверхности, белый знак, заметное синее действие. Важнее всего, чтобы человек сразу видел состояние услуги и понимал следующий шаг.
+Визуальный эталон — действующий личный кабинет. Чёрный холст, графитовые поверхности, белый знак. Основной синий `#2E64ED`, градиент кнопки `165deg` от `#326CF3` до `#2357DC`. Эту палитру используют также сайт, админка, [обложки бота и иконки вкладок](docs/design/media.md). Для текста на тёмном фоне и выбранных состояний используйте [оттенки по роли](docs/design/arcvpn-style.md). Важнее всего, чтобы человек сразу видел состояние услуги и понимал следующий шаг.
 
 | Кабинет | Mini App | Шторка оплаты |
 | --- | --- | --- |
@@ -19,8 +19,8 @@
 | Telegram Mini App | Тот же кабинет, [инициализация](webapp/src/main.js), [адаптер Telegram](webapp/src/lib/telegram.js) | [Верхняя и нижняя безопасные зоны](docs/design/screens/mini.webp) |
 | Админка, React | [ArcAdminRoot](admin_webapp/src/arcvpn/ArcAdminRoot.tsx), [реестр](admin_webapp/src/pages/AdminPayments.tsx) | [Телефон](docs/design/screens/admin-mobile.webp), [десктоп](docs/design/screens/admin.webp) |
 | Публичный сайт, Svelte | [LandingPage](webapp/src/views/LandingPage.svelte), [сцена](webapp/src/components/LandingScene.svelte), [инструкция](webapp/src/components/LandingTour.svelte) | [Телефон](docs/design/screens/landing-mobile.webp), [десктоп](docs/design/screens/landing.webp) |
-| Telegram-бот | [Старт](bot/handlers/user/start.py), [шаблоны](bot/utils/message_editor.py) | [Девять баннеров](docs/design/screens/bot.webp) |
+| Telegram-бот | [Старт](bot/handlers/user/start.py), [шаблоны](bot/utils/message_editor.py), [генератор графики](scripts/render_arc_brand.py) | [Девять баннеров](docs/design/screens/bot.webp), [аватар](bot/assets/arc-bot-avatar-v5.png), [Bot Info](bot/assets/arc-welcome-v2.png) |
 
-Эталоны лендинга сняты в Chrome на опубликованной версии d8ab705d. Остальные экраны сняты на версии 84d099e2 с тестовыми данными, без пользовательских сессий. Снимки Mini App используют эмуляцию Telegram. Коллаж бота собран из новых PNG. Цены, даты, имена и статистика в примерах иллюстративны. Источник данных — соответствующий API.
+Снимки интерфейсов показывают композицию на тестовых данных. Для Mini App использована эмуляция Telegram. Коллаж бота собран из девяти PNG в порядке, указанном в [разделе о графике](docs/design/media.md). Цены, даты, имена, статистику и [размеры бонусов](docs/design/interfaces.md#приглашения-в-кабинете-и-боте) берите из соответствующего API.
 
 [Задание на раннюю версию лендинга](docs/design/arcvpn-landing-page-prompt.md) хранит историю. Стили старых экранов Svelte и файлы сборки не задают правила для React-кабинета.

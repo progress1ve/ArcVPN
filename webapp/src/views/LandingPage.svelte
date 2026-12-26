@@ -80,6 +80,14 @@
   let qrOpen = false
   let qrPending = false
 
+  function moveLight(event) {
+    if (reducedMotion || event.pointerType !== 'mouse') return
+    const button = event.currentTarget
+    const bounds = button.getBoundingClientRect()
+    button.style.setProperty('--light-x', (event.clientX - bounds.left) + 'px')
+    button.style.setProperty('--light-y', (event.clientY - bounds.top) + 'px')
+  }
+
   async function showLoginCode() {
     if (!matchMedia('(hover:hover) and (min-width:961px)').matches) return
     moreOpen = false
@@ -321,7 +329,7 @@
 </script>
 
 <svelte:head>
-  <meta name="theme-color" content="#1356ce" />
+  <meta name="theme-color" content="#2e64ed" />
   <meta property="og:title" content="ArcVPN — VPN для телефона и компьютера" />
   <meta property="og:description" content="VPN для iPhone, Android, Windows и Linux. Подключение через Happ и INCY, тарифы и поддержка ArcVPN." />
 </svelte:head>
@@ -385,11 +393,12 @@
       <div class="sky" aria-hidden="true"></div>
       <div class="wrap intro" bind:clientHeight={introHeight}>
         <div class="actions">
-          <a class="primary" href="/app" on:click={() => track('landing_cabinet_click',{place:'hero'})}>
+          <a class="primary" href="/app" on:pointerenter={moveLight} on:pointermove={moveLight}
+            on:click={() => track('landing_cabinet_click',{place:'hero'})}>
             <span>Без карты</span> Первый день бесплатно <ArcIcon name="arrow" size={16} />
           </a>
-          <h1 id="headline">VPN для телефона<br />и компьютера</h1>
-          <p>Одна подписка на все устройства.</p>
+          <h1 id="headline">Один VPN для смартфона,<br /> планшета и&nbsp;компьютера</h1>
+          <p>Все устройства в одной подписке.</p>
           <a class="terms quiet" href="#tariffs">
             {#if best}От {price(best.monthly_rub)} в месяц при оплате за {term(best.period_months)}
             {:else}Посмотреть тарифы{/if}
@@ -799,10 +808,25 @@
   .intro { padding-top:112px; padding-bottom:56px; }
   h1 { font-size:48px; font-weight:520; letter-spacing:-.032em; line-height:1.1; color:white; }
   .actions .primary {
+    position:relative; isolation:isolate;
     display:inline-flex; align-items:center; gap:7px; font-size:16px; line-height:24px; letter-spacing:-.02em;
     font-weight:600; color:white; margin-bottom:12px; border-radius:100px; padding:4px 11px 4px 4px;
     border:1px solid #ffffff24;
     transition:border-color .3s,transform .28s var(--spring);
+  }
+  @media (hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference) {
+    .actions .primary::before {
+      content:''; position:absolute; inset:0; z-index:-1; pointer-events:none; border-radius:inherit;
+      background:radial-gradient(ellipse 122px 36px at var(--light-x,50%) var(--light-y,50%), #ffffff30, #ffffff10 52%, transparent);
+      opacity:0; transition:opacity .28s ease;
+    }
+    .actions .primary:hover::before { opacity:1; }
+    .brand:is(:hover,:focus-visible) img { animation:fold-mark .58s cubic-bezier(.36,.03,.19,1); }
+  }
+  @keyframes fold-mark {
+    0%,100% { transform:perspective(100px) rotateY(0) rotate(0) scale(1); }
+    34% { transform:perspective(100px) rotateY(51deg) rotate(-8deg) scale(.9); }
+    69% { transform:perspective(100px) rotateY(-12deg) rotate(3deg) scale(1.035); }
   }
   .actions .primary span {
     display:inline-flex; align-items:center; height:29px; padding-inline:9.5px;
@@ -973,7 +997,8 @@
     .links [aria-current] { color:var(--link); }
     .intro { padding-top:88px; padding-bottom:40px; }
     .landing :global(h2) { font-size:28px; }
-    h1 { font-size:clamp(30px,9.3vw,36px); }
+    h1 { font-size:clamp(26px,8.5vw,36px); }
+    h1 br { display:none; }
     .actions .primary { margin-bottom:16px; padding:5px 10px 5px 5px; }
     .actions .primary span { padding-inline:9px; }
     .actions p,.terms { font-size:16px; }

@@ -25,7 +25,7 @@ from database.requests import (
     find_order_by_order_id, complete_order, is_order_already_paid,
     get_vpn_key_by_id, extend_vpn_key, get_setting,
     get_yookassa_credentials,
-    is_referral_enabled, get_referral_reward_type, get_active_referral_levels,
+    get_referral_bonus_days, get_referral_reward_type, get_active_referral_levels,
     get_user_referrer, get_user_referral_coefficient, get_user_balance,
     add_to_balance, deduct_from_balance, add_days_to_first_active_key,
     update_referral_stat, get_user_by_id, update_order_fulfillment,
@@ -1242,27 +1242,21 @@ async def process_referral_reward(
 
     Начисляет +N дней рефереру И +N дней самому другу, ОДИН раз на друга
     (идемпотентно через grant_referral_bonus_once). Размер — настройка
-    referral_purchase_bonus_days (по умолчанию 5). Старое начисление 50₽ на
+    referral_purchase_bonus_days (по умолчанию 20). Старое начисление 50₽ на
     баланс убрано.
 
     Args:
         payer_id: внутренний ID друга, совершившего покупку.
         остальные параметры оставлены для обратной совместимости вызовов.
     """
-    if not is_referral_enabled():
-        return
+    from database.requests import grant_referral_bonus_once
 
-    from database.requests import get_user_referrer, grant_referral_bonus_once, get_setting
+    _, bonus_days = get_referral_bonus_days()
+    if bonus_days <= 0:
+        return
 
     referrer_id = get_user_referrer(payer_id)
     if not referrer_id:
-        return
-
-    try:
-        bonus_days = int(get_setting('referral_purchase_bonus_days', '15'))
-    except (TypeError, ValueError):
-        bonus_days = 15
-    if bonus_days <= 0:
         return
 
     # Один раз на друга: дальше идём только при первом срабатывании.
@@ -1280,20 +1274,14 @@ async def process_referral_trial_reward(referee_internal_id: int) -> None:
 
     Один раз на друга. Размер — настройка referral_trial_bonus_days (по умолч. 5).
     """
-    if not is_referral_enabled():
-        return
+    from database.requests import grant_referral_bonus_once
 
-    from database.requests import get_user_referrer, grant_referral_bonus_once, get_setting
+    bonus_days, _ = get_referral_bonus_days()
+    if bonus_days <= 0:
+        return
 
     referrer_id = get_user_referrer(referee_internal_id)
     if not referrer_id:
-        return
-
-    try:
-        bonus_days = int(get_setting('referral_trial_bonus_days', '5'))
-    except (TypeError, ValueError):
-        bonus_days = 5
-    if bonus_days <= 0:
         return
 
     if not grant_referral_bonus_once(referrer_id, referee_internal_id, 'trial', bonus_days):

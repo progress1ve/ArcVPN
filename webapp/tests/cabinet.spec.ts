@@ -107,6 +107,7 @@ test('На боковой панели круг остаётся в центре
 
 for (const [width, height] of [
   [360, 800],
+  [390, 844],
   [768, 1024],
   [1280, 900],
   [1600, 1000],
@@ -200,6 +201,7 @@ for (const [width, height] of [
     await button(page, 'Назад').click()
     await tab(page, 'Друзья').click()
     await expect(page.locator('.art-phone img').first()).toBeVisible()
+    await expect(page.locator('.arc-friends > p').first()).toContainText('20 дней')
     await snap(page, 'friends')
     await button(page, 'Для Telegram').click()
     await expect(page.locator('.arc-link')).toContainText('t.me')

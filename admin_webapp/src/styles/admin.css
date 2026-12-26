@@ -19,7 +19,6 @@ html.dark body, html.light body, html .font-sans, html .font-display {
 }
 
 :root {
-  --arc-action: linear-gradient(165deg, rgb(var(--color-accent-500)), rgb(var(--color-accent-600)));
   --panel-canvas: #000;
   --panel-stat-icon: #5b8cff;
   --panel-nav-border: #343438;

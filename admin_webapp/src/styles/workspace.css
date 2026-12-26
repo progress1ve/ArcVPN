@@ -14,7 +14,6 @@
   --panel-card: #161619;
   --panel-line: rgb(191 205 247 / 9%);
   --panel-main: #f7f9ff;
-  --arc-action: linear-gradient(165deg,#326cf3,#2357dc);
 }
 .dark body { background:var(--panel-canvas); }
 .admin-workspace {

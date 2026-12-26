@@ -28,7 +28,7 @@ def _add_column(conn: sqlite3.Connection, table: str, column_def: str) -> None:
 
 
 # Текущая версия схемы БД
-LATEST_VERSION = 84
+LATEST_VERSION = 85
 
 
 def get_current_version() -> int:
@@ -2746,6 +2746,15 @@ def migration_84(conn):
     )""")
 
 
+def migration_85(conn: sqlite3.Connection) -> None:
+    """Raise the standard first-purchase reward, preserving overrides and past grants."""
+    conn.execute("""
+        INSERT INTO settings (key, value) VALUES ('referral_purchase_bonus_days', '20')
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value
+        WHERE settings.value = '15'
+    """)
+
+
 MIGRATIONS = {
     1: migration_1,
     2: migration_2,
@@ -2831,6 +2840,7 @@ MIGRATIONS = {
     82: migration_82,
     83: migration_83,
     84: migration_84,
+    85: migration_85,
 }
 
 

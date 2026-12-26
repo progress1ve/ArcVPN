@@ -40,8 +40,8 @@ export const money = (value: number) => new Intl.NumberFormat('ru-RU', { style: 
 export const stamp = (value: string) => value ? new Date(value.includes('T') ? value : value.replace(' ', 'T') + 'Z').toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' }) : '—';
 export const labels: Record<string, string> = { new: 'Покупка', renew: 'Продление', upgrade: 'Смена тарифа', addon_device: 'Устройства', addon_lte: 'Трафик', addon_combined: 'Устройства и трафик', accrual: 'Начисление', adjustment: 'Корректировка', refund: 'Возврат', reversal: 'Отмена', payout: 'Ручная выплата' };
 const sections = [
-  { title: 'Аналитика', gradient: 'linear-gradient(135deg, #34d399, #3b82f6)', items: [['statistics', 'Статистика', ChartBarIcon], ['purchases', 'Покупки', CreditCardIcon], ['payouts', 'Выплаты', WalletIcon]] },
-  { title: 'Маркетинг', gradient: 'linear-gradient(135deg, #93c5fd, #3b82f6)', items: [['links', 'Реферальные ссылки', MegaphoneIcon], ['network', 'Реферальная сеть', ShareIcon]] },
+  { title: 'Аналитика', gradient: 'var(--arc-action)', items: [['statistics', 'Статистика', ChartBarIcon], ['purchases', 'Покупки', CreditCardIcon], ['payouts', 'Выплаты', WalletIcon]] },
+  { title: 'Маркетинг', gradient: 'var(--arc-action)', items: [['links', 'Реферальные ссылки', MegaphoneIcon], ['network', 'Реферальная сеть', ShareIcon]] },
 ] as const;
 const screenNames: Record<Screen, string> = { home: 'Партнёрская панель', statistics: 'Статистика', purchases: 'Покупки', clients: 'Клиенты', payouts: 'Выплаты', links: 'Реферальные ссылки', network: 'Реферальная сеть' };
 const messages: Record<string, string> = { invalid_credentials: 'Неверный логин или пароль либо доступ отозван.', login_rate_limited: 'Слишком много попыток. Повторите через 15 минут.', unauthorized: 'Сессия завершилась. Войдите снова.' };
@@ -126,8 +126,8 @@ function PartnerPanel() {
   function go(next: Screen) { navigate(next === 'home' ? '/' : '/' + next); }
   function change(selected: Filters) {setFilters(selected);void load(selected,1);}
   return <div className="relative min-h-dvh text-dark-100">
-    <RenderBackground config={{...DEFAULT_ANIMATION_CONFIG,blur:32,opacity:0.8}} />
-    <div aria-hidden="true" className="pointer-events-none fixed inset-0 -z-10 md:hidden" style={{zIndex:-1,background:'radial-gradient(ellipse at 50% 0%, rgba(60,80,120,.32), transparent 60%), #0b101a'}} />
+    <RenderBackground config={{...DEFAULT_ANIMATION_CONFIG,blur:32,opacity:0.8,settings:{firstColor:'#2e64ed',secondColor:'#87aeff',thirdColor:'#5b8cff'}}} />
+    <div aria-hidden="true" className="pointer-events-none fixed inset-0 -z-10 md:hidden" style={{zIndex:-1,background:'radial-gradient(ellipse at 50% 0%, rgba(46,100,237,.18), transparent 60%), #0b101a'}} />
     <ShellHeader className="sticky inset-x-0 top-0 z-50 border-b border-dark-800/50 bg-dark-950/95">
       <a href="#/" onClick={e=>{e.preventDefault();go('home');}} className="flex items-center gap-2.5 justify-self-start" aria-label="ArcVPN — главная"><ArcVpnLogo className="h-7 w-7 text-white" /><span className="text-base font-semibold">ArcVPN</span></a>
       <span className="hidden text-xs text-dark-500 sm:block">Партнёрский кабинет</span>

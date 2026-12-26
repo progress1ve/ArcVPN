@@ -20,10 +20,11 @@ from database.requests import (
     get_user_internal_id,
     ensure_user_referral_code,
     get_active_referral_levels,
-    get_setting,
+    get_referral_bonus_days,
 )
 from bot.keyboards.user import referral_menu_kb
 from bot.utils.text import safe_edit_or_send, escape_html
+from bot.utils.referral_text import referral_days as _plural_days
 
 logger = logging.getLogger(__name__)
 
@@ -44,21 +45,6 @@ DEFAULT_CONDITIONS_DAYS = (
     "вы получаете бонусные дни, а после его первой оплаты подписки бонус начисляется и вам, и другу. "
     "Дни автоматически добавляются к текущему сроку подписки."
 )
-
-
-def _plural_days(value: int) -> str:
-    value = max(0, int(value))
-    last_two = value % 100
-    last = value % 10
-    if 11 <= last_two <= 14:
-        word = "дней"
-    elif last == 1:
-        word = "день"
-    elif 2 <= last <= 4:
-        word = "дня"
-    else:
-        word = "дней"
-    return f"{value} {word}"
 
 
 def build_referral_screen(
@@ -155,15 +141,7 @@ async def show_referral_system(callback: CallbackQuery):
     # Подсчитываем общее количество приглашенных
     total_invited = sum(s['count'] for s in stats) if stats else 0
 
-    # Размеры бонусов (динамические настройки)
-    try:
-        trial_bonus = int(get_setting('referral_trial_bonus_days', '5'))
-    except (TypeError, ValueError):
-        trial_bonus = 5
-    try:
-        purchase_bonus = int(get_setting('referral_purchase_bonus_days', '15'))
-    except (TypeError, ValueError):
-        purchase_bonus = 15
+    trial_bonus, purchase_bonus = get_referral_bonus_days()
 
     text, markup = build_referral_screen(
         referral_link,
@@ -173,7 +151,7 @@ async def show_referral_system(callback: CallbackQuery):
         earned_days=earned_days,
     )
     
-    cover = Path(__file__).resolve().parents[2] / "assets" / "arc-referral-v4.png"
+    cover = Path(__file__).resolve().parents[2] / "assets" / "arc-referral-v5.png"
     await safe_edit_or_send(callback.message,
         text,
         reply_markup=markup,

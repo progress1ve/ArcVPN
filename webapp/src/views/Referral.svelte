@@ -12,7 +12,7 @@
   $: enabled = d.enabled
   $: friends = d.friends ?? []
   $: earnedDays = d.earned_days ?? 0
-  $: purchaseBonus = d.purchase_bonus_days ?? 15
+  $: purchaseBonus = d.purchase_bonus_days ?? 20
   $: entryBonus = d.trial_bonus_days ?? 5
 
   $: STEPS = [

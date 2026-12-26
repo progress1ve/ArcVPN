@@ -109,7 +109,7 @@ const MOCK = {
     reward_type: 'days',
     earned_days: 30,
     trial_bonus_days: 5,
-    purchase_bonus_days: 15,
+    purchase_bonus_days: 20,
     total_invited: 4,
     paid_invited: 2,
     friends: [

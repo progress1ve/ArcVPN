@@ -28,7 +28,7 @@ def test_help_command_and_callback_use_latest_cover_and_keep_buttons(monkeypatch
     msg = _message()
     asyncio.run(start.cmd_help(msg, AsyncMock()))
     sent = msg.answer_photo.await_args.kwargs
-    assert sent["photo"].path.name == "arc-help-v2.png"
+    assert sent["photo"].path.name == "arc-help-v3.png"
     assert sent["photo"].path.is_file()
     assert sent["caption"] == caption
     buttons = sent["reply_markup"].inline_keyboard
@@ -45,9 +45,9 @@ def test_help_command_and_callback_use_latest_cover_and_keep_buttons(monkeypatch
 
 
 @pytest.mark.parametrize("key, filename", [
-    ("main_page_text", "arc-cabinet-v9.png"),
-    ("tariff_select_text", "arc-tariffs-v2.png"),
-    ("payment_select_text", "arc-payment-v4.png"),
+    ("main_page_text", "arc-cabinet-v10.png"),
+    ("tariff_select_text", "arc-tariffs-v3.png"),
+    ("payment_select_text", "arc-payment-v5.png"),
 ])
 def test_legacy_template_previews(key, filename):
     msg = _message()
