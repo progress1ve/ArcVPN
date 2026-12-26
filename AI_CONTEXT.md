@@ -2176,3 +2176,7 @@ The owner selected the M3T 98daeed RU-Direct routing rules for all working JSON 
 
 - От подтверждённой активации триала отсчитываются три 48-часовых окна: через 3 суток 10%, через 7 суток 15%, через 13 суток 20%. Это один сценарий для Telegram-триалистов до первой коммерческой оплаты. Промосообщение отправляется один раз на окно с учётом настроек уведомлений. Дедлайн показывается по Москве.
 - Цена применяется ко всему первому заказу любого действующего коммерческого тарифа и срока, включая конструктор. Действующий доступ продлевается на купленный срок. Выбранные условия и сумма проверяются до платежа. Действующие заказы и старые назначенные офферы сохраняются, A/B отключены.
+
+## ArcVPN admin workspace · 2026-12-26
+
+The React admin uses the effective permissions from /api/admin/access. The API independently enforces permissions. Configured admins and the acting Telegram account are protected in role management. The trial switch affects new bot activations. The dashboard uses Moscow calendar days for weekly sales and links to the matching payment filter. Paid users use the shared active_paid_subscriber_ids selection. Retention groups customers by first purchase month and shows their current paid, free or inactive access. Inventory traffic periods use UTC. Operator replies include the last message revision. The catalog editor posts visible profiles with a revision and preserves hidden rows. Old static chunks remain available across releases.
