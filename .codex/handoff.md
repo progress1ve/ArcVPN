@@ -1,6 +1,10 @@
+## Лендинг · 26.12.2026
+
+На pl-control опубликован 467b1948. Владелец выбрал «Дымку» из ArcVPN-Satin.html. Шесть медальонов в LandingScene.svelte, общая волна шапки и первого экрана в LandingPage.svelte. Проверки и снимки в .codex/stages/current.md. Обе службы active, перезапуск не требовался.
+
 ## Дизайн-система, обложки и вкладки · 26.12.2026
 
-Релиз 29fe850b на pl-control. Все девять активных обложек в стиле v9, круглая иконка вкладки на /, /app и /admin. Затронута только служба бота. Для UI начать с DESIGN.md и связанного чек-листа. Три концепции первого экрана доступны локально в C:/Users/babay/.codex/worktrees/arcvpn-cabinet-qa-20261220/admin-theme-dec/Arc-Blue/ArcVPN-Blue.html. До выбора владельца не внедрять их на сайте. Проверки в .codex/stages/current.md.
+Релиз 29fe850b на pl-control. Все девять активных обложек в стиле v9, круглая иконка вкладки на /, /app и /admin. Затронута только служба бота. Для UI начать с DESIGN.md и связанного чек-листа. Три концепции первого экрана доступны локально в C:/Users/babay/.codex/worktrees/arcvpn-cabinet-qa-20261220/admin-theme-dec/Arc-Blue/ArcVPN-Blue.html. Этап закрыт в 394bfcc2.
 
 ## Бот и платежи · 26.12.2026
 
