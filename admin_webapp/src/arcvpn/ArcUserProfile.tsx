@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react';
-import { resolveAdminBackTarget } from '@/components/admin/AdminBackButton';
-import { Link, useLocation, useNavigate, useParams } from 'react-router';
-import { useQuery } from '@tanstack/react-query';
+import { usePermissionStore } from '@/store/permissions';
+import { backTo, resolveAdminBackTarget } from '@/components/admin/AdminBackButton';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { SectionHeading } from '@/components/admin/SectionHeading';
 import { getJson } from './api';
 import { MethodMark } from './MethodMark';
@@ -17,6 +17,16 @@ import {
 } from './profileFormat';
 
 type Row = Record<string, any>;
+const tabKeys = [
+  'summary',
+  'payments',
+  'traffic',
+  'devices',
+  'referrals',
+  'answers',
+  'support',
+  'history',
+];
 const tabs = [
   'Сводка',
   'Покупки',
@@ -108,13 +118,27 @@ export default function ArcUserProfile() {
   const location = useLocation();
   const backTarget = resolveAdminBackTarget(location.state, '/admin/users');
   const { id } = useParams();
-  const [tab, setTab] = useState('Сводка');
-  const [period, setPeriod] = useState(7);
-  const [paymentCursor, setPaymentCursor] = useState(0);
-  useEffect(() => {
-    setPaymentCursor(0);
-    setTab('Сводка');
-  }, [id]);
+  const manage = usePermissionStore((state) => state.hasPermission('subscriptions:manage'));
+  const tickets = usePermissionStore((state) => state.hasPermission('tickets:read'));
+  const client = useQueryClient();
+  const [params, setParams] = useSearchParams();
+  const target = tabs[tabKeys.indexOf(params.get('tab') ?? '')];
+  const tab = !target || (target === 'Поддержка' && !tickets) ? 'Сводка' : target;
+  const period = [1, 7, 30].find((days) => days === Number(params.get('period'))) ?? 7;
+  const cursor = Number(params.get('cursor'));
+  const paymentCursor =
+    tab === 'Покупки' && Number.isInteger(cursor) && cursor >= 0 && cursor < 2_147_483_647
+      ? cursor
+      : 0;
+  function show(next: string, extra: Record<string, string> = {}) {
+    const key = tabKeys[tabs.indexOf(next)];
+    setParams(key === 'summary' ? {} : { tab: key, ...extra }, {
+      replace: true,
+      state: location.state,
+    });
+  }
+  const setPaymentCursor = (start: number) => show('Покупки', { cursor: String(start) });
+  const setPeriod = (days: number) => show('Трафик', { period: String(days) });
   const query = useQuery({
     queryKey: ['arc-user-profile', id, paymentCursor],
     queryFn: () => getJson(`/api/admin/users/${id}/profile?payment_cursor=${paymentCursor}`),
@@ -139,7 +163,13 @@ export default function ArcUserProfile() {
         (Number(id) > 0 ? `Пользователь ${id}` : 'Клиент сайта')
       }
       description={`${headerUser?.username ? `@${headerUser.username} · ` : ''}${Number(id) > 0 ? `Telegram ID ${id}` : `Клиент сайта · ID ${headerUser?.id ?? id}`}`}
-      backLabel={backTarget.startsWith('/admin/payments') ? 'Вернуться к платежам' : 'Вернуться к пользователям'}
+      backLabel={
+        backTarget.startsWith('/admin/payments')
+          ? 'Вернуться к платежам'
+          : backTarget.startsWith('/admin/tickets')
+            ? 'Вернуться к обращениям'
+            : 'Вернуться к пользователям'
+      }
       onBack={() => navigate(backTarget)}
     />
   );
@@ -152,7 +182,7 @@ export default function ArcUserProfile() {
         </p>
       </main>
     );
-  if (query.isError || !query.data)
+  if (!query.data)
     return (
       <main className="min-w-0 space-y-5 pb-12">
         {heading}
@@ -172,9 +202,9 @@ export default function ArcUserProfile() {
     payments: Row[] = data.payments || [],
     devices: Row[] = data.devices || [];
   const current = subscriptions.find((sub) => sub.active) || subscriptions[0];
-  const active = Boolean(current?.active);
+  const active = Boolean(current?.active && !current.panel_disabled_at && !user.blocked);
   const replies: Row[] = data.lifecycle_answers || [];
-  const support: Row[] | null = data.support;
+  const support: Row[] | null = tickets ? (data.support ?? null) : null;
   const total = summary.purchase_totals;
   const spent =
     [
@@ -184,20 +214,40 @@ export default function ArcUserProfile() {
     ]
       .filter(Boolean)
       .join(' + ') || rubles(0);
-  const onTab = (next: string) => setTab(next);
+  const onTab = (next: string) => show(next);
+  async function refreshProfile() {
+    await Promise.all(
+      ['admin-users', 'admin-users-stats', 'arc-subscription-editor', 'arc-user-profile'].map(
+        (key) =>
+          client.invalidateQueries({
+            queryKey: key.startsWith('arc-') ? [key, id] : [key],
+            refetchType: 'none',
+          }),
+      ),
+    );
+    return !(await query.refetch()).isError;
+  }
   const deviceCount = devices.filter((device) => device.active).length;
   const mainBytes =
     subscriptions.length && subscriptions.every((sub) => sub.traffic_used != null)
       ? subscriptions.reduce((sum, sub) => sum + Number(sub.traffic_used), 0)
       : null;
-  const subscriptionStatus = current?.panel_disabled_at
-    ? 'Доступ отключён'
-    : current?.is_friend ? 'Друг'
-    : active
-      ? 'Подписка действует'
-      : current
-        ? 'Подписка истекла'
-        : 'Подписки нет';
+  const deviceLimitReached = user.device_limit > 0 && deviceCount >= user.device_limit;
+  const lteLimitReached =
+    user.lte_quota_gb > 0 && user.lte_used_bytes >= user.lte_quota_gb * 1024 ** 3;
+  const subscriptionStatus = user.blocked
+    ? 'Аккаунт заблокирован'
+    : current?.panel_disabled_at
+      ? 'Доступ отключён'
+      : active
+        ? current.is_friend
+          ? 'Друг'
+          : current.is_trial
+            ? 'Пробный доступ'
+            : 'Подписка действует'
+        : current
+          ? 'Подписка истекла'
+          : 'Подписки нет';
   const onlineStatus =
     presence.online === null
       ? 'Онлайн неизвестен'
@@ -207,6 +257,14 @@ export default function ArcUserProfile() {
   return (
     <main className="ops-profile min-w-0 space-y-5 pb-12">
       {heading}
+      {query.isError && (
+        <p role="alert" className="text-sm text-warning-400">
+          Данные могли устареть.{' '}
+          <button className={button} onClick={() => query.refetch()}>
+            Повторить загрузку
+          </button>
+        </p>
+      )}
       <section className={panel} aria-label="Главное о пользователе">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-dark-700 pb-4">
           <h2 className="text-base font-semibold text-dark-50">Подписка</h2>
@@ -218,7 +276,9 @@ export default function ArcUserProfile() {
         </div>
         <dl className="mt-2 grid grid-cols-2 gap-x-6 gap-y-1 lg:grid-cols-[1.3fr_1fr_1fr]">
           <Fact label="Тариф" className="col-span-2 lg:col-span-1">
-            {current?.is_friend ? 'Друг' : current?.plan_name || current?.tariff_name || 'Подписки нет'}
+            {current?.is_friend
+              ? 'Друг'
+              : current?.plan_name || current?.tariff_name || 'Подписки нет'}
             {current && (
               <small className="mt-2 block text-sm font-normal text-dark-300">
                 Устройств {deviceCount} из {user.device_limit} · {user.lte_quota_gb} ГБ LTE
@@ -232,27 +292,61 @@ export default function ArcUserProfile() {
             <DateValue value={current?.expires_at} />
           </Fact>
         </dl>
-        {id && <ArcSubscriptionEditor key={id} id={id} devices={user.device_limit}
-          quota={Number(user.lte_base_quota_gb ?? user.lte_quota_gb)}
-          subscription={{ id: current?.id ?? 0, expiresAt: current?.expires_at ?? '', disabled: !!current?.panel_disabled_at }}
-          onSaved={async () => !(await query.refetch()).isError} />}
+        {(deviceLimitReached || lteLimitReached || current?.panel_disabled_at || user.blocked) && (
+          <div
+            className="mt-2 flex flex-wrap items-center gap-2 text-sm text-warning-400"
+            aria-label="Ограничения"
+          >
+            {user.blocked && <span>Доступ заблокирован на уровне аккаунта.</span>}
+            {current?.panel_disabled_at && (
+              <span>Подписка отключена {adminDate(current.panel_disabled_at)} МСК.</span>
+            )}
+            {deviceLimitReached && (
+              <button className={button} onClick={() => onTab('Устройства')}>
+                Все места заняты · {deviceCount} из {user.device_limit} →
+              </button>
+            )}
+            {lteLimitReached && (
+              <button className={button} onClick={() => onTab('Трафик')}>
+                Лимит LTE исчерпан →
+              </button>
+            )}
+          </div>
+        )}
+        {manage && id && !user.blocked && !query.isError && (
+          <ArcSubscriptionEditor
+            key={id}
+            id={id}
+            devices={user.device_limit}
+            tariffId={current?.tariff_id ?? null}
+            quota={Number(user.lte_base_quota_gb ?? user.lte_quota_gb)}
+            subscription={{
+              id: current?.id ?? 0,
+              expiresAt: current?.expires_at ?? '',
+              disabled: !!current?.panel_disabled_at,
+            }}
+            onSaved={refreshProfile}
+          />
+        )}
       </section>
       <nav aria-label="Разделы карточки" className="flex flex-wrap gap-2">
-        {tabs.map((item) => (
-          <button
-            key={item}
-            className={`${button} ${tab === item ? 'border-accent-500 bg-dark-800 text-accent-300' : 'bg-dark-900 text-dark-300'}`}
-            aria-pressed={tab === item}
-            onClick={() => onTab(item)}
-          >
-            {item}
-            {item === 'Ответы' && replies.length > 0
-              ? ` · ${replies.length}`
-              : item === 'Поддержка' && support?.length
-                ? ` · ${support.length}`
-                : ''}
-          </button>
-        ))}
+        {tabs
+          .filter((item) => item !== 'Поддержка' || tickets)
+          .map((item) => (
+            <button
+              key={item}
+              className={`${button} ${tab === item ? 'border-accent-500 bg-dark-800 text-accent-300' : 'bg-dark-900 text-dark-300'}`}
+              aria-pressed={tab === item}
+              onClick={() => onTab(item)}
+            >
+              {item}
+              {item === 'Ответы' && replies.length > 0
+                ? ` · ${replies.length}`
+                : item === 'Поддержка' && support?.length
+                  ? ` · ${support.length}`
+                  : ''}
+            </button>
+          ))}
       </nav>
       <section key={tab} className={tab === 'Сводка' ? 'space-y-4' : panel} aria-label={tab}>
         {tab === 'Сводка' && (
@@ -324,21 +418,23 @@ export default function ArcUserProfile() {
                         ? 'Писал в поддержку'
                         : 'Обращений нет',
                   ],
-                ].map(([target, label]) => (
-                  <button
-                    className="flex w-full min-w-0 flex-wrap items-center justify-between gap-2 border-b border-dark-700 py-4 text-left text-sm last:border-b-0 hover:text-accent-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-400"
-                    key={target}
-                    onClick={() => onTab(target)}
-                  >
-                    <b className="text-dark-100">{target}</b>
-                    <span className="text-dark-300">
-                      {label}{' '}
-                      <span className="ml-2 text-accent-300" aria-hidden="true">
-                        →
+                ]
+                  .filter(([target]) => target !== 'Поддержка' || tickets)
+                  .map(([target, label]) => (
+                    <button
+                      className="flex w-full min-w-0 flex-wrap items-center justify-between gap-2 border-b border-dark-700 py-4 text-left text-sm last:border-b-0 hover:text-accent-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-400"
+                      key={target}
+                      onClick={() => onTab(target)}
+                    >
+                      <b className="text-dark-100">{target}</b>
+                      <span className="text-dark-300">
+                        {label}{' '}
+                        <span className="ml-2 text-accent-300" aria-hidden="true">
+                          →
+                        </span>
                       </span>
-                    </span>
-                  </button>
-                ))}
+                    </button>
+                  ))}
               </section>
             </div>
             <details className="rounded-lg border border-dark-700 bg-dark-900 p-4 text-sm text-dark-300">
@@ -406,8 +502,7 @@ export default function ArcUserProfile() {
                       {payment.tariff_name || 'Покупка'}
                     </h3>
                     <p className="mt-1 text-xs text-dark-400">
-                      {adminDate(payment.paid_at)} ·{' '}
-                      <MethodMark method={payment.payment_type} />
+                      {adminDate(payment.paid_at)} · <MethodMark method={payment.payment_type} />
                     </p>
                   </div>
                   <div className="sm:text-right">
@@ -427,22 +522,24 @@ export default function ArcUserProfile() {
                 </article>
               ))}
             </div>
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                className={button}
-                disabled={!paymentCursor || query.isFetching}
-                onClick={() => setPaymentCursor(Math.max(0, paymentCursor - 100))}
-              >
-                Назад
-              </button>
-              <button
-                className={button}
-                disabled={data.payments_page?.next_cursor == null || query.isFetching}
-                onClick={() => setPaymentCursor(data.payments_page.next_cursor)}
-              >
-                Далее
-              </button>
-            </div>
+            {(paymentCursor > 0 || data.payments_page?.next_cursor != null) && (
+              <div className="mt-4 flex justify-end gap-2">
+                <button
+                  className={button}
+                  disabled={!paymentCursor || query.isFetching}
+                  onClick={() => setPaymentCursor(Math.max(0, paymentCursor - 100))}
+                >
+                  Назад
+                </button>
+                <button
+                  className={button}
+                  disabled={data.payments_page?.next_cursor == null || query.isFetching}
+                  onClick={() => setPaymentCursor(data.payments_page.next_cursor)}
+                >
+                  Далее
+                </button>
+              </div>
+            )}
           </>
         )}
         {tab === 'Трафик' && (
@@ -471,18 +568,19 @@ export default function ArcUserProfile() {
             )}
             {traffic.data &&
               (() => {
-                const row = traffic.data.items.find(
+                const row = traffic.data.items?.find(
                   (item: Row) => Number(item.telegram_id) === Number(id),
                 );
+                if (!row) return <Empty>За выбранный период нет данных о трафике.</Empty>;
                 return (
                   <>
                     <p className="mt-2 text-xs text-dark-400">
                       {traffic.data.start_date} — {traffic.data.end_date}, включительно, дни UTC
                     </p>
                     <dl className="mt-3 grid sm:grid-cols-3">
-                      <Fact label="Обычные ноды">{gigabytes(row?.main_bytes ?? 0)}</Fact>
-                      <Fact label="LTE-ноды">{gigabytes(row?.lte_bytes ?? 0)}</Fact>
-                      <Fact label="Всего за период">{gigabytes(row?.total_bytes ?? 0)}</Fact>
+                      <Fact label="Обычные ноды">{gigabytes(row.main_bytes ?? null)}</Fact>
+                      <Fact label="LTE-ноды">{gigabytes(row.lte_bytes ?? null)}</Fact>
+                      <Fact label="Всего за период">{gigabytes(row.total_bytes ?? null)}</Fact>
                     </dl>
                   </>
                 );
@@ -494,6 +592,17 @@ export default function ArcUserProfile() {
             <h2 className="text-lg font-semibold text-dark-100">
               Устройства · {devices.filter((d) => d.active).length} / {user.device_limit}
             </h2>
+            {deviceLimitReached && (
+              <p className="mt-2 text-sm text-warning-400">
+                Лимит устройств достигнут. Для нового подключения нужно освободить место в кабинете
+                или увеличить лимит.
+              </p>
+            )}
+            {devices.filter((device) => !device.active).length >= 50 && (
+              <p className="mt-2 text-sm text-dark-400">
+                Показаны все активные и 50 последних отключённых устройств.
+              </p>
+            )}
             {!devices.length && <Empty>Устройства ещё не зарегистрированы.</Empty>}
             {devices.map((device) => (
               <article className="mt-4 border-t border-dark-700 pt-4" key={device.id}>
@@ -512,6 +621,7 @@ export default function ArcUserProfile() {
                 <p className="mt-2 text-xs text-dark-400">
                   Добавлено: {adminDate(device.imported_at)} · Последнее обновление:{' '}
                   {adminDate(device.last_seen_at)}
+                  {device.revoked_at && <> · Отключено {adminDate(device.revoked_at)}</>}
                 </p>
               </article>
             ))}
@@ -530,6 +640,7 @@ export default function ArcUserProfile() {
                 key={friend.telegram_id}
                 className="mt-4 flex flex-wrap justify-between gap-2 border-t border-dark-700 pt-4"
                 to={`/admin/users/${friend.telegram_id}`}
+                {...backTo(location)}
               >
                 <span className="text-accent-400">
                   {friend.first_name || friend.username || `ID ${friend.telegram_id}`}
@@ -577,6 +688,7 @@ export default function ArcUserProfile() {
                   className="mt-4 block rounded-lg border border-dark-700 p-4 hover:border-accent-400"
                   key={thread.id}
                   to={`/admin/tickets/${thread.id}`}
+                  {...backTo(location)}
                 >
                   <b className="text-accent-400">Открыть переписку →</b>
                   <p className="mt-2 text-sm text-dark-300">

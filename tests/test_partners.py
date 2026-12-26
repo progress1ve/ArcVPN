@@ -28,6 +28,8 @@ def partner_db(tmp_path, monkeypatch):
                 (3,'three','Three','refthree',1),(4,'four','Four','reffour',NULL);
             INSERT INTO ad_campaigns VALUES(1,'Campaign 1','campone',1),(2,'Campaign 2','camptwo',1);
             INSERT INTO user_campaign_attribution(user_id,campaign_id) VALUES(3,1);
+            ALTER TABLE users ADD COLUMN telegram_id INTEGER;
+            UPDATE users SET telegram_id = 700000 + id;
         """)
         db.migrate(conn)
     p = db.create_partner("One", "partner1", "test-partner-password-1", "owner")
@@ -307,6 +309,10 @@ def test_no_cross_partner_records_or_sensitive_customer_fields(partner_db, clien
     for forbidden in ("user_id","username","telegram_id","password","provider-1","order-1","uuid","sub_id"):
         assert forbidden not in encoded
     assert result["stats"]["paying_clients"] == 1
+    internal = db.report(p,"arcvpnnbot",{},admin=True)
+    assert internal["clients"][0]["telegram_id"] == 700001
+    assert internal["purchases"][0]["telegram_id"] == 700001
+    assert internal["journal"][0]["telegram_id"] == 700001
     client.post("/api/partners/login",json={"login":"partner1","password":"test-partner-password-1"},
                 base_url="https://partners.arccnet.space",headers={"Origin":"https://partners.arccnet.space"})
     response = client.get("/api/partners/cabinet?partner_id=" + str(q),base_url="https://partners.arccnet.space")

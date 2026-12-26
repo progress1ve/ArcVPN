@@ -20,8 +20,12 @@ html.dark body, html.light body, html .font-sans, html .font-display {
 
 :root {
   --arc-action: linear-gradient(165deg, rgb(var(--color-accent-500)), rgb(var(--color-accent-600)));
-  --arc-halo: radial-gradient(ellipse at 50% 0%, rgba(var(--color-accent-500), .48),
-    rgba(var(--color-accent-500), .14) 46%, transparent 76%);
+  --panel-canvas: #000;
+  --panel-stat-icon: #5b8cff;
+  --panel-nav-border: #343438;
+  --panel-nav-icon: #eef0f6;
+  --panel-nav-active: #70a2ff;
+  --panel-nav-highlight: #223354;
   --bento-radius: 20px;
 }
 
@@ -37,7 +41,7 @@ html.dark body, html.light body, html .font-sans, html .font-display {
 }
 
 .dark .min-h-viewport[data-mobile-nav] {
-  background: var(--arc-halo) center -200px / max(820px, 85vw) 580px no-repeat;
+  background: var(--panel-canvas);
 }
 
 .dark .min-h-viewport[data-mobile-nav] > header {
@@ -62,12 +66,11 @@ html.dark body, html.light body, html .font-sans, html .font-display {
 
 .admin-navigation {
   display: flex;
-  padding: 5px;
+  padding: 4px;
   border-radius: 999px;
   border: 1px solid var(--panel-line);
   background: var(--panel-card);
   justify-self: center;
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 5%);
 }
 
 .admin-navigation a {
@@ -81,8 +84,8 @@ html.dark body, html.light body, html .font-sans, html .font-display {
 .admin-navigation a svg { width: 19px; height: 19px; }
 .admin-nav-highlight { background: var(--panel-icon); }
 .dark .admin-nav-highlight {
-  background: linear-gradient(150deg,#414754,#2c303b);
-  box-shadow: inset 0 1px 1px #ffffff32, inset 0 -1px 1px #cddfff14, 0 3px 8px #0002;
+  background: var(--panel-nav-highlight);
+  box-shadow: none;
 }
 
 .admin-hub {
@@ -113,7 +116,6 @@ html.dark body, html.light body, html .font-sans, html .font-display {
   gap: 9px;
   background: var(--panel-card);
   border-radius: var(--panel-radius);
-  box-shadow: inset 0 0 0 1px var(--panel-line);
   padding: 18px 20px;
 }
 .admin-metric dt, .admin-metric dd {
@@ -166,7 +168,6 @@ html.dark body, html.light body, html .font-sans, html .font-display {
   line-height: 1.38;
   transition: background .18s;
 }
-.admin-links a + a { border-top: 1px solid var(--panel-line); }
 .admin-links a:focus-visible { outline-offset: -3px; }
 .admin-glyph {
   display: grid;
@@ -203,7 +204,7 @@ html.dark body, html.light body, html .font-sans, html .font-display {
 .admin-workspace :is(button,a).h-10.w-10,
 .admin-workspace button[aria-label="Обновить список"] {
   border-radius: 50%;
-  border-color: var(--panel-line);
+  border-color: transparent;
   min-width: 42px;
   min-height: 42px;
   display: grid;
@@ -254,9 +255,6 @@ html.dark body, html.light body, html .font-sans, html .font-display {
 }
 @media (max-width: 440px) {
   .admin-hub h1 { font-size: clamp(21px, 6.7vw, 26px); }
-  .admin-metric:nth-child(n+3) dt svg { display: none; }
-  .admin-metric:nth-child(n+3) { justify-content: flex-start; }
-  .admin-metric:nth-child(n+3) dd { align-items: flex-start; flex-direction: column; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .admin-section { animation: admin-enter .38s cubic-bezier(.2,.8,.25,1) both; }
@@ -284,7 +282,7 @@ h1, h2 { letter-spacing: -.035em; }
 }
 
 .dark .admin-entry {
-  background: var(--arc-halo) top center / clamp(650px, 86vw, 1550px) min(74svh, 720px) no-repeat;
+  background: var(--panel-canvas);
 }
 
 .admin-login {
@@ -316,13 +314,14 @@ h1, h2 { letter-spacing: -.035em; }
   width: 100%;
   height: 54px;
   border-radius: 17px;
-  border: 1px solid rgba(var(--color-dark-700), .65);
+  border: 1px solid transparent;
   background: rgb(var(--color-dark-800));
   padding: 0 18px;
   font-size: 16px;
   transition: border-color .2s, box-shadow .2s;
 }
 
+.dark .admin-login input { background: var(--panel-card); }
 .admin-login input:focus {
   outline: none;
   border-color: rgb(var(--color-accent-400));
@@ -365,7 +364,6 @@ h1, h2 { letter-spacing: -.035em; }
   border-radius: 999px;
   background: var(--panel-card);
   color: var(--panel-main);
-  box-shadow: inset 0 0 0 1px var(--panel-line);
   font-size: 14px;
   font-weight: 560;
 }
@@ -413,15 +411,10 @@ h1, h2 { letter-spacing: -.035em; }
   .admin-workspace button.admin-filter { padding-inline: 13px; }
 }
 
-.admin-user-stats .admin-stat-card > div:nth-child(2) > div:first-child {
-  background: var(--panel-icon);
-  color: var(--panel-main);
-}
 .admin-user-stats .admin-stat-card .truncate { color: var(--panel-main); }
 @media (max-width: 600px) {
   .admin-user-stats .admin-stat-card { padding: 13px 10px; border-radius: 17px; }
   .admin-user-stats .admin-stat-card > div:first-child { min-height: 30px; align-items: flex-start; }
-  .admin-user-stats .admin-stat-card > div:nth-child(2) > div:first-child { display: none; }
 }
 
 /* Admin subscription term editor */

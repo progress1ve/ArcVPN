@@ -443,7 +443,8 @@ def report(partner_id, bot_username, filters, admin=False):
             FROM partner_ledger l WHERE """ + purchase_where + " GROUP BY day ORDER BY day", purchase_params)]
         clients = []
         names = {row["id"]: row["name"] for row in sources}
-        for row in conn.execute("""SELECT c.public_id AS client,c.source_id,c.bound_at,c.rate_bps,
+        profile_id = "(SELECT u.telegram_id FROM users u WHERE u.id=c.user_id) AS telegram_id,"
+        for row in conn.execute("SELECT " + (profile_id if admin else "") + """c.public_id AS client,c.source_id,c.bound_at,c.rate_bps,
                 (SELECT COUNT(*) FROM partner_ledger l WHERE l.user_id=c.user_id AND l.partner_id=c.partner_id
                     AND l.kind='accrual') AS purchases
             FROM partner_clients c WHERE """ + client_where + " ORDER BY c.bound_at DESC,c.user_id DESC LIMIT 501 OFFSET ?",
@@ -454,7 +455,7 @@ def report(partner_id, bot_username, filters, admin=False):
         fields = """l.id,l.kind,l.amount_cents,l.source_id,l.rate_bps,l.purchase_cents,l.purchase_kind,l.purchase_at,
             l.related_id,l.occurred_at,l.method,l.note,l.created_at,c.public_id AS client"""
         if admin:
-            fields += ",l.payment_id,c.user_id"
+            fields += "," + profile_id + "l.payment_id,c.user_id"
         join = " FROM partner_ledger l LEFT JOIN partner_clients c ON c.user_id=l.user_id AND c.partner_id=l.partner_id WHERE "
         purchases = [dict(row) for row in conn.execute("SELECT " + fields + join + purchase_where +
                     " ORDER BY l.purchase_at DESC,l.id DESC LIMIT 501 OFFSET ?", [*purchase_params, offset])]

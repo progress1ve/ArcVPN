@@ -443,7 +443,7 @@ export default function ArcNodeDetail() {
     <div className="space-y-6 p-4 pb-24 md:p-7">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <Link to="/admin/remnawave?tab=nodes" className="inline-flex items-center gap-2 rounded-xl border border-dark-700 px-3 py-2 text-sm text-accent-300 hover:bg-dark-800">
+          <Link to="/admin/remnawave?tab=nodes" className="ops-return">
             <BackIcon className="h-4 w-4" /> К списку нод
           </Link>
           <h1 className="mt-2 text-3xl font-semibold text-dark-100">

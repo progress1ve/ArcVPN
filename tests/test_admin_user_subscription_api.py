@@ -322,6 +322,12 @@ def test_editor_plan_limits_preserve_subscription_link_and_expiry(client, subscr
 
     monkeypatch.setattr(api, "push_key_to_panel", push)
     before = subscription_db.execute("SELECT expires_at,sub_id FROM vpn_keys").fetchone()
+    stale = client.patch("/api/admin/users/700001/subscription", json={
+        "action": "set_plan_limits", "device_limit": 5, "lte_quota_gb": 0,
+        "expected_limits": {"key_id": 10, "device_limit": 7, "lte_quota_gb": 0, "tariff_id": None},
+    })
+    assert stale.status_code == 409
+    assert subscription_db.execute("SELECT device_limit FROM users").fetchone()[0] is None
     response = client.patch("/api/admin/users/700001/subscription", json={
         "action": "set_plan_limits", "tariff_id": 2, "device_limit": 5, "lte_quota_gb": 0,
     })

@@ -133,11 +133,22 @@ def get_support_thread(thread_id: int) -> Optional[Dict[str, Any]]:
         return dict(row) if row else None
 
 
-def add_admin_support_message(thread_id: int, admin_telegram_id: int, body: str) -> Optional[Dict[str, Any]]:
-    if not get_support_thread(thread_id):
-        return None
+def add_admin_support_message(
+    thread_id: int, admin_telegram_id: int, body: str, *, revision: Optional[int] = None,
+) -> Optional[Dict[str, Any]]:
     with get_db() as conn:
         conn.execute("BEGIN IMMEDIATE")
+        # A dashboard reply is valid only for the turn the manager actually saw.
+        # Check under the same write lock as the insert so two operators cannot both win.
+        thread = conn.execute("SELECT status FROM support_threads WHERE id=?", (thread_id,)).fetchone()
+        if not thread:
+            return None
+        if revision is not None:
+            latest = conn.execute(
+                "SELECT COALESCE(MAX(id),0) FROM support_messages WHERE thread_id=?", (thread_id,),
+            ).fetchone()[0]
+            if thread["status"] == "closed" or latest != revision:
+                return None
         cur = conn.execute(
             "INSERT INTO support_messages(thread_id, sender, sender_telegram_id, body) VALUES (?, 'admin', ?, ?)",
             (thread_id, admin_telegram_id, body),

@@ -1,3 +1,6 @@
+import { adminFetch } from '@/arcvpn/adminFetch';
+import { adminUtcDate } from './profileFormat';
+
 type Json = Record<string, any>;
 const GB = 1024 ** 3;
 let overviewCache: Promise<Json> | null = null;
@@ -5,6 +8,10 @@ let overviewCachedAt = 0;
 const OVERVIEW_CACHE_MS = 10_000;
 const detailCache = new Map<number, Promise<Json>>();
 let referralNetworkCache: Promise<Json> | null = null;
+let referralNetworkCachedAt = 0;
+export function resetReferralNetwork() {
+  referralNetworkCache = null;
+}
 
 const mockOverview: Json = {
   generated_at: new Date().toISOString(),
@@ -316,7 +323,7 @@ const mockDetail = (telegramId: number): Json => ({
 });
 
 export async function getJson(path: string, init?: RequestInit): Promise<Json> {
-  const response = await fetch(path, {
+  const response = await adminFetch(path, {
     ...init,
     credentials: 'include',
     cache: 'no-store',
@@ -324,7 +331,8 @@ export async function getJson(path: string, init?: RequestInit): Promise<Json> {
   });
   if (!response.ok) {
     const body = await response.json().catch(() => null);
-    const data = body && { error: body.error, term_saved: body.term_saved, expires_at: body.expires_at };
+    const data = body && { error: body.error, term_saved: body.term_saved, expires_at: body.expires_at,
+      key_id: Number.isSafeInteger(body.key_id) && body.key_id > 0 ? body.key_id : undefined };
     throw Object.assign(new Error(`ArcVPN API ${response.status}`), { data });
   }
   return response.json();
@@ -372,7 +380,8 @@ export async function getUsers(params: Record<string, unknown> = {}): Promise<Js
         return String(b.created_at).localeCompare(String(a.created_at));
       });
     return {
-      users,
+      users: users.slice(Number(params.offset || 0), Number(params.offset || 0) + Number(params.limit || 20)),
+      presence_source: 'remnawave',
       total: users.length,
       cursor: Number(params.offset || 0),
       limit: Number(params.limit || 20),
@@ -384,8 +393,7 @@ export async function getUsers(params: Record<string, unknown> = {}): Promise<Js
   });
   if (params.totals) query.set('totals', '1');
   if (params.search) query.set('q', String(params.search));
-  if (String(params.status || '').startsWith('dormant_') || params.status === 'never_online') query.set('sort', 'oldest_activity');
-  if (['friend', 'trial', 'active', 'inactive', 'online', 'dormant_7', 'dormant_30', 'dormant_90', 'never_online'].includes(String(params.status || ''))) {
+  if (['friend', 'trial', 'paid', 'active', 'inactive', 'online', 'expiring', 'expired', 'no_subscription', 'blocked', 'dormant_7', 'dormant_30', 'dormant_90', 'never_online'].includes(String(params.status || ''))) {
     query.set('status', String(params.status));
   }
   const sortMap: Record<string, string> = {
@@ -393,11 +401,12 @@ export async function getUsers(params: Record<string, unknown> = {}): Promise<Js
     total_spent: 'top',
     subscription_end_date: 'expiry',
     last_activity: 'online',
+    oldest_activity: 'oldest_activity',
     traffic: 'main_usage',
     main_traffic: 'main_usage',
     lte_traffic: 'lte_usage',
   };
-  if (!query.has('sort')) query.set('sort', sortMap[String(params.sort_by || '')] || 'new');
+  query.set('sort', sortMap[String(params.sort_by || '')] || 'new');
   return getJson(`/api/admin/users?${query}`);
 }
 export function getUser(telegramId: number): Promise<Json> {
@@ -415,7 +424,8 @@ export const getSupportThreads = (): Promise<Json> =>
   import.meta.env.DEV ? Promise.resolve(mockSupport) : getJson('/api/admin/support/threads');
 
 export function getReferralNetwork(): Promise<Json> {
-  if (!referralNetworkCache) {
+  if (!referralNetworkCache || Date.now() - referralNetworkCachedAt >= 60_000) {
+    referralNetworkCachedAt = Date.now();
     const demoUsers = mockUsers.map((user, index) => ({
       id: index + 1,
       tg_id: user.telegram_id,
@@ -475,6 +485,10 @@ export function getReferralNetwork(): Promise<Json> {
           ),
         })
       : getJson('/api/admin/referral-network');
+    const pending = referralNetworkCache;
+    pending.catch(() => {
+      if (referralNetworkCache === pending) resetReferralNetwork();
+    });
   }
   return referralNetworkCache;
 }
@@ -521,7 +535,9 @@ export function userListItem(row: Json): Json {
     created_at: row.created_at,
     last_activity: row.last_online_at || null,
     has_subscription: Boolean(row.expires_at),
-    subscription_status: row.account_friend ? 'friend' : isTrial ? 'trial' : active ? 'active' : 'expired',
+    subscription_status: !active
+      ? (row.disabled_at ? 'disabled' : 'expired')
+      : row.account_friend ? 'friend' : isTrial ? 'trial' : 'active',
     friend_subscription_id: row.friend_subscription_id ?? null,
     subscription_is_trial: isTrial,
     subscription_end_date: row.expires_at || null,
@@ -532,7 +548,7 @@ export function userListItem(row: Json): Json {
     device_limit: row.device_limit ?? null,
     days_remaining:
       active && row.expires_at
-        ? Math.max(0, Math.ceil((new Date(row.expires_at).getTime() - Date.now()) / 86400000))
+        ? Math.max(0, Math.ceil(((adminUtcDate(row.expires_at)?.getTime() ?? 0) - Date.now()) / 86400000))
         : 0,
     promo_group_id: null,
     promo_group_name: null,
@@ -567,12 +583,13 @@ export function dashboardStats(data: Json): Json {
   }));
   const active = Number(data.subscriptions?.active || 0);
   const trial = Number(data.subscriptions?.trial || 0);
-  const total = Number(data.subscriptions?.total || active);
+  const total = Number(data.subscriptions?.total ?? active);
   const today = Number(data.business?.payments?.day?.revenue_rub || 0);
   const month = Number(
     data.financials?.month_rub ?? 0,
   );
-  const lifetime = Number(data.financials?.lifetime_rub || 0);
+  const lifetime = Number(data.financials?.lifetime_rub ?? 0);
+  const subscriptionsRub = data.financials?.subscriptions_rub;
   return {
     online_users: data.remnawave?.healthy === true && Array.isArray(data.remnawave?.online_users)
       ? data.remnawave.online_users.length : null,
@@ -591,31 +608,31 @@ export function dashboardStats(data: Json): Json {
       friends: Number(data.subscriptions?.friends ?? 0),
       paid: Number(data.subscriptions?.paid ?? Math.max(0, active - trial - Number(data.subscriptions?.friends ?? 0))),
       first_paid_today: Number(data.subscriptions?.first_paid_today ?? 0),
-      expired: Number(data.subscriptions?.expired || Math.max(0, total - active)),
+      expired: Number(data.subscriptions?.expired ?? Math.max(0, total - active)),
       purchased_today: Number(data.business?.payments?.day?.orders || 0),
       purchased_week: Number(data.business?.payments?.week?.orders || 0),
       purchased_month: Number(data.business?.payments?.month?.orders || 0),
     },
     financial: {
-      income_today_kopeks: today * 100,
+      income_today_kopeks: Math.round(today * 100),
       income_today_rubles: today,
-      income_month_kopeks: month * 100,
+      income_month_kopeks: Math.round(month * 100),
       income_month_rubles: month,
-      income_total_kopeks: lifetime * 100,
+      income_total_kopeks: Math.round(lifetime * 100),
       income_total_rubles: lifetime,
-      subscription_income_kopeks: lifetime * 100,
-      subscription_income_rubles: lifetime,
+      subscription_income_kopeks: subscriptionsRub == null ? null : Math.round(subscriptionsRub * 100),
+      subscription_income_rubles: subscriptionsRub ?? null,
     },
     servers: {
       total_servers: nodes.length,
       available_servers: nodes.filter((n: Json) => n.is_connected).length,
       servers_with_connections: nodes.filter((n: Json) => n.users_online > 0).length,
-      total_revenue_kopeks: lifetime * 100,
-      total_revenue_rubles: lifetime,
+      total_revenue_kopeks: null,
+      total_revenue_rubles: null,
     },
     revenue_chart: (data.business?.revenue_series || []).map((item: Json) => ({
       date: item.day,
-      amount_kopeks: Number(item.revenue_rub || 0) * 100,
+      amount_kopeks: Math.round(Number(item.revenue_rub ?? 0) * 100),
       amount_rubles: Number(item.revenue_rub || 0),
     })),
   };
@@ -733,7 +750,7 @@ export async function referralUsers(telegramId: number): Promise<Json> {
   return { users, total: users.length, offset: 0, limit: 100 };
 }
 
-export const getMarketing = async (): Promise<Json> => {
+export const getMarketing = async (tab: 'links' | 'promocodes', signal?: AbortSignal): Promise<Json> => {
   if (import.meta.env.DEV) {
     return {
       campaigns: [
@@ -764,11 +781,7 @@ export const getMarketing = async (): Promise<Json> => {
       ],
     };
   }
-  const [campaigns, promocodes] = await Promise.all([
-    getJson('/api/admin/campaigns'),
-    getJson('/api/admin/promocodes'),
-  ]);
-  return { campaigns: campaigns.campaigns || [], promocodes: promocodes.promocodes || [] };
+  return getJson(tab === 'links' ? '/api/admin/campaigns' : '/api/admin/promocodes', { signal });
 };
 
 export const createMarketingCampaign = (payload: Json): Promise<Json> =>
@@ -854,7 +867,7 @@ export async function usersStats(): Promise<Json> {
     total_balance_kopeks: 0,
     total_balance_rubles: 0,
     avg_balance_kopeks: 0,
-    active_today: Number(overview.remnawave?.online_users?.length || 0),
+    active_today: overview.remnawave?.healthy ? overview.remnawave.online_users?.length ?? null : null,
     active_week: 0,
     active_month: 0,
   };

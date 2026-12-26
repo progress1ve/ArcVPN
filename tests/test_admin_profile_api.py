@@ -1,3 +1,4 @@
+import pytest
 import subscription_api as api
 from test_admin_user_detail_api import client, detail_db  # noqa: F401
 
@@ -65,7 +66,8 @@ def test_profile_support_permissions_and_customer_isolation(client, detail_db, m
     data=client.get('/api/admin/users/700001/profile').get_json()
     assert [row['id'] for row in data['support']]==[1]
     assert data['support'][0]['user_messages']==1
-    monkeypatch.setattr(api,'_admin_authorized',lambda permission=None:permission=='overview.read')
+    monkeypatch.setattr(api, '_admin_access_context', lambda: {'actor_id': 'qa', 'role': 'finance'})
+    monkeypatch.setattr(api, '_append_admin_audit_best_effort', lambda *args, **kwargs: pytest.fail('false access denial'))
     assert client.get('/api/admin/users/700001/profile').get_json()['support'] is None
     monkeypatch.setattr(api,'_admin_authorized',lambda permission=None:False)
     assert client.get('/api/admin/users/700001/profile').status_code==403

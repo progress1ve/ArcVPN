@@ -2,16 +2,10 @@ import ArcFleetOverview from './ArcFleetOverview';
 import { nodeInventoryHost } from '../lib/nodeAddress';
 import { useState, useMemo } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
-import ArcNodePreflight from './ArcNodePreflight';
 import ArcBalancers from './ArcBalancers';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
-import {
-  adminRemnawaveApi,
-  type NodeInfo,
-  type NodeRealtimeStats,
-  type AutoSyncStatus,
-} from '../api/adminRemnawave';
+import { adminRemnawaveApi, type NodeInfo, type NodeRealtimeStats } from '../api/adminRemnawave';
 import { usePlatform } from '../platform/hooks/usePlatform';
 import { formatUptime } from '../utils/format';
 import { getFlagEmoji } from '../utils/subscriptionHelpers';
@@ -27,25 +21,14 @@ import {
   MemoryIcon,
   StatUptimeIcon,
   UsersIcon,
-  SyncIcon,
-  RefreshIcon,
-  PlayIcon,
-  StopIcon,
-  ArrowPathIcon,
   RemnawaveIcon,
   XrayIcon,
   DownloadIcon,
   UploadIcon,
   BackIcon,
   ChevronRightIcon,
-  GeoCheckIcon,
-  RadarIcon,
 } from '../components/icons';
-import { GeoCheckModal } from '../components/admin/remnawave/GeoCheckModal';
-import { buildReachabilityLink } from '../components/admin/reachability/deepLink';
-import { useReachabilityAvailable } from '../components/admin/reachability/useReachabilityStatus';
 import { usePermissionStore } from '../store/permissions';
-import { supportsGeoCheck } from '../utils/nodeVersion';
 import { Skeleton, SkeletonGroup } from '../components/ui/skeleton';
 import { getJson } from '@/arcvpn/api';
 
@@ -121,26 +104,11 @@ interface NodeCardProps {
   providerName?: string;
   isCdnOrigin?: boolean;
   realtime?: NodeRealtimeStats;
-  onAction: (uuid: string, action: 'enable' | 'disable' | 'restart') => void;
-  isLoading?: boolean;
 }
 
-function NodeCard({ node, registryState, providerName, isCdnOrigin, realtime, onAction, isLoading }: NodeCardProps) {
+function NodeCard({ node, registryState, providerName, isCdnOrigin, realtime }: NodeCardProps) {
   const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
-  const [geoCheckOpen, setGeoCheckOpen] = useState(false);
-
-  // GeoCheck умеет только узел 3.3.0+; на старом узле кнопку не показываем,
-  // чтобы админ не упирался в ошибку панели.
-  const canGeoCheck = supportsGeoCheck(node.versions);
-  // Ярлык в BSCHEKER: только с правом запуска и при включённой интеграции.
-  // Оба хука вызываются безусловно — правило хуков, объединяем результат после.
-  const navigate = useNavigate();
-  const canRunReachability = usePermissionStore((s) => s.hasPermission('reachability:run'));
-  const canManageNodes = usePermissionStore((s) => s.hasPermission('remnawave:write'));
-  const reachabilityAvailable = useReachabilityAvailable();
-  const canReach = canRunReachability && reachabilityAvailable;
-
   const isUp = node.is_connected && node.is_node_online && !node.is_disabled;
   const dotColor = node.is_disabled ? 'bg-dark-500' : isUp ? 'bg-success-400' : 'bg-error-400';
   const statusText = node.is_disabled
@@ -168,6 +136,10 @@ function NodeCard({ node, registryState, providerName, isCdnOrigin, realtime, on
   // Provider name: realtime metrics first, fall back to the node's own provider.
   const providerLabel = providerName || node.provider_name;
   const providerFavicon = providerFaviconUrl(node.provider_favicon);
+  const stateTag =
+    registryState && /^(retired|returned|pending|provisioning)/i.test(registryState)
+      ? registryState
+      : null;
 
   // Per-node traffic breakdown (merged from the former Traffic tab) — shown in
   // an accordion that toggles when the card is clicked.
@@ -196,102 +168,69 @@ function NodeCard({ node, registryState, providerName, isCdnOrigin, realtime, on
         onClick={hasBreakdown ? () => setExpanded((v) => !v) : undefined}
       >
         {/* Identity + actions */}
-        <div className={`flex items-center justify-between gap-3 ${isCdnOrigin ? 'max-sm:flex-col max-sm:items-start' : ''}`}>
-          <div className="flex min-w-0 max-w-full items-center gap-2">
+        <div className="ops-node-heading">
+          <div className="ops-node-identity">
             <span
               className={`h-2 w-2 shrink-0 rounded-full ${dotColor} ${isUp ? 'animate-pulse' : ''}`}
               title={statusText}
             />
-            <span className="flex shrink-0 items-center gap-1 rounded-md bg-dark-700/60 px-1.5 py-0.5 text-[11px] text-dark-300">
-              <UsersIcon className="h-3 w-3" />
-              {node.users_online ?? 0}
+            <span className="ops-node-count" title="Пользователи онлайн">
+              <UsersIcon className="h-4 w-4" />
+              <span className="sr-only">Пользователи онлайн</span>
+              <span>{node.users_online ?? 0}</span>
             </span>
             <span className="shrink-0 text-base leading-none">
               {getCountryFlag(node.country_code)}
             </span>
-            <h3 className="truncate font-semibold text-dark-100">{node.name}</h3>
-            {registryState && !registryState.startsWith('active') && <span className="max-w-24 truncate rounded bg-warning-500/15 px-1.5 py-0.5 text-[10px] text-warning-400" title={`Реестр ArcVPN: ${registryState}`}>{registryState.includes('retired') ? 'Выведена' : 'Подготовка'}</span>}
-            {(providerLabel || providerFavicon) && (
-              <span className="flex min-w-0 max-w-[7rem] shrink items-center gap-1 rounded-md bg-accent-500/15 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-accent-300">
-                {providerFavicon && (
-                  <img
-                    src={providerFavicon}
-                    alt=""
-                    className="h-3 w-3 shrink-0 rounded-[2px]"
-                    onError={(e) => {
-                      e.currentTarget.style.display = 'none';
-                    }}
-                  />
+            <h3 className="min-w-0 font-semibold text-dark-100">{node.name}</h3>
+            {(!isUp || stateTag || providerLabel || providerFavicon) && (
+              <div className="ops-node-tags">
+                {!isUp && <span className="text-xs text-warning-300">{statusText}</span>}
+                {stateTag && (
+                  <span
+                    className="max-w-24 truncate rounded bg-warning-500/15 px-1.5 py-0.5 text-[10px] text-warning-400"
+                    title={`Реестр ArcVPN: ${registryState}`}
+                  >
+                    {/^(retired|returned)/i.test(stateTag) ? 'Выведена' : 'Подготовка'}
+                  </span>
                 )}
-                {providerLabel && <span className="truncate">{providerLabel}</span>}
-              </span>
+                {(providerLabel || providerFavicon) && (
+                  <span className="flex min-w-0 max-w-[7rem] shrink items-center gap-1 rounded-md bg-accent-500/15 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-accent-300">
+                    {providerFavicon && (
+                      <img
+                        src={providerFavicon}
+                        alt=""
+                        className="h-3 w-3 shrink-0 rounded-[2px]"
+                        onError={(e) => {
+                          e.currentTarget.style.display = 'none';
+                        }}
+                      />
+                    )}
+                    {providerLabel && <span className="truncate">{providerLabel}</span>}
+                  </span>
+                )}
+              </div>
             )}
           </div>
 
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-            {isCdnOrigin && <Link to={`/admin/remnawave/nodes/${encodeURIComponent(node.address)}?tab=availability`} onClick={(event) => event.stopPropagation()} className="rounded-lg bg-primary-500/15 px-2.5 py-1.5 text-xs font-medium text-primary-300 hover:bg-primary-500/25">Проверки CDN</Link>}
-            <Link to={`/admin/remnawave/nodes/${encodeURIComponent(node.address)}`} onClick={(event) => event.stopPropagation()} className="rounded-lg bg-accent-500/15 px-2.5 py-1.5 text-xs font-medium text-accent-300 hover:bg-accent-500/25" aria-label={`Открыть статистику ${node.name}`}>Статистика ↗</Link>
-            {canReach && (
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  navigate(buildReachabilityLink({ targets: [{ kind: 'node', ref: node.uuid }] }));
-                }}
-                className="rounded-lg bg-dark-700 p-1.5 text-dark-300 transition-colors hover:bg-dark-600 hover:text-dark-100"
-                title={t('admin.reachability.shortcuts.checkNode')}
-                aria-label={t('admin.reachability.shortcuts.checkNode')}
+          <div className="ops-node-actions">
+            {isCdnOrigin && (
+              <Link
+                to={`/admin/remnawave/nodes/${encodeURIComponent(node.address)}?tab=availability`}
+                onClick={(event) => event.stopPropagation()}
+                className="ops-node-link"
               >
-                <RadarIcon className="h-3.5 w-3.5" />
-              </button>
+                Проверки CDN
+              </Link>
             )}
-            {canGeoCheck && (
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setGeoCheckOpen(true);
-                }}
-                disabled={node.is_disabled || !node.is_connected}
-                className="rounded-lg bg-dark-700 p-1.5 text-dark-300 transition-colors hover:bg-dark-600 hover:text-dark-100 disabled:cursor-not-allowed disabled:opacity-50"
-                title={t('admin.remnawave.geoCheck.title', 'GeoCheck')}
-                aria-label={t('admin.remnawave.geoCheck.title', 'GeoCheck')}
-              >
-                <GeoCheckIcon className="h-3.5 w-3.5" />
-              </button>
-            )}
-            {canManageNodes && <button
-              onClick={(e) => {
-                e.stopPropagation();
-                onAction(node.uuid, 'restart');
-              }}
-              disabled={isLoading || node.is_disabled}
-              className="rounded-lg bg-dark-700 p-1.5 text-dark-300 transition-colors hover:bg-dark-600 hover:text-dark-100 disabled:cursor-not-allowed disabled:opacity-50"
-              title={t('admin.remnawave.nodes.restart', 'Restart')}
+            <Link
+              to={`/admin/remnawave/nodes/${encodeURIComponent(node.address)}`}
+              onClick={(event) => event.stopPropagation()}
+              className="ops-node-link ops-node-stats"
+              aria-label={`Открыть статистику ${node.name}`}
             >
-              <ArrowPathIcon className="h-3.5 w-3.5" />
-            </button>}
-            {canManageNodes && <button
-              onClick={(e) => {
-                e.stopPropagation();
-                onAction(node.uuid, node.is_disabled ? 'enable' : 'disable');
-              }}
-              disabled={isLoading}
-              className={`rounded-lg p-1.5 transition-colors disabled:opacity-50 ${
-                node.is_disabled
-                  ? 'bg-success-500/20 text-success-400 hover:bg-success-500/30'
-                  : 'bg-error-500/20 text-error-400 hover:bg-error-500/30'
-              }`}
-              title={
-                node.is_disabled
-                  ? t('admin.remnawave.nodes.enable', 'Enable')
-                  : t('admin.remnawave.nodes.disable', 'Disable')
-              }
-            >
-              {node.is_disabled ? (
-                <PlayIcon className="h-3.5 w-3.5" />
-              ) : (
-                <StopIcon className="h-3.5 w-3.5" />
-              )}
-            </button>}
+              Статистика <ChevronRightIcon className="h-4 w-4" />
+            </Link>
             {hasBreakdown && (
               <ChevronRightIcon
                 className={`h-4 w-4 text-dark-500 transition-transform ${
@@ -457,49 +396,7 @@ function NodeCard({ node, registryState, providerName, isCdnOrigin, realtime, on
           </div>
         )}
       </div>
-
-      {geoCheckOpen && <GeoCheckModal node={node} onClose={() => setGeoCheckOpen(false)} />}
     </>
-  );
-}
-
-interface SyncCardProps {
-  title: string;
-  description: string;
-  onAction: () => void;
-  isLoading?: boolean;
-  lastResult?: { success: boolean; message?: string } | null;
-}
-
-function SyncCard({ title, description, onAction, isLoading, lastResult }: SyncCardProps) {
-  const { t } = useTranslation();
-
-  return (
-    <div className="rounded-xl border border-dark-700 bg-dark-800/50 p-4">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <h3 className="font-medium text-dark-100">{title}</h3>
-          <p className="mt-1 text-xs text-dark-400">{description}</p>
-          {lastResult && (
-            <p
-              className={`mt-2 text-xs ${lastResult.success ? 'text-success-400' : 'text-error-400'}`}
-            >
-              {lastResult.message}
-            </p>
-          )}
-        </div>
-        <button
-          onClick={onAction}
-          disabled={isLoading}
-          className="flex shrink-0 items-center gap-2 rounded-lg bg-accent-500/20 px-3 py-1.5 text-accent-400 transition-colors hover:bg-accent-500/30 disabled:opacity-50"
-        >
-          <RefreshIcon spinning={isLoading} />
-          {isLoading
-            ? t('admin.remnawave.sync.running', 'Running...')
-            : t('admin.remnawave.sync.run', 'Run')}
-        </button>
-      </div>
-    </div>
   );
 }
 
@@ -508,29 +405,41 @@ interface NodesTabProps {
   providerByUuid: Record<string, string>;
   realtimeByUuid: Record<string, NodeRealtimeStats>;
   isLoading: boolean;
-  onAction: (uuid: string, action: 'enable' | 'disable' | 'restart') => void;
-  isActionLoading: boolean;
 }
 
-function NodesTab({
-  nodes,
-  providerByUuid,
-  realtimeByUuid,
-  isLoading,
-  onAction,
-  isActionLoading,
-}: NodesTabProps) {
+function NodesTab({ nodes, providerByUuid, realtimeByUuid, isLoading }: NodesTabProps) {
   const { t } = useTranslation();
   const canManage = usePermissionStore((s) => s.hasPermission('nodes:preflight'));
-  const currentHosts = new Set(['87.251.19.197', '88.216.62.135', '136.148.220.228', '45.141.202.248']);
-  const visibleNodes = nodes.filter((node) => currentHosts.has(nodeInventoryHost(node.address)));
-  const { data: registry } = useQuery({ queryKey: ['arcvpn-node-registry'], queryFn: () => import.meta.env.DEV ? Promise.resolve({ nodes: [] }) : getJson('/api/admin/nodes/registry') });
-  const documentedNodes = (registry?.nodes || []) as Array<{ host: string; alias: string; role: string; location?: string; status?: string }>;
-  const registryOnly = documentedNodes.filter((server) => currentHosts.has(server.host) && !visibleNodes.some((node) => nodeInventoryHost(node.address) === server.host));
+  const currentHosts = new Set([
+    '87.251.19.197',
+    '88.216.62.135',
+    '136.148.220.228',
+    '45.141.202.248',
+  ]);
+  const visibleNodes = nodes;
+  const { data: registry } = useQuery({
+    queryKey: ['arcvpn-node-registry'],
+    queryFn: () =>
+      import.meta.env.DEV ? Promise.resolve({ nodes: [] }) : getJson('/api/admin/nodes/registry'),
+  });
+  const documentedNodes = (registry?.nodes || []) as Array<{
+    host: string;
+    alias: string;
+    role: string;
+    location?: string;
+    status?: string;
+  }>;
+  const registryOnly = documentedNodes.filter(
+    (server) =>
+      currentHosts.has(server.host) &&
+      !visibleNodes.some((node) => nodeInventoryHost(node.address) === server.host),
+  );
 
   const stats = useMemo(() => {
     const total = visibleNodes.length;
-    const online = visibleNodes.filter((n) => n.is_connected && n.is_node_online && !n.is_disabled).length;
+    const online = visibleNodes.filter(
+      (n) => n.is_connected && n.is_node_online && !n.is_disabled,
+    ).length;
     const offline = visibleNodes.filter(
       (n) => (!n.is_connected || !n.is_node_online) && !n.is_disabled,
     ).length;
@@ -566,7 +475,16 @@ function NodesTab({
 
   return (
     <div className="space-y-4">
-      {canManage && <ArcNodePreflight />}
+      <div className="flex flex-wrap gap-2">
+        {canManage && (
+          <Link className="ops-primary" to="/admin/nodes/new">
+            Новый сервер
+          </Link>
+        )}
+        <Link className="ops-refresh" to="/admin/squads">
+          Группы доступа
+        </Link>
+      </div>
       {/* Stats */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5 max-lg:[&>*:last-child:nth-child(odd)]:col-span-2">
         <StatCard
@@ -609,14 +527,14 @@ function NodesTab({
           </span>
           <span className="flex items-center gap-1">
             <DownloadIcon className="h-3 w-3 text-success-400" />
-            {formatBytes(traffic.download)}
+            {formatBytes(traffic.download)}/с
           </span>
           <span className="flex items-center gap-1">
             <UploadIcon className="h-3 w-3 text-accent-400" />
-            {formatBytes(traffic.upload)}
+            {formatBytes(traffic.upload)}/с
           </span>
           <span className="text-dark-300">
-            {'Σ'} {formatBytes(traffic.total)}
+            {'Σ'} {formatBytes(traffic.total)}/с
           </span>
         </div>
       )}
@@ -632,185 +550,82 @@ function NodesTab({
             <NodeCard
               key={node.uuid}
               node={node}
-              registryState={documentedNodes.find((server) => server.host === nodeInventoryHost(node.address))?.status}
-              providerName={nodeInventoryHost(node.address) === '45.141.202.248' ? 'RoyaleHosting' : node.address === '88.216.62.135' ? 'Cherry Servers' : node.address === '136.148.220.228' ? 'HostUp' : node.address === '87.251.19.197' ? 'One Cent Host' : providerByUuid[node.uuid]}
+              registryState={
+                documentedNodes.find((server) => server.host === nodeInventoryHost(node.address))
+                  ?.status
+              }
+              providerName={
+                nodeInventoryHost(node.address) === '45.141.202.248'
+                  ? 'RoyaleHosting'
+                  : node.address === '88.216.62.135'
+                    ? 'Cherry Servers'
+                    : node.address === '136.148.220.228'
+                      ? 'HostUp'
+                      : node.address === '87.251.19.197'
+                        ? 'One Cent Host'
+                        : providerByUuid[node.uuid]
+              }
               isCdnOrigin={registry?.cdn_origin === nodeInventoryHost(node.address)}
               realtime={realtimeByUuid[node.uuid]}
-              onAction={onAction}
-              isLoading={isActionLoading}
             />
           ))
         )}
       </div>
-      {registryOnly.length > 0 && <section className="rounded-xl border border-warning-500/25 bg-warning-500/5 p-4"><h3 className="font-semibold text-dark-100">Ноды вне списка Remnawave</h3><p className="mt-1 text-xs text-dark-400">Показаны записи документального реестра. Их актуальность и связность требуют проверки.</p><div className="mt-3 grid gap-2">{registryOnly.map((server) => <Link key={server.host} to={`/admin/remnawave/nodes/${encodeURIComponent(server.host)}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-dark-800 px-3 py-2 text-sm text-dark-200 hover:text-accent-300"><span>{server.alias || server.host} · {server.location || server.host}</span><span className="text-xs text-warning-400">{server.status || 'статус не указан'} · открыть ↗</span></Link>)}</div></section>}
-    </div>
-  );
-}
-
-interface SyncTabProps {
-  autoSyncStatus: AutoSyncStatus | undefined;
-  isLoading: boolean;
-  onRunAutoSync: () => void;
-  onSyncFromPanel: () => void;
-  onSyncToPanel: () => void;
-  syncResults: Record<string, { success: boolean; message?: string } | null>;
-  loadingStates: Record<string, boolean>;
-}
-
-function SyncTab({
-  autoSyncStatus,
-  isLoading,
-  onRunAutoSync,
-  onSyncFromPanel,
-  onSyncToPanel,
-  syncResults,
-  loadingStates,
-}: SyncTabProps) {
-  const { t } = useTranslation();
-
-  if (isLoading) {
-    return (
-      <SkeletonGroup className="space-y-6">
-        <Skeleton variant="card" count={2} className="h-40" />
-      </SkeletonGroup>
-    );
-  }
-
-  return (
-    <div className="space-y-6">
-      {/* Auto Sync Status */}
-      {autoSyncStatus && (
-        <div className="rounded-xl border border-dark-700 bg-dark-800/50 p-4">
-          <div className="mb-3 flex items-center justify-between">
-            <h3 className="flex items-center gap-2 font-medium text-dark-100">
-              <SyncIcon />
-              {t('admin.remnawave.sync.autoSync', 'Auto Sync')}
-            </h3>
-            <span
-              className={`rounded-full px-2 py-0.5 text-xs ${
-                autoSyncStatus.enabled
-                  ? 'bg-success-500/20 text-success-400'
-                  : 'bg-dark-600 text-dark-400'
-              }`}
-            >
-              {autoSyncStatus.enabled
-                ? t('admin.remnawave.sync.enabled', 'Enabled')
-                : t('admin.remnawave.sync.disabled', 'Disabled')}
-            </span>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3 text-sm">
-            <div className="rounded-lg bg-dark-700/50 p-3">
-              <p className="text-xs text-dark-500">
-                {t('admin.remnawave.sync.schedule', 'Schedule')}
-              </p>
-              <p className="mt-1 text-dark-200">
-                {autoSyncStatus.times.length > 0 ? autoSyncStatus.times.join(', ') : '—'}
-              </p>
-            </div>
-            <div className="rounded-lg bg-dark-700/50 p-3">
-              <p className="text-xs text-dark-500">{t('admin.remnawave.sync.status', 'Status')}</p>
-              <p
-                className={`mt-1 ${
-                  autoSyncStatus.is_running
-                    ? 'text-warning-400'
-                    : autoSyncStatus.last_run_success
-                      ? 'text-success-400'
-                      : 'text-dark-200'
-                }`}
+      {registryOnly.length > 0 && (
+        <section className="rounded-xl border border-warning-500/25 bg-warning-500/5 p-4">
+          <h3 className="font-semibold text-dark-100">Ноды вне списка Remnawave</h3>
+          <p className="mt-1 text-xs text-dark-400">
+            Показаны записи документального реестра. Их актуальность и связность требуют проверки.
+          </p>
+          <div className="mt-3 grid gap-2">
+            {registryOnly.map((server) => (
+              <Link
+                key={server.host}
+                to={`/admin/remnawave/nodes/${encodeURIComponent(server.host)}`}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-dark-800 px-3 py-2 text-sm text-dark-200 hover:text-accent-300"
               >
-                {autoSyncStatus.is_running
-                  ? t('admin.remnawave.sync.running', 'Running...')
-                  : autoSyncStatus.last_run_success
-                    ? t('admin.remnawave.sync.success', 'Success')
-                    : autoSyncStatus.last_run_error || '—'}
-              </p>
-            </div>
-            <div className="rounded-lg bg-dark-700/50 p-3">
-              <p className="text-xs text-dark-500">
-                {t('admin.remnawave.sync.lastRun', 'Last Run')}
-              </p>
-              <p className="mt-1 text-dark-200">
-                {autoSyncStatus.last_run_finished_at
-                  ? new Date(autoSyncStatus.last_run_finished_at).toLocaleString()
-                  : '—'}
-              </p>
-            </div>
-            <div className="rounded-lg bg-dark-700/50 p-3">
-              <p className="text-xs text-dark-500">
-                {t('admin.remnawave.sync.nextRun', 'Next Run')}
-              </p>
-              <p className="mt-1 text-dark-200">
-                {autoSyncStatus.next_run ? new Date(autoSyncStatus.next_run).toLocaleString() : '—'}
-              </p>
-            </div>
+                <span>
+                  {server.alias || server.host} · {server.location || server.host}
+                </span>
+                <span className="text-xs text-warning-400">
+                  {server.status || 'статус не указан'} · открыть ↗
+                </span>
+              </Link>
+            ))}
           </div>
-
-          <button
-            onClick={onRunAutoSync}
-            disabled={loadingStates.autoSync || autoSyncStatus.is_running}
-            className="mt-4 flex w-full items-center justify-center gap-2 rounded-lg bg-accent-500/20 px-4 py-2.5 text-sm font-medium text-accent-400 transition-colors hover:bg-accent-500/30 disabled:opacity-50"
-          >
-            <RefreshIcon spinning={loadingStates.autoSync || autoSyncStatus.is_running} />
-            {autoSyncStatus.is_running
-              ? t('admin.remnawave.sync.running', 'Running...')
-              : t('admin.remnawave.sync.runAutoSyncNow', 'Run Auto Sync Now')}
-          </button>
-        </div>
+        </section>
       )}
-
-      {/* Manual Sync */}
-      <div className="grid gap-3 sm:grid-cols-2">
-        <SyncCard
-          title={t('admin.remnawave.sync.fromPanel', 'Sync from Panel')}
-          description={t(
-            'admin.remnawave.sync.fromPanelDesc',
-            'Import users from Remnawave panel to bot',
-          )}
-          onAction={onSyncFromPanel}
-          isLoading={loadingStates.fromPanel}
-          lastResult={syncResults.fromPanel}
-        />
-        <SyncCard
-          title={t('admin.remnawave.sync.toPanel', 'Sync to Panel')}
-          description={t(
-            'admin.remnawave.sync.toPanelDesc',
-            'Export users from bot to Remnawave panel',
-          )}
-          onAction={onSyncToPanel}
-          isLoading={loadingStates.toPanel}
-          lastResult={syncResults.toPanel}
-        />
-      </div>
     </div>
   );
 }
-
-type TabType = 'overview' | 'nodes' | 'balancers' | 'sync';
 
 export default function AdminRemnawave() {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
   const { capabilities } = usePlatform();
 
   // State
   const [searchParams, setSearchParams] = useSearchParams();
-  const [activeTab, setActiveTab] = useState<TabType>(searchParams.get('tab') === 'nodes' ? 'nodes' : searchParams.get('tab') === 'balancers' ? 'balancers' : 'overview');
-  const [syncResults, setSyncResults] = useState<
-    Record<string, { success: boolean; message?: string } | null>
-  >({});
-  const [loadingStates, setLoadingStates] = useState<Record<string, boolean>>({});
-
+  const requested = searchParams.get('tab');
+  const canEditCatalog = usePermissionStore((state) => state.hasPermission('catalog:manage'));
+  const activeTab =
+    requested === 'nodes' || (requested === 'balancers' && canEditCatalog) ? requested : 'overview';
   // Queries
-  const { data: status } = useQuery({
+  const {
+    data: status,
+    isError: statusError,
+    refetch,
+  } = useQuery({
     queryKey: ['admin-remnawave-status'],
     queryFn: adminRemnawaveApi.getStatus,
+    refetchInterval: 30000,
   });
 
   const {
     data: nodesData,
     isLoading: isLoadingNodes,
+    isError: nodesError,
+    refetch: refreshNodes,
   } = useQuery({
     queryKey: ['admin-remnawave-nodes'],
     queryFn: adminRemnawaveApi.getNodes,
@@ -846,45 +661,6 @@ export default function AdminRemnawave() {
     return map;
   }, [realtimeData]);
 
-  const { data: autoSyncStatus, isLoading: isLoadingAutoSync } = useQuery({
-    queryKey: ['admin-remnawave-autosync'],
-    queryFn: adminRemnawaveApi.getAutoSyncStatus,
-    enabled: activeTab === 'sync',
-    refetchInterval: 10000,
-  });
-
-  // Mutations
-  const nodeActionMutation = useMutation({
-    mutationFn: ({ uuid, action }: { uuid: string; action: 'enable' | 'disable' | 'restart' }) =>
-      adminRemnawaveApi.nodeAction(uuid, action),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['admin-remnawave-nodes'] });
-    },
-  });
-
-  // Handlers
-  const handleNodeAction = (uuid: string, action: 'enable' | 'disable' | 'restart') => {
-    nodeActionMutation.mutate({ uuid, action });
-  };
-
-  const handleSyncAction = async (
-    key: string,
-    action: () => Promise<{ success?: boolean; started?: boolean; message?: string }>,
-  ) => {
-    setLoadingStates((prev) => ({ ...prev, [key]: true }));
-    try {
-      const result = await action();
-      setSyncResults((prev) => ({
-        ...prev,
-        [key]: { success: result.success ?? result.started ?? false, message: result.message },
-      }));
-    } catch {
-      setSyncResults((prev) => ({ ...prev, [key]: { success: false, message: 'Failed' } }));
-    } finally {
-      setLoadingStates((prev) => ({ ...prev, [key]: false }));
-    }
-  };
-
   const tabs = [
     {
       id: 'overview' as const,
@@ -899,23 +675,24 @@ export default function AdminRemnawave() {
     },
   ];
 
-  const isConfigured = status?.is_configured;
+  const isConfigured = !statusError && status?.connection?.status === 'connected';
 
   return (
     <div className="animate-fade-in">
       {/* Header */}
-      <div className="mb-6 flex items-center justify-between">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           {/* Show back button only on web, not in Telegram Mini App */}
           {!capabilities.hasBackButton && (
             <button
               onClick={() => navigate('/admin')}
+              aria-label="Назад в админ-панель"
               className="flex h-10 w-10 items-center justify-center rounded-xl border border-dark-700 bg-dark-800 transition-colors hover:border-dark-600"
             >
               <BackIcon className="text-dark-400" />
             </button>
           )}
-          <div className="rounded-lg bg-accent-500/20 p-2">
+          <div className="hidden rounded-full bg-accent-500/20 p-2 sm:block">
             <RemnawaveIcon className="h-6 w-6 text-accent-400" />
           </div>
           <div>
@@ -930,7 +707,7 @@ export default function AdminRemnawave() {
 
         {/* Connection Status Badge */}
         <div
-          className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs ${
+          className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-xs ${
             isConfigured ? 'bg-success-500/20 text-success-400' : 'bg-error-500/20 text-error-400'
           }`}
         >
@@ -939,7 +716,9 @@ export default function AdminRemnawave() {
           />
           {isConfigured
             ? t('admin.remnawave.connected', 'Connected')
-            : t('admin.remnawave.disconnected', 'Not configured')}
+            : statusError || status
+              ? 'Нет связи с панелью'
+              : 'Проверяем…'}
         </div>
       </div>
 
@@ -951,55 +730,52 @@ export default function AdminRemnawave() {
       )}
 
       {/* Tabs */}
-      <div className="mb-6 flex gap-1 overflow-x-auto rounded-xl bg-dark-800/50 p-1">
-        {tabs.map((tab) => (
-          <button
-            key={tab.id}
-            aria-label={tab.label}
-            onClick={() => { setActiveTab(tab.id); setSearchParams({ tab: tab.id }, { replace: true }); }}
-            className={`flex min-w-[80px] flex-1 items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-              activeTab === tab.id
-                ? 'bg-accent-500/20 text-accent-400'
-                : 'text-dark-400 hover:bg-dark-700/50 hover:text-dark-200'
-            }`}
-          >
-            {tab.icon}
-            <span className="hidden sm:inline">{tab.label}</span>
-          </button>
-        ))}
+      <div className="ops-segment ops-node-tabs mb-6">
+        {tabs
+          .filter((tab) => tab.id !== 'balancers' || canEditCatalog)
+          .map((tab) => (
+            <button
+              key={tab.id}
+              aria-label={tab.label}
+              onClick={() => {
+                setSearchParams({ tab: tab.id }, { replace: true });
+              }}
+              aria-pressed={activeTab === tab.id}
+              className="flex min-w-0 flex-1 items-center justify-center gap-2"
+            >
+              {tab.icon}
+              <span className="hidden sm:inline">{tab.label}</span>
+            </button>
+          ))}
       </div>
 
       {/* Tab Content */}
-      {activeTab === 'overview' && (
-        <ArcFleetOverview />
-      )}
+      {activeTab === 'overview' && <ArcFleetOverview />}
 
-      {activeTab === 'nodes' && (
+      {(statusError || nodesError || (status && !isConfigured)) && (
+        <div role="alert" className="control-row control-card mb-4">
+          Состояние нод не подтверждено. Показаны только доступные данные.
+          <button
+            className="ops-refresh"
+            onClick={() => {
+              void refetch();
+              if (activeTab === 'nodes') void refreshNodes();
+            }}
+          >
+            Повторить
+          </button>
+        </div>
+      )}
+      {activeTab === 'nodes' && !nodesError && (isConfigured || isLoadingNodes) && (
         <NodesTab
           nodes={nodesData?.items || []}
           providerByUuid={providerByUuid}
           realtimeByUuid={realtimeByUuid}
           isLoading={isLoadingNodes}
-          onAction={handleNodeAction}
-          isActionLoading={nodeActionMutation.isPending}
         />
       )}
 
       {activeTab === 'balancers' && <ArcBalancers />}
-
-      {activeTab === 'sync' && (
-        <SyncTab
-          autoSyncStatus={autoSyncStatus}
-          isLoading={isLoadingAutoSync}
-          onRunAutoSync={() => handleSyncAction('autoSync', adminRemnawaveApi.runAutoSync)}
-          onSyncFromPanel={() =>
-            handleSyncAction('fromPanel', () => adminRemnawaveApi.syncFromPanel('all'))
-          }
-          onSyncToPanel={() => handleSyncAction('toPanel', adminRemnawaveApi.syncToPanel)}
-          syncResults={syncResults}
-          loadingStates={loadingStates}
-        />
-      )}
     </div>
   );
 }

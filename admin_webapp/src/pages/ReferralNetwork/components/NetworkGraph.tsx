@@ -343,7 +343,7 @@ export function NetworkGraph({ data, className, compact = false }: NetworkGraphP
         allowInvalidContainer: true,
         renderEdgeLabels: false,
         labelDensity: 0.12,
-        labelRenderedSizeThreshold: 14,
+        labelRenderedSizeThreshold: !compact && graph.order <= 16 ? 3 : 14,
         zIndex: true,
         defaultEdgeColor: '#ffffff06',
         defaultNodeColor: NODE_COLORS.regular,
@@ -351,8 +351,8 @@ export function NetworkGraph({ data, className, compact = false }: NetworkGraphP
         defaultNodeType: 'bordered',
         labelColor: { attribute: 'labelColor', color: '#e5e7eb' },
         labelFont: 'Inter, system-ui, sans-serif',
-        labelSize: 11,
-        stagePadding: 40,
+        labelSize: compact ? 11 : 13,
+        stagePadding: !compact && graph.order <= 16 ? 72 : 40,
         nodeReducer: (node, attrs) => {
           const res = { ...attrs };
 

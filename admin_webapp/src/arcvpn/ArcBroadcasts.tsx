@@ -1,6 +1,9 @@
+import { adminFetch } from '@/arcvpn/adminFetch';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import DOMPurify from 'dompurify';
 import { Link } from 'react-router';
+import { BackIcon } from '@/components/icons';
+import { useQueueFilters } from './useQueueFilters';
 
 // Matches the existing ArcVPN JSON adapter boundary. Server validates payloads.
 // biome-ignore lint/suspicious/noExplicitAny: heterogeneous adapter responses are narrowed by endpoint
@@ -85,7 +88,7 @@ async function call(path: string, method = 'GET', body?: Row): Promise<Row> {
     if (action === 'stop') campaign.status = 'stopped';
     return { campaign: { ...campaign } };
   }
-  const response = await fetch(`/api/admin/broadcasts${path}`, {
+  const response = await adminFetch(`/api/admin/broadcasts${path}`, {
     method,
     credentials: 'include',
     cache: 'no-store',
@@ -129,6 +132,12 @@ export default function ArcBroadcasts() {
   const [discarding, setDiscarding] = useState(false);
   const [deleting, setDeleting] = useState<Row | null>(null);
   const [loading, setLoading] = useState(true);
+  const { option, input, setInput, update } = useQueueFilters();
+  const chosenStatus = option('status', Object.keys(status));
+  const visible = campaigns.filter(c => (!chosenStatus || c.status === chosenStatus) &&
+    String(c.title).toLowerCase().includes(input.trim().toLowerCase()));
+  const [stopReview, setStopReview] = useState(false);
+  const [lookingUp, setLookingUp] = useState(false);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const canEdit = !current || current.status === 'draft';
   const tested = Boolean(current && !dirty && current.tested_revision === current.revision);
@@ -156,34 +165,56 @@ export default function ArcBroadcasts() {
   const currentId = current?.id;
   const currentStatus = current?.status;
   useEffect(() => {
-    if (!currentId || !['queued', 'running'].includes(currentStatus)) return;
-    const interval = setInterval(() => {
-      call(`/${currentId}`)
-        .then((r) => {
-          setCurrent(r.campaign);
-          return load();
-        })
-        .catch((e) => setError(e.message));
-    }, 4000);
-    return () => clearInterval(interval);
-  }, [currentId, currentStatus, load]);
-  useEffect(() => {
-    if (!editing) return;
+    if (busy) return;
+    const active = (state: string) => ['queued', 'running'].includes(state);
+    if (editing ? (!currentId || !active(currentStatus)) : !campaigns.some(c => active(c.status))) return;
     let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const result = await call(editing ? `/${currentId}` : '');
+        if (cancelled) return;
+        if (editing) {
+          setCurrent(result.campaign);
+          setCampaigns(rows => rows.map(c => c.id === currentId ? result.campaign : c));
+        } else setCampaigns(result.campaigns);
+      } catch {
+        if (!cancelled) setError('Не удалось обновить результаты рассылки.');
+      }
+    }, 4000);
+    return () => { cancelled = true; window.clearTimeout(timer); };
+  }, [editing, busy, currentId, currentStatus, campaigns]);
+  useEffect(() => {
+    if (!editing || !canEdit) return;
+    let cancelled = false;
+    setLookingUp(true);
+    setUsers([]);
     const timer = setTimeout(() => {
-      call(`/users?search=${encodeURIComponent(search)}`)
+      call(`/users?search=${encodeURIComponent(search.trim().replace(/^@/, ''))}`)
         .then((r) => {
           if (!cancelled) setUsers(r.users);
         })
         .catch((e) => {
           if (!cancelled) setError(e.message);
-        });
+        }).finally(() => { if (!cancelled) setLookingUp(false); });
     }, 300);
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [search, editing]);
+  }, [search, editing, canEdit]);
+
+  function closeEditor() {
+    setEditing(false);
+    setDirty(false);
+    setDeleting(null);
+    setDiscarding(false);
+    setStopReview(false);
+    setConfirming(false);
+    setPreview(null);
+    setCurrent(null);
+    setSearch('');
+    setUsers([]);
+  }
 
   async function action(name: string, operation: () => Promise<void>) {
     if (busy) return;
@@ -211,6 +242,8 @@ export default function ArcBroadcasts() {
     return result.campaign;
   }
   function open(c: Row) {
+    setStopReview(false);
+    setDiscarding(false);
     setCurrent(c);
     setDraft({
       ...initial(),
@@ -261,8 +294,8 @@ export default function ArcBroadcasts() {
     <div className="mx-auto grid w-full max-w-6xl min-w-0 gap-5 pb-8">
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <Link className="text-xs text-accent-400" to="/admin">
-            ← Админ-панель
+          <Link className="ops-return" to="/admin">
+            <BackIcon /> Админ-панель
           </Link>
           <h1 className="mt-2 text-2xl font-bold text-dark-50">Рассылки</h1>
           <p className="mt-1 text-sm text-dark-400">
@@ -274,6 +307,10 @@ export default function ArcBroadcasts() {
             className={primary}
             onClick={() => {
               setDraft(initial());
+              setDeleting(null);
+              setPreview(null);
+              setNotice('');
+              update({ status: '', search: '' });
               setCurrent(null);
               setEditing(true);
               setDirty(true);
@@ -318,10 +355,7 @@ export default function ArcBroadcasts() {
               action('delete', async () => {
                 await call(`/${deleting.id}`, 'DELETE');
                 if (current?.id === deleting.id) {
-                  setCurrent(null);
-                  setEditing(false);
-                  setDirty(false);
-                  setConfirming(false);
+                  closeEditor();
                 }
                 setDeleting(null);
                 await load();
@@ -342,7 +376,21 @@ export default function ArcBroadcasts() {
         </p>
       ) : !editing ? (
         <>
-          {!campaigns.length && (
+          {(campaigns.length > 0 || chosenStatus || input) && (
+            <div className="ops-feedback-filters flex flex-wrap gap-2">
+              <input type="search" className={field + ' flex-1'} aria-label="Поиск рассылок" placeholder="Название рассылки"
+                maxLength={100} value={input} onChange={event => setInput(event.target.value)} />
+              <select aria-label="Статус рассылки" className="input w-auto" value={chosenStatus}
+                onChange={event => update({ status: event.target.value })}>
+                <option value="">Все статусы</option>
+                {Object.keys(status).map(value => <option key={value} value={value}>{status[value]}</option>)}
+              </select>
+            </div>
+          )}
+          {campaigns.length > 0 && !visible.length && <p className="py-4 text-sm text-dark-400">
+            Совпадений нет. <button className="text-accent-300" onClick={() => update({ status: '', search: '' })}>Сбросить фильтры</button>
+          </p>}
+          {!campaigns.length && !error && (
             <div className="rounded-2xl border border-dashed border-dark-700 p-10 text-center">
               <h2 className="text-lg font-semibold">Рассылок пока нет</h2>
               <p className="mt-2 text-sm text-dark-400">
@@ -351,7 +399,7 @@ export default function ArcBroadcasts() {
             </div>
           )}
           <div className="grid gap-2">
-            {campaigns.map((c) => (
+            {visible.map((c) => (
               <div key={c.id} className="flex min-w-0 flex-wrap items-center gap-2">
                 <button
                   className={`${button} flex min-w-0 flex-1 flex-wrap items-center justify-between gap-3 text-left`}
@@ -387,17 +435,14 @@ export default function ArcBroadcasts() {
         <>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <button
-              className={button}
+              className="ops-return"
               disabled={Boolean(busy)}
               onClick={() => {
                 if (dirty) setDiscarding(true);
-                else {
-                  setEditing(false);
-                  setConfirming(false);
-                }
+                else closeEditor();
               }}
             >
-              ← Все рассылки
+              <BackIcon /> Все рассылки
             </button>
             {current?.status === 'draft' && (
               <button
@@ -424,11 +469,7 @@ export default function ArcBroadcasts() {
               <p>Несохранённые изменения будут потеряны.</p>
               <button
                 className={button}
-                onClick={() => {
-                  setDiscarding(false);
-                  setEditing(false);
-                  setConfirming(false);
-                }}
+                onClick={closeEditor}
               >
                 Вернуться без сохранения
               </button>
@@ -515,7 +556,7 @@ export default function ArcBroadcasts() {
                           throw new Error('Фото должно быть меньше 5 МБ');
                         const data = new FormData();
                         data.append('photo', file);
-                        const response = await fetch('/api/admin/broadcasts/photo', {
+                        const response = await adminFetch('/api/admin/broadcasts/photo', {
                           method: 'POST',
                           credentials: 'include',
                           body: data,
@@ -687,14 +728,14 @@ export default function ArcBroadcasts() {
                     )}
                   </div>
                 )}
-                <Field label="Поиск для выбора или исключения">
+                {canEdit && <><Field label="Поиск для выбора или исключения">
                   <input
                     aria-label="Поиск получателей"
                     className={field}
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder="Имя, username или Telegram ID"
-                    disabled={!canEdit}
+                    disabled={Boolean(busy)}
                   />
                 </Field>
                 <div className="max-h-52 overflow-y-auto rounded-xl border border-dark-700">
@@ -720,6 +761,7 @@ export default function ArcBroadcasts() {
                                   : draft.audience.selected.filter(
                                       (v: number) => v !== u.telegram_id,
                                     ),
+                                ...(e.target.checked && { excluded: draft.audience.excluded.filter((v: number) => v !== u.telegram_id) }),
                               })
                             }
                           />
@@ -738,6 +780,7 @@ export default function ArcBroadcasts() {
                                 : draft.audience.excluded.filter(
                                     (v: number) => v !== u.telegram_id,
                                   ),
+                              ...(e.target.checked && { selected: draft.audience.selected.filter((v: number) => v !== u.telegram_id) }),
                             })
                           }
                         />
@@ -746,9 +789,9 @@ export default function ArcBroadcasts() {
                     </div>
                   ))}
                   {!users.length && (
-                    <p className="p-3 text-xs text-dark-400">Пользователи не найдены</p>
+                    <p role="status" className="p-3 text-xs text-dark-400">{lookingUp ? 'Ищем получателей…' : 'Пользователи не найдены'}</p>
                   )}
-                </div>
+                </div></>}
                 <p className="text-xs text-dark-400">
                   Выбрано вручную: {draft.audience.selected.length} · исключено:{' '}
                   {draft.audience.excluded.length}
@@ -1088,7 +1131,12 @@ export default function ArcBroadcasts() {
                       Дни ожидают синхронизации: {current.rewards.sync_pending || 0}. Без подписки:{' '}
                       {current.rewards.no_subscription || 0}.
                     </p>
-                    {['queued', 'running'].includes(current.status) && (
+                    {['queued', 'running'].includes(current.status) && (!stopReview ? (
+                      <button className={button} disabled={Boolean(busy)} onClick={() => setStopReview(true)}>
+                        Остановить оставшиеся отправки
+                      </button>
+                    ) : <>
+                      <p role="alert" className="text-sm">Остановить рассылку «{current.title}»? Уже отправленные сообщения и начисленные бонусы сохранятся.</p>
                       <button
                         className={button}
                         disabled={Boolean(busy)}
@@ -1103,9 +1151,10 @@ export default function ArcBroadcasts() {
                           })
                         }
                       >
-                        Остановить оставшиеся отправки
+                        Подтвердить остановку
                       </button>
-                    )}
+                      <button className={button} disabled={Boolean(busy)} onClick={() => setStopReview(false)}>Продолжить рассылку</button>
+                    </>)}
                     {current.errors?.map((e: Row, i: number) => (
                       <p key={i} className="text-xs text-warning-300">
                         {e.count} · {e.error}

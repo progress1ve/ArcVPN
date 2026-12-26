@@ -38,7 +38,7 @@ def support_db(monkeypatch):
             thread_id INTEGER NOT NULL,
             sender TEXT NOT NULL,
             body TEXT NOT NULL,
-            created_at TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             read_at TEXT,
             sender_telegram_id INTEGER
         );
@@ -205,8 +205,40 @@ def test_reply_survives_telegram_delivery_failure(client, monkeypatch):
 
     assert response.status_code == 200
     assert response.get_json()["message"] == saved
+    assert response.get_json()["telegram_notified"] is False
     add_message.assert_called_once_with(10, -1, "We can help")
     telegram.assert_called_once()
+
+
+def test_stale_reply_does_not_send_or_overwrite_a_newer_turn(client, support_db, monkeypatch):
+    authorize(monkeypatch, "support")
+    notify = Mock()
+    monkeypatch.setattr(api.config, "BOT_TOKEN", "test-token", raising=False)
+    monkeypatch.setattr(api.urllib.request, "urlopen", notify)
+    url = "/api/admin/support/threads/10"
+    revision = client.get(url).get_json()["revision"]
+    assert revision == 103
+    support_db.execute(
+        "INSERT INTO support_messages(thread_id, sender, body, created_at) VALUES (10,'user','New issue',CURRENT_TIMESTAMP)"
+    )
+    support_db.commit()
+    response = client.post(url, json={"body": "Late reply", "revision": revision})
+    assert response.status_code == 409
+    assert response.get_json()["error"] == "support_reply_changed"
+    notify.assert_not_called()
+    assert support_db.execute("SELECT COUNT(*) FROM support_messages WHERE body='Late reply'").fetchone()[0] == 0
+
+
+def test_reply_revision_checked_inside_write_transaction(client, support_db, monkeypatch):
+    authorize(monkeypatch, "support")
+    monkeypatch.setattr(api.config, "BOT_TOKEN", "", raising=False)
+    url = "/api/admin/support/threads/10"
+    payload = {"body": "Answer", "revision": client.get(url).get_json()["revision"]}
+    assert client.post(url, json=payload).status_code == 200
+    assert client.post(url, json=payload).status_code == 409
+    assert support_db.execute("SELECT COUNT(*) FROM support_messages WHERE body='Answer'").fetchone()[0] == 1
+    assert client.post(url, json={"body": "Answer", "revision": None}).status_code == 400
+    assert client.post("/api/admin/support/threads/20", json={"body": "Closed"}).status_code == 409
 
 
 def test_reply_survives_audit_failure_after_message_is_persisted(client, monkeypatch):

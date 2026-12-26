@@ -3,15 +3,21 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AdminBackButton } from '@/components/admin';
 import { useNotify } from '@/platform/hooks/useNotify';
 import { copyToClipboard } from '@/utils/clipboard';
+import { usePermissionStore } from '@/store/permissions';
+import { Link } from 'react-router';
+import { useReferralNetworkStore } from '@/store/referralNetwork';
+import { useQueueFilters } from './useQueueFilters';
+import { adminDate, adminUtcDate } from './profileFormat';
 import {
   createMarketingCampaign,
   createMarketingPromocode,
   getMarketing,
+  resetReferralNetwork,
   updateMarketingCampaign,
   updateMarketingPromocode,
 } from './api';
 
-type Tab = 'links' | 'promocodes';
+const pageSize = 20;
 
 type CampaignItem = {
   id: number;
@@ -21,6 +27,10 @@ type CampaignItem = {
   is_active: boolean;
   arrivals?: number;
   paying_users?: number;
+  paid_orders?: number;
+  repeat_paid_orders?: number;
+  conversion_percent?: number;
+  trial_duration_days?: number;
   entry_bonus_days?: number;
   payment_bonus_days?: number;
 };
@@ -34,8 +44,26 @@ type PromocodeItem = {
   used_count?: number;
   max_uses: number;
   expires_at: string;
+  expires_at_utc?: string | null;
+  expired?: boolean | null;
   is_active: boolean;
 };
+
+const promoLabels = {
+  active: 'Активен',
+  disabled: 'Выключен',
+  exhausted: 'Лимит исчерпан',
+  expired: 'Срок истёк',
+  invalid: 'Проверьте срок',
+};
+
+function promoState(item: PromocodeItem) {
+  const until = adminUtcDate(item.expires_at_utc ?? item.expires_at);
+  if (!until) return 'invalid';
+  if (item.expired || until.getTime() <= Date.now()) return 'expired';
+  if ((item.used_count || 0) >= item.max_uses) return 'exhausted';
+  return item.is_active ? 'active' : 'disabled';
+}
 
 async function copy(value: string, notify: ReturnType<typeof useNotify>) {
   try {
@@ -49,8 +77,11 @@ async function copy(value: string, notify: ReturnType<typeof useNotify>) {
 export default function ArcMarketing() {
   const queryClient = useQueryClient();
   const notify = useNotify();
-  const initialTab = new URLSearchParams(window.location.search).get('tab');
-  const [tab, setTab] = useState<Tab>(initialTab === 'promocodes' ? 'promocodes' : 'links');
+  const { option, input, setInput, update, search, cursor, setCursor, backTo } = useQueueFilters();
+  const tab = option('tab', ['promocodes']) ? 'promocodes' : 'links';
+  const canEdit = usePermissionStore(s => s.hasPermission(tab === 'links' ? 'campaigns:manage' : 'promocodes:manage'));
+  const status = option('status', tab === 'links' ? ['active', 'disabled'] : Object.keys(promoLabels));
+  const sort = option('sort', tab === 'links' ? ['arrivals', 'paying_users', 'conversion_percent'] : ['used_count', 'expires_at']);
   const [showForm, setShowForm] = useState(false);
   const [campaign, setCampaign] = useState({
     name: '',
@@ -61,20 +92,40 @@ export default function ArcMarketing() {
   const [promocode, setPromocode] = useState({
     code: '',
     discount_type: 'fixed',
-    discount_value: '0',
+    discount_value: '',
     max_uses: '100',
     duration_days: '30',
   });
-  const query = useQuery({ queryKey: ['arc-marketing'], queryFn: getMarketing });
+  const query = useQuery({
+    queryKey: ['arc-marketing', tab],
+    queryFn: ({ signal }) => getMarketing(tab, signal),
+    refetchInterval: tab === 'promocodes' ? 60000 : false,
+  });
 
-  const refresh = () => queryClient.invalidateQueries({ queryKey: ['arc-marketing'] });
+  const refresh = () => {
+    if (tab === 'links') {
+      resetReferralNetwork();
+      queryClient.invalidateQueries({ queryKey: ['referral-network'] });
+    }
+    return queryClient.invalidateQueries({ queryKey: ['arc-marketing'] });
+  };
+  const changeStatus = useMutation({
+    mutationFn: ({ id, active }: { id: number; active: boolean }) =>
+      (tab === 'links' ? updateMarketingCampaign : updateMarketingPromocode)(id, { is_active: active }),
+    onSuccess: async () => {
+      await refresh();
+      notify.success('Статус изменён');
+    },
+    onError: () => notify.error('Не удалось изменить статус. Проверьте права и повторите попытку.'),
+  });
   const createCampaign = useMutation({
     mutationFn: () => createMarketingCampaign({ ...campaign, entry_bonus_days: Number(campaign.entry_bonus_days), payment_bonus_days: Number(campaign.payment_bonus_days) }),
     onSuccess: () => {
-      notify.success('Реферальная ссылка создана');
+      notify.success('Рекламная ссылка создана');
       setShowForm(false);
       setCampaign({ name: '', code: '', entry_bonus_days: '0', payment_bonus_days: '0' });
-      refresh();
+      update({ search: '', status: '', sort: '' });
+      return refresh();
     },
     onError: () => notify.error('Не удалось создать ссылку. Проверьте код и название.'),
   });
@@ -86,57 +137,83 @@ export default function ArcMarketing() {
       setPromocode({
         code: '',
         discount_type: 'fixed',
-        discount_value: '0',
+        discount_value: '',
         max_uses: '100',
         duration_days: '30',
       });
-      refresh();
+      update({ search: '', status: '', sort: '' });
+      return refresh();
     },
     onError: () => notify.error('Не удалось создать промокод. Проверьте поля и уникальность кода.'),
   });
-  const campaigns = useMemo(() => (query.data?.campaigns || []) as CampaignItem[], [query.data]);
-  const promocodes = useMemo(() => (query.data?.promocodes || []) as PromocodeItem[], [query.data]);
+  const busy = changeStatus.isPending || createCampaign.isPending || createPromocode.isPending;
+  const needle = search.toLocaleLowerCase().trim();
+  const campaigns = useMemo(() => {
+    const items = (query.data?.campaigns || []) as CampaignItem[];
+    const matches = items.filter(item => (!status || !!item.is_active === (status === 'active')) &&
+      [item.name, item.code, item.link].some(text => text?.toLocaleLowerCase().includes(needle)));
+    if (sort === 'arrivals' || sort === 'paying_users' || sort === 'conversion_percent') {
+      matches.sort((a, b) => (b[sort] || 0) - (a[sort] || 0));
+    }
+    return matches;
+  }, [query.data, status, sort, needle]);
+  const promocodes = useMemo(() => {
+    const items = (query.data?.promocodes || []) as PromocodeItem[];
+    const matches = items.filter(item => (!status || promoState(item) === status) &&
+      item.code.toLocaleLowerCase().includes(needle));
+    if (sort === 'used_count') matches.sort((a, b) => (b.used_count || 0) - (a.used_count || 0));
+    if (sort === 'expires_at') {
+      const time = (item: PromocodeItem) => adminUtcDate(item.expires_at_utc ?? item.expires_at)?.getTime() ?? Infinity;
+      matches.sort((a, b) => time(a) - time(b));
+    }
+    return matches;
+  }, [query.data, query.dataUpdatedAt, status, sort, needle]);
+  const total = tab === 'links' ? campaigns.length : promocodes.length;
+  const start = Math.min(cursor, Math.max(0, Math.floor((total - 1) / pageSize) * pageSize));
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (!canEdit || busy) return;
     tab === 'links' ? createCampaign.mutate() : createPromocode.mutate();
   };
 
   return (
-    <div className="mx-auto w-full max-w-6xl px-4 py-5 sm:px-6">
+    <div className="ops-marketing">
       <header className="mb-6 flex flex-wrap items-center gap-3">
         <AdminBackButton />
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-52">
           <h1 className="text-2xl font-bold text-dark-50">Маркетинг</h1>
           <p className="mt-1 text-sm text-dark-400">
-            Реферальные ссылки и скидочные промокоды ArcVPN
+            {tab === 'links' ? 'Регистрации и покупки новых пользователей по рекламным ссылкам' : 'Скидки, сроки и лимиты использования'}
           </p>
         </div>
-        <button className="btn-primary" onClick={() => setShowForm((value) => !value)}>
+        {canEdit && <button className="ops-primary ops-find" disabled={busy} onClick={() => setShowForm((value) => !value)}>
           {showForm ? 'Закрыть' : tab === 'links' ? 'Создать ссылку' : 'Создать промокод'}
-        </button>
+        </button>}
       </header>
 
-      <div className="mb-5 flex gap-2 border-b border-dark-700">
+      <div className="ops-segment mb-5">
         {(
           [
-            ['links', 'Реферальные ссылки'],
+            ['links', 'Рекламные ссылки'],
             ['promocodes', 'Промокоды'],
           ] as const
         ).map(([value, label]) => (
           <button
             key={value}
+            disabled={busy}
             onClick={() => {
-              setTab(value);
+              if (value === tab) return;
+              update({ tab: value, status: '', sort: '', search: '' });
               setShowForm(false);
             }}
-            className={`border-b-2 px-4 py-3 text-sm font-medium ${tab === value ? 'border-accent-500 text-accent-400' : 'border-transparent text-dark-400 hover:text-dark-200'}`}
+            aria-pressed={tab === value}
           >
             {label}
           </button>
         ))}
       </div>
 
-      {showForm && (
+      {showForm && canEdit && (
         <form
           onSubmit={submit}
           className="mb-5 rounded-2xl border border-dark-700 bg-dark-900/80 p-4 sm:p-5"
@@ -157,7 +234,9 @@ export default function ArcMarketing() {
               <label className="text-sm text-dark-300">
                 Код ссылки
                 <input
-                  pattern="[A-Za-z0-9_-]{4,40}"
+                  pattern="[A-Za-z0-9_\-]{4,40}"
+                  maxLength={40}
+                  title="От 4 до 40 латинских букв, цифр, дефисов или подчёркиваний"
                   className="input mt-2"
                   value={campaign.code}
                   onChange={(e) => setCampaign({ ...campaign, code: e.target.value })}
@@ -197,7 +276,9 @@ export default function ArcMarketing() {
                 Код
                 <input
                   required
-                  pattern="[A-Za-z0-9_-]{3,32}"
+                  pattern="[A-Za-z0-9_\-]{3,32}"
+                  maxLength={32}
+                  title="От 3 до 32 латинских букв, цифр, дефисов или подчёркиваний"
                   className="input mt-2 uppercase"
                   value={promocode.code}
                   onChange={(e) =>
@@ -236,6 +317,7 @@ export default function ArcMarketing() {
                 <input
                   required
                   min={1}
+                  max={999999999999999}
                   type="number"
                   className="input mt-2"
                   value={promocode.max_uses}
@@ -260,18 +342,44 @@ export default function ArcMarketing() {
           )}
           <div className="mt-5 flex justify-end">
             <button
-              disabled={createCampaign.isPending || createPromocode.isPending}
-              className="btn-primary disabled:opacity-50"
+              disabled={busy || (tab === 'links' && !campaign.name.trim())}
+              className="ops-primary disabled:opacity-50"
             >
-              Создать
+              {busy ? 'Сохраняем…' : 'Создать'}
             </button>
           </div>
         </form>
       )}
 
-      {query.isLoading && <div className="py-16 text-center text-dark-400">Загрузка…</div>}
+      <div className="ops-feedback-filters mb-4 flex flex-wrap gap-2">
+        <input type="search" aria-label="Поиск в маркетинге" className="input min-w-0 flex-1"
+          placeholder={tab === 'links' ? 'Название, код или ссылка' : 'Код промокода'}
+          maxLength={100} value={input} onChange={(e) => setInput(e.target.value)} />
+        <select className="input w-auto" aria-label="Статус" value={status} onChange={e => update({ status: e.target.value })}>
+          <option value="">Все статусы</option>
+          <option value="active">Активные</option>
+          <option value="disabled">Выключенные</option>
+          {tab === 'promocodes' && <>
+            <option value="expired">Срок истёк</option>
+            <option value="exhausted">Лимит исчерпан</option>
+            <option value="invalid">Проверить срок</option>
+          </>}
+        </select>
+        <select className="input w-auto" aria-label="Сортировка" value={sort} onChange={e => update({ sort: e.target.value })}>
+          <option value="">Сначала новые</option>
+          {tab === 'links' ? <>
+            <option value="arrivals">Больше регистраций</option>
+            <option value="paying_users">Больше покупателей</option>
+            <option value="conversion_percent">Выше конверсия</option>
+          </> : <>
+            <option value="used_count">Чаще используют</option>
+            <option value="expires_at">Скоро истекают</option>
+          </>}
+        </select>
+      </div>
+      {query.isLoading && <div role="status" className="py-16 text-center text-dark-400">Загрузка…</div>}
       {query.isError && (
-        <div className="rounded-xl border border-error-500/30 bg-error-500/10 p-5 text-error-300">
+        <div role="alert" className="rounded-xl border border-error-500/30 bg-error-500/10 p-5 text-error-300">
           Не удалось загрузить маркетинг.{' '}
           <button className="underline" onClick={() => query.refetch()}>
             Повторить
@@ -279,17 +387,19 @@ export default function ArcMarketing() {
         </div>
       )}
 
+      {query.data && !query.isError && !total && (
+        <div className="rounded-xl bg-dark-900 p-6 text-center text-sm text-dark-400">
+          {needle || status ? <>По этим фильтрам ничего не найдено.{' '}
+            <button className="text-accent-300" onClick={() => update({ status: '', search: '' })}>Сбросить</button>
+          </> : tab === 'links' ? 'Рекламных ссылок пока нет' : 'Промокодов пока нет'}
+        </div>
+      )}
       {!query.isLoading && !query.isError && tab === 'links' && (
         <div className="space-y-3">
-          {campaigns.length === 0 && (
-            <div className="rounded-xl border border-dashed border-dark-700 p-10 text-center text-dark-400">
-              Реферальных ссылок пока нет
-            </div>
-          )}
-          {campaigns.map((item) => (
+          {campaigns.slice(start, start + pageSize).map((item) => (
             <article key={item.id} className="rounded-xl border border-dark-700 bg-dark-900/70 p-4">
               <div className="flex flex-wrap items-start gap-3">
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 flex-1 basis-52">
                   <div className="flex items-center gap-2">
                     <h2 className="truncate font-semibold text-dark-100">{item.name}</h2>
                     <span
@@ -303,27 +413,36 @@ export default function ArcMarketing() {
                   </p>
                 </div>
                 <button
-                  className="btn-secondary"
+                  className="ops-refresh"
                   onClick={() => copy(item.link || `ad_${item.code}`, notify)}
                 >
-                  Копировать
+                  {item.link ? 'Копировать ссылку' : 'Копировать код'}
                 </button>
-                <button
-                  className="btn-secondary"
-                  onClick={() =>
-                    updateMarketingCampaign(Number(item.id), { is_active: !item.is_active }).then(
-                      refresh,
-                    )
-                  }
+                {canEdit && <button
+                  className="ops-refresh"
+                  disabled={busy}
+                  onClick={() => changeStatus.mutate({ id: item.id, active: !item.is_active })}
                 >
                   {item.is_active ? 'Выключить' : 'Включить'}
-                </button>
+                </button>}
               </div>
               <div className="mt-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-                <Metric label="Переходы" value={item.arrivals || 0} />
-                <Metric label="Оплатили" value={item.paying_users || 0} />
-                <Metric label="Бонус за вход" value={`${item.entry_bonus_days || 0} дн.`} />
-                <Metric label="Бонус за оплату" value={`${item.payment_bonus_days || 0} дн.`} />
+                <Metric label="Регистрации" value={item.arrivals ?? '—'} />
+                <Metric label="Покупатели" value={item.paying_users ?? '—'} />
+                <Metric label="Конверсия" value={item.arrivals && item.conversion_percent != null
+                  ? item.conversion_percent.toLocaleString('ru-RU') + '%' : '—'} />
+                <Metric label="Покупки" value={item.paid_orders ?? '—'} />
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs leading-5 text-dark-400">
+                {item.repeat_paid_orders != null && <span>Повторных покупок · {item.repeat_paid_orders}</span>}
+                <span>{item.trial_duration_days ? `Триал · ${item.trial_duration_days} дн.` : `За регистрацию · ${item.entry_bonus_days || 0} дн.`}</span>
+                <span>За первую оплату · {item.payment_bonus_days || 0} дн.</span>
+                {!!item.arrivals && <Link className="text-accent-300" to="/admin/referral-network" state={{ backTo }}
+                  onClick={() => {
+                    const graph = useReferralNetworkStore.getState();
+                    graph.clearScope();
+                    graph.addScope({ type: 'campaign', id: item.id, label: item.name });
+                  }}>Реферальная сеть →</Link>}
               </div>
             </article>
           ))}
@@ -332,51 +451,47 @@ export default function ArcMarketing() {
 
       {!query.isLoading && !query.isError && tab === 'promocodes' && (
         <div className="space-y-3">
-          {promocodes.length === 0 && (
-            <div className="rounded-xl border border-dashed border-dark-700 p-10 text-center text-dark-400">
-              Промокодов пока нет
-            </div>
-          )}
-          {promocodes.map((item) => (
+          {promocodes.slice(start, start + pageSize).map((item) => {
+            const state = promoState(item);
+            return (
             <article
               key={item.id}
-              className="flex flex-wrap items-center gap-4 rounded-xl border border-dark-700 bg-dark-900/70 p-4"
+              className="grid min-w-0 items-center gap-3 rounded-xl border border-dark-700 bg-dark-900/70 p-4 md:grid-cols-[minmax(0,1fr)_auto]"
             >
-              <button
-                className="rounded-lg bg-dark-800 px-3 py-2 font-mono font-semibold text-accent-300"
-                onClick={() => copy(item.code, notify)}
-              >
-                {item.code}
-              </button>
-              <div className="min-w-[120px] flex-1 text-sm text-dark-300">
-                Скидка{' '}
-                <b className="text-dark-100">
-                  {item.discount_type === 'percent'
-                    ? `${item.discount_percent}%`
-                    : `${item.discount_rub} ₽`}
-                </b>
-                <div className="mt-1 text-xs text-dark-500">
-                  Использовано {item.used_count || 0} из {item.max_uses} · до{' '}
-                  {new Date(item.expires_at).toLocaleDateString('ru-RU')}
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <h2 className="break-all font-semibold text-dark-100">{item.code}</h2>
+                  <span className={`text-xs ${state === 'active' ? 'text-success-400' : 'text-dark-400'}`}>
+                    {promoLabels[state]}
+                  </span>
+                </div>
+                <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm text-dark-300">
+                  <span>Скидка {item.discount_type === 'percent' ? `${item.discount_percent}%` : `${item.discount_rub} ₽`}</span>
+                  <span>Использовано {item.used_count || 0} из {item.max_uses}</span>
+                  {state !== 'invalid' && <span className="text-dark-400">До {adminDate(item.expires_at_utc ?? item.expires_at)} МСК</span>}
                 </div>
               </div>
-              <span className={item.is_active ? 'text-success-400' : 'text-dark-500'}>
-                {item.is_active ? 'Активен' : 'Выключен'}
-              </span>
-              <button
-                className="btn-secondary"
-                onClick={() =>
-                  updateMarketingPromocode(Number(item.id), { is_active: !item.is_active }).then(
-                    refresh,
-                  )
-                }
-              >
-                {item.is_active ? 'Выключить' : 'Включить'}
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <button className="ops-refresh" onClick={() => copy(item.code, notify)}>Копировать</button>
+                {canEdit && (state === 'active' || state === 'disabled') && <button
+                  className="ops-refresh"
+                  disabled={busy}
+                  onClick={() => changeStatus.mutate({ id: item.id, active: !item.is_active })}
+                >
+                  {item.is_active ? 'Выключить' : 'Включить'}
+                </button>}
+              </div>
             </article>
-          ))}
+          );})}
         </div>
       )}
+      {total > pageSize && !query.isError && <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-sm text-dark-400">
+        <span>{start + 1}–{Math.min(total, start + pageSize)} из {total}</span>
+        <div className="flex gap-2">
+          <button className="ops-refresh" disabled={!start} onClick={() => setCursor(Math.max(0, start - pageSize))}>Назад</button>
+          <button className="ops-refresh" disabled={start + pageSize >= total} onClick={() => setCursor(start + pageSize)}>Далее</button>
+        </div>
+      </div>}
     </div>
   );
 }

@@ -8,12 +8,7 @@ PAYMENT = """p.status IN ('paid','succeeded')
              ELSE COALESCE(p.amount_cents,0) END > 0"""
 
 
-def paid_subscriber_stats(conn, now_utc='now', *, admin_telegram_ids=()):
-    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='payments' AND type='table'").fetchone():
-        return {'paid': 0, 'first_paid_today': 0}
-    trials = conn.execute("SELECT 1 FROM sqlite_master WHERE name='trial_entitlements' AND type='table'").fetchone()
-    exclude_trial = """AND NOT EXISTS(SELECT 1 FROM trial_entitlements te
-        WHERE te.vpn_key_id=k.id AND te.status='active')""" if trials else ''
+def _exclude_admins(admin_telegram_ids):
     admin_ids = tuple(dict.fromkeys(admin_telegram_ids))
     exclude_admin = ""
     if admin_ids:
@@ -22,12 +17,29 @@ def paid_subscriber_stats(conn, now_utc='now', *, admin_telegram_ids=()):
             SELECT 1 FROM users u
             WHERE u.id = p.user_id AND u.telegram_id IN ({placeholders})
         )"""
+    return exclude_admin, admin_ids
+
+
+def active_paid_subscriber_ids(conn, now_utc='now', *, admin_telegram_ids=()):
+    """SQL for both the dashboard count and the directory. Bind this subquery first (?1)."""
+    exclude_admin, admin_ids = _exclude_admins(admin_telegram_ids)
+    trials = conn.execute("SELECT 1 FROM sqlite_master WHERE name='trial_entitlements' AND type='table'").fetchone()
+    exclude_trial = """AND NOT EXISTS(SELECT 1 FROM trial_entitlements te
+        WHERE te.vpn_key_id=k.id AND te.status='active')""" if trials else ''
     from database.account_friend_access import active_sql
     gift = active_sql(conn, 'k.user_id', 'datetime(?1)')
-    active = conn.execute(f"""SELECT COUNT(DISTINCT k.user_id) FROM vpn_keys k
+    sql = f"""SELECT DISTINCT k.user_id FROM vpn_keys k
         WHERE datetime(k.expires_at)>datetime(?) {exclude_trial} AND NOT ({gift})
-          AND EXISTS(SELECT 1 FROM payments p WHERE p.user_id=k.user_id AND {PAYMENT} {exclude_admin})""",
-        (now_utc, *admin_ids)).fetchone()[0]
+          AND EXISTS(SELECT 1 FROM payments p WHERE p.user_id=k.user_id AND {PAYMENT} {exclude_admin})"""
+    return sql, (now_utc, *admin_ids)
+
+
+def paid_subscriber_stats(conn, now_utc='now', *, admin_telegram_ids=()):
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='payments' AND type='table'").fetchone():
+        return {'paid': 0, 'first_paid_today': 0}
+    exclude_admin, admin_ids = _exclude_admins(admin_telegram_ids)
+    sql, params = active_paid_subscriber_ids(conn, now_utc, admin_telegram_ids=admin_ids)
+    active = conn.execute(f"SELECT COUNT(*) FROM ({sql})", params).fetchone()[0]
     first = conn.execute(f"""WITH first_payment AS (
         SELECT p.user_id,MIN(datetime(p.paid_at)) AS first_at FROM payments p
         WHERE {PAYMENT} {exclude_admin} GROUP BY p.user_id)

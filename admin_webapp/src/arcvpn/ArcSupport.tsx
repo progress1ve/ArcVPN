@@ -1,8 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { Link, useNavigate, useParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft24Regular, Send24Filled } from '@fluentui/react-icons';
 import { access, getJson } from './api';
+import { usePermissionStore } from '@/store/permissions';
+import { useQueueFilters } from './useQueueFilters';
 import { adminDate, adminDateParts, supportStatus } from './profileFormat';
 
 const control =
@@ -40,17 +42,19 @@ function messageTime(row: ThreadPreview) {
 export default function ArcSupport() {
   const navigate = useNavigate();
   const { ticketId } = useParams();
-  const id = Number(ticketId) || null;
-  const [params] = useSearchParams();
-  const [status, setStatus] = useState(params.get('status') === 'waiting' ? 'waiting' : ''),
-    [order, setOrder] = useState('newest'),
-    [search, setSearch] = useState(''),
-    [cursor, setCursor] = useState(0),
-    [drafts, setDrafts] = useState<Record<number, string>>({}),
+  const id = Number.isSafeInteger(Number(ticketId)) && Number(ticketId) > 0 ? Number(ticketId) : null;
+  const { option, search, input, setInput, update, cursor, setCursor, suffix, backTo } = useQueueFilters();
+  const status = option('status', ['waiting', 'handoff', 'unread', ...Object.keys(supportStatus)]);
+  const order = option('order', ['created', 'unreviewed', 'waiting'], 'newest');
+  const listUrl = '/admin/tickets' + suffix;
+  const canViewProfile = usePermissionStore(s => s.hasPermission('users:read'));
+  const [drafts, setDrafts] = useState<Record<number, { body: string; revision?: number }>>({}),
     [notice, setNotice] = useState('');
   const client = useQueryClient();
-  const permissions = useQuery({ queryKey: ['arc-support-access'], queryFn: access });
-  const canReply =
+  const permissionsLoaded = usePermissionStore(s => s.isLoaded);
+  const mayRespond = usePermissionStore(s => s.hasPermission('tickets:reply'));
+  const permissions = useQuery({ queryKey: ['arc-support-access'], queryFn: access, enabled: !permissionsLoaded });
+  const canReply = permissionsLoaded ? mayRespond :
     permissions.data?.role === 'owner' ||
     permissions.data?.permissions?.includes('*') ||
     permissions.data?.permissions?.includes('support.reply');
@@ -58,37 +62,40 @@ export default function ArcSupport() {
     queryKey: ['arc-support-list', status, order, search, cursor],
     queryFn: () =>
       getJson(
-        `/api/admin/support/threads?${new URLSearchParams({ status, order, q: search, cursor: String(cursor), limit: '25' })}`,
+        `/api/admin/support/threads?${new URLSearchParams({ status, order, q: search.trim().replace(/^@/, ''), cursor: String(cursor), limit: '25' })}`,
       ),
     refetchInterval: 15000,
   });
   const detail = useQuery({
     queryKey: ['arc-support-thread', id],
-    queryFn: () => getJson(`/api/admin/support/threads/${id}`),
+    queryFn: ({ signal }) => getJson(`/api/admin/support/threads/${id}`, { signal }),
     enabled: !!id,
     refetchInterval: 15000,
   });
   const refresh = (threadId: number) => {
     client.invalidateQueries({ queryKey: ['arc-support-unread'] });
     client.invalidateQueries({ queryKey: ['arc-support-list'] });
-    client.invalidateQueries({ queryKey: ['arc-support-thread', threadId] });
     client.invalidateQueries({ queryKey: ['arc-user-profile'] });
     client.invalidateQueries({ queryKey: ['ops-waiting'] });
+    return client.invalidateQueries({ queryKey: ['arc-support-thread', threadId] });
   };
   const reply = useMutation({
-    mutationFn: ({ threadId, body }: { threadId: number; body: string }) =>
+    mutationFn: ({ threadId, body, revision }: { threadId: number; body: string; revision?: number }) =>
       getJson(`/api/admin/support/threads/${threadId}`, {
         method: 'POST',
-        body: JSON.stringify({ body }),
+        body: JSON.stringify({ body, revision }),
       }),
-    onSuccess: (_data, variables) => {
-      setDrafts((prev) => ({ ...prev, [variables.threadId]: '' }));
+    onSuccess: (data, variables) => {
+      setDrafts((prev) => ({ ...prev, [variables.threadId]: { body: '' } }));
       if (id === variables.threadId) {
         follow.current = true;
-        setNotice('Ответ отправлен.');
+        setNotice(data.telegram_notified === false
+          ? 'Ответ сохранён в кабинете. Уведомить в Telegram не удалось.'
+          : 'Ответ отправлен.');
       }
-      refresh(variables.threadId);
+      return refresh(variables.threadId);
     },
+    onError: (_error, variables) => refresh(variables.threadId),
   });
   const changeStatus = useMutation({
     mutationFn: ({ threadId, value }: { threadId: number; value: string }) =>
@@ -98,7 +105,7 @@ export default function ArcSupport() {
       }),
     onSuccess: (_data, variables) => {
       if (id === variables.threadId) setNotice('Статус сохранён.');
-      refresh(variables.threadId);
+      return refresh(variables.threadId);
     },
   });
   const thread = detail.data?.thread;
@@ -109,23 +116,29 @@ export default function ArcSupport() {
       }),
     onSuccess: (_data, variables) => {
       if (id === variables.threadId) setNotice(variables.enabled ? 'ИИ включён для новых сообщений пользователя.' : 'ИИ выключен. Диалог ведёт менеджер.');
-      refresh(variables.threadId);
+      return refresh(variables.threadId);
     },
   });
+  const busy = reply.isPending || changeStatus.isPending || changeAi.isPending;
+  const lastId = detail.data?.messages?.at(-1)?.id;
   useEffect(() => {
     if (thread?.id) {
       client.invalidateQueries({ queryKey: ['arc-support-unread'] });
       client.invalidateQueries({ queryKey: ['arc-support-list'] });
     }
-  }, [thread?.id, detail.dataUpdatedAt, client]);
+  }, [thread?.id, lastId, client]);
+  useEffect(() => {
+    const total = listing.data?.total;
+    if (cursor && total != null && cursor >= total) setCursor(Math.max(0, Math.floor((total - 1) / 25) * 25));
+  }, [listing.data?.total, cursor, setCursor]);
   const rows = listing.data?.threads || [];
-  const draft = id ? drafts[id] || '' : '';
+  const draft = id ? drafts[id]?.body || '' : '';
+  const staleDraft = !!(id && draft && drafts[id]?.revision !== detail.data?.revision);
   const host = useRef<HTMLDivElement>(null);
   const inbox = useRef<HTMLElement>(null);
   const history = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const paneHeight = useRef(0);
-  const lastId = detail.data?.messages?.at(-1)?.id;
   useLayoutEffect(() => {
     follow.current = true;
     setNotice('');
@@ -174,19 +187,15 @@ export default function ArcSupport() {
             aria-label="Поиск обращений"
             className={`${control} min-w-0 flex-1`}
             placeholder="Имя, @username или Telegram ID"
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value.replace(/^@/, ''));
-              setCursor(0);
-            }}
+            type="search"
+            maxLength={100}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
           />
           <select
             aria-label="Фильтр обращений"
             value={status}
-            onChange={(e) => {
-              setStatus(e.target.value);
-              setCursor(0);
-            }}
+            onChange={(e) => update({ status: e.target.value })}
             className={control}
           >
             <option value="">Все статусы</option>
@@ -203,10 +212,7 @@ export default function ArcSupport() {
             aria-label="Порядок обращений"
             className={`${control} max-w-full`}
             value={order}
-            onChange={(e) => {
-              setOrder(e.target.value);
-              setCursor(0);
-            }}
+            onChange={(e) => update({ order: e.target.value === 'newest' ? '' : e.target.value })}
           >
             <option value="newest">Свежие сверху</option>
             <option value="created">По дате создания</option>
@@ -239,7 +245,7 @@ export default function ArcSupport() {
             <Link
               key={row.id}
               onClick={() => setNotice('')}
-              to={`/admin/tickets/${row.id}`}
+              to={`/admin/tickets/${row.id}${suffix}`}
               className="ticket-row"
               aria-current={id === row.id ? 'page' : undefined}
             >
@@ -258,7 +264,7 @@ export default function ArcSupport() {
           ))}
           {listing.data && (cursor > 0 || listing.data.next_cursor != null) && (
             <div className="flex items-center justify-between gap-2 p-3">
-              <span className="text-xs text-dark-400">{listing.data.total} обращений</span>
+              <span className="text-xs text-dark-400">{cursor + 1}–{cursor + rows.length} из {listing.data.total}</span>
               <div className="flex gap-1">
                 <button
                   className={control}
@@ -291,12 +297,12 @@ export default function ArcSupport() {
                 <strong>{rows[0].first_name || rows[0].username || 'Пользователь'}</strong>
                 <p>Автор · {lastAuthor(rows[0])} · {messageTime(rows[0])} МСК</p>
                 <p className="line-clamp-2">{rows[0].last_message}</p>
-                <Link className="ops-primary" to={'/admin/tickets/' + rows[0].id}>Открыть диалог</Link>
+                <Link className="ops-primary" to={'/admin/tickets/' + rows[0].id + suffix}>Открыть диалог</Link>
               </>}
             </div>
           )}
 
-          {id && !thread && <button type="button" className="ticket-back ticket-mobile" aria-label="К списку обращений" onClick={() => navigate('/admin/tickets')}>
+          {id && !thread && <button type="button" className="ticket-back ticket-mobile" aria-label="К списку обращений" onClick={() => navigate(listUrl)}>
             <ArrowLeft24Regular />
           </button>}
           {detail.isLoading && id && (
@@ -315,16 +321,17 @@ export default function ArcSupport() {
           {thread && (
             <>
               <header className="ticket-person">
-                <button type="button" className="ticket-back ticket-mobile" aria-label="К списку обращений" onClick={() => navigate('/admin/tickets')}>
+                <button type="button" className="ticket-back ticket-mobile" aria-label="К списку обращений" onClick={() => navigate(listUrl)}>
                   <ArrowLeft24Regular />
                 </button>
                 <div className="min-w-0 flex-1">
-                  <Link
+                  {canViewProfile ? <Link
                     className="break-words text-lg font-semibold text-accent-400"
                     to={`/admin/users/${thread.telegram_id}`}
+                    state={{ backTo }}
                   >
                     {thread.first_name || thread.username || `ID ${thread.telegram_id}`} →
-                  </Link>
+                  </Link> : <strong className="break-words">{thread.first_name || thread.username || 'Пользователь'}</strong>}
                   <p className="mt-1 text-xs text-dark-400">
                     {thread.username ? `@${thread.username} · ` : ''}ID {thread.telegram_id}
                   </p>
@@ -332,7 +339,7 @@ export default function ArcSupport() {
                 <select
                   aria-label="Статус диалога"
                   className={control}
-                  disabled={!canReply || changeStatus.isPending || reply.isPending}
+                  disabled={!canReply || busy}
                   value={thread.status}
                   onChange={(e) =>
                     changeStatus.mutate({ threadId: thread.id, value: e.target.value })
@@ -350,7 +357,7 @@ export default function ArcSupport() {
                   {thread.status === 'closed' ? 'Обращение закрыто' :
                     thread.ai_handoff_reason ? handoffReason[thread.ai_handoff_reason] || 'Нужен менеджер' : 'ИИ отвечает на новые сообщения'}
                 </p>
-                <button type="button" className={`${control} shrink-0`} disabled={!canReply || changeAi.isPending || thread.status === 'closed'}
+                <button type="button" className={`${control} shrink-0`} disabled={!canReply || busy || thread.status === 'closed'}
                   onClick={() => id && changeAi.mutate({ threadId: id, enabled: !!thread.ai_handoff_reason })}>
                   {changeAi.isPending ? 'Сохраняем…' : thread.ai_handoff_reason ? 'Включить ИИ' : 'Выключить ИИ'}
                 </button>
@@ -401,9 +408,9 @@ export default function ArcSupport() {
                 className="ticket-compose"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (id && canReply && thread.status !== 'closed' && draft.trim() && !reply.isPending) {
+                  if (id && canReply && thread.status !== 'closed' && draft.trim() && !busy && !staleDraft) {
                     setNotice('');
-                    reply.mutate({ threadId: id, body: draft.trim() });
+                    reply.mutate({ threadId: id, body: draft.trim(), revision: drafts[id]?.revision });
                   }
                 }}
               >
@@ -412,7 +419,13 @@ export default function ArcSupport() {
                   aria-label="Ответ менеджера"
                   value={draft}
                   disabled={!canReply || reply.isPending || thread.status === 'closed'}
-                  onChange={(e) => id && setDrafts((prev) => ({ ...prev, [id]: e.target.value }))}
+                  onChange={(e) => {
+                    if (!id) return;
+                    const body = e.target.value;
+                    setDrafts(prev => ({ ...prev, [id]: {
+                      body, revision: prev[id]?.body ? prev[id].revision : detail.data?.revision,
+                    } }));
+                  }}
                   maxLength={4000}
                   rows={2}
                   placeholder={
@@ -427,14 +440,27 @@ export default function ArcSupport() {
                   className="ops-primary"
                   aria-label="Отправить ответ"
                   title="Ответ появится в кабинете. Пользователь Telegram получит уведомление."
-                  disabled={!canReply || !draft.trim() || reply.isPending || thread.status === 'closed'}
+                  disabled={!canReply || !draft.trim() || busy || staleDraft || thread.status === 'closed'}
                 >
                   <Send24Filled aria-hidden />
                   <span>{reply.isPending ? 'Отправляем…' : 'Отправить'}</span>
                 </button>
-                {([reply, changeStatus, changeAi].some(m => m.isError && m.variables?.threadId === id)) && (
+                {staleDraft && id && (
+                  <p role="alert" className="text-xs text-warning-300">
+                    Переписка изменилась. Проверьте последние сообщения.{' '}
+                    <button type="button" className="underline" onClick={() => {
+                      reply.reset();
+                      setDrafts(prev => ({ ...prev, [id]: { body: draft, revision: detail.data?.revision } }));
+                    }}>Я проверил</button>
+                  </p>
+                )}
+                {!staleDraft && ([reply, changeStatus, changeAi].some(m => m.isError && m.variables?.threadId === id)) && (
                   <p role="alert" className="text-xs text-error-400">
-                    Действие не удалось. Текст ответа сохранён.
+                    {reply.isError && reply.variables?.threadId === id
+                      ? (reply.error as { data?: { error?: string } }).data?.error === 'support_reply_changed'
+                        ? 'Переписка изменилась. Проверьте последние сообщения. Черновик сохранён.'
+                        : 'Отправку не удалось подтвердить. Перед повтором проверьте переписку. Черновик сохранён.'
+                      : 'Изменение не сохранено. Повторите попытку.'}
                   </p>
                 )}
                 {notice && (

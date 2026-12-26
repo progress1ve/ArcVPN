@@ -300,16 +300,16 @@ export interface FinancialStats {
   income_month_rubles: number;
   income_total_kopeks: number;
   income_total_rubles: number;
-  subscription_income_kopeks: number;
-  subscription_income_rubles: number;
+  subscription_income_kopeks: number | null;
+  subscription_income_rubles: number | null;
 }
 
 export interface ServerStats {
   total_servers: number;
   available_servers: number;
   servers_with_connections: number;
-  total_revenue_kopeks: number;
-  total_revenue_rubles: number;
+  total_revenue_kopeks: number | null;
+  total_revenue_rubles: number | null;
 }
 
 export interface TariffStatItem {

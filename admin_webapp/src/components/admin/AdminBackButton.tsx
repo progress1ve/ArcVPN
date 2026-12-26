@@ -70,6 +70,7 @@ export function AdminBackButton({ to = '/admin', replace, className }: AdminBack
     <Link
       to={resolveAdminBackTarget(location.state, to)}
       replace={replace}
+      aria-label="Назад"
       className={
         className ||
         'flex h-10 w-10 items-center justify-center rounded-xl border border-dark-700 bg-dark-800 transition-colors hover:border-dark-600'

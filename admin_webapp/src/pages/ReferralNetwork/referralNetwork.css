@@ -1,0 +1,49 @@
+.arc-admin-network:fullscreen { inset: 0 !important; }
+.arc-admin-network button { border-radius: 999px; }
+.arc-network-body {
+  display: grid;
+  grid-template-rows: auto minmax(0,1fr) auto;
+  height: 100%;
+  padding-bottom: max(12px, var(--safe-bottom), env(safe-area-inset-bottom, 0px));
+}
+.arc-network-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0,1fr));
+  gap: 8px;
+  width: min(100% - 32px, 1328px);
+  margin: 0 auto;
+  font-variant-numeric: tabular-nums;
+}
+.arc-network-summary > div {
+  background: var(--panel-card);
+  border-radius: 18px;
+  padding: 12px 16px;
+}
+.arc-network-summary dt { color: var(--ops-muted); font-size: 13px; }
+.arc-network-summary dd { color: var(--panel-main); font-size: 20px; font-weight: 600; overflow-wrap: anywhere; }
+.arc-network-summary > div:last-child dd { color: var(--ops-accent); }
+.arc-admin-network .arc-network-canvas { background: #000; position: relative; }
+.arc-admin-network .arc-network-controls {
+  margin: auto;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--panel-card);
+  border-color: #343438;
+}
+.arc-network-controls button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 42px;
+  color: var(--panel-main);
+}
+.arc-network-controls button:hover { background: var(--ops-hover); }
+@media (max-width: 639px) {
+  .arc-network-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); width: calc(100% - 24px); gap: 6px; }
+  .arc-network-summary > div { padding: 7px 12px; border-radius: 15px; }
+  .arc-network-summary dt { font-size: 12px; }
+  .arc-network-summary dd { font-size: 16px; }
+}
+@media (max-height: 530px) {
+  .arc-network-summary { display: none; }
+}

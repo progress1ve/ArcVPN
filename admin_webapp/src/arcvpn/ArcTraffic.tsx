@@ -1,28 +1,56 @@
-import { useState } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { useQueueFilters } from './useQueueFilters';
+import { useSearchParams, Link, useNavigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { SectionHeading } from '@/components/admin/SectionHeading';
 import { getJson } from './api';
 import { adminDate, gigabytes } from './profileFormat';
 
+type TrafficRow = {
+  user_id: number;
+  telegram_id: number;
+  username?: string;
+  first_name?: string;
+  main_bytes: number;
+  lte_bytes: number;
+  total_bytes: number;
+};
+
 const control =
   'rounded-lg border border-dark-700 bg-dark-900 px-3 py-2 text-sm text-dark-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent-400 disabled:opacity-40';
 export default function ArcTraffic() {
   const navigate = useNavigate();
-  const [period, setPeriod] = useState(7),
-    [search, setSearch] = useState(''),
-    [offset, setOffset] = useState(0),
-    [sort, setSort] = useState('total_bytes'),
-    [descending, setDescending] = useState(true),
-    [start, setStart] = useState(''),
-    [end, setEnd] = useState(''),
-    [custom, setCustom] = useState(false);
-  const valid = !custom || Boolean(start && end && start <= end);
+  const [params] = useSearchParams();
+  const {
+    input,
+    setInput,
+    search,
+    update,
+    cursor: offset,
+    option,
+    setCursor: setOffset,
+    backTo,
+  } = useQueueFilters();
+  const period = Number(option('period', ['1', '7', '30'], '7'));
+  const sort = option('sort', ['main_bytes', 'lte_bytes', 'total_bytes'], 'total_bytes');
+  const descending = params.get('order') !== 'asc';
+  const start = params.get('start') || '';
+  const end = params.get('end') || '';
+  const custom = params.get('custom') === '1';
+  const today = new Date().toISOString().slice(0, 10);
+  const valid =
+    !custom ||
+    Boolean(
+      start &&
+        end &&
+        start <= end &&
+        end <= today &&
+        Date.parse(end) - Date.parse(start) < 366 * 86400000,
+    );
   const query = useQuery({
     queryKey: ['arc-traffic', period, search, offset, sort, descending, custom, start, end],
     queryFn: () => {
       const params = new URLSearchParams({
-        search,
+        search: search.trim().replace(/^@/, ''),
         offset: String(offset),
         limit: '25',
         sort_by: sort,
@@ -39,9 +67,7 @@ export default function ArcTraffic() {
   });
   const data = query.data;
   const sortBy = (column: string) => {
-    setDescending(sort === column ? !descending : true);
-    setSort(column);
-    setOffset(0);
+    update({ sort: column, order: sort === column && descending ? 'asc' : '' });
   };
   return (
     <main className="min-w-0 space-y-5 pb-12">
@@ -60,16 +86,14 @@ export default function ArcTraffic() {
           Обновить
         </button>
       </header>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="ops-traffic-period flex flex-wrap items-center gap-2">
         {[1, 7, 30].map((days) => (
           <button
             key={days}
             aria-pressed={!custom && period === days}
             className={`${control} ${!custom && period === days ? 'border-accent-500 text-accent-300' : ''}`}
             onClick={() => {
-              setPeriod(days);
-              setCustom(false);
-              setOffset(0);
+              update({ period: days, custom: '' });
             }}
           >
             {days === 1 ? 'Сегодня' : `${days} дней`}
@@ -79,8 +103,7 @@ export default function ArcTraffic() {
           className={control}
           aria-pressed={custom}
           onClick={() => {
-            setCustom(!custom);
-            setOffset(0);
+            update({ custom: custom ? '' : '1' });
           }}
         >
           Свои даты
@@ -89,10 +112,10 @@ export default function ArcTraffic() {
           className={`${control} min-w-0 flex-1 sm:max-w-sm`}
           aria-label="Поиск в расходе трафика"
           placeholder="Имя, @username или Telegram ID"
-          value={search}
+          maxLength={100}
+          value={input}
           onChange={(e) => {
-            setSearch(e.target.value);
-            setOffset(0);
+            setInput(e.target.value);
           }}
         />
       </div>
@@ -102,11 +125,11 @@ export default function ArcTraffic() {
             С{' '}
             <input
               type="date"
+              max={today}
               aria-label="Начало периода"
               value={start}
               onChange={(e) => {
-                setStart(e.target.value);
-                setOffset(0);
+                update({ start: e.target.value });
               }}
               className={control}
             />
@@ -115,17 +138,19 @@ export default function ArcTraffic() {
             По{' '}
             <input
               type="date"
+              max={today}
               aria-label="Конец периода"
               value={end}
               onChange={(e) => {
-                setEnd(e.target.value);
-                setOffset(0);
+                update({ end: e.target.value });
               }}
               className={control}
             />
           </label>
           {!valid && (
-            <p className="self-center text-xs text-warning-400">Укажите даты по порядку.</p>
+            <p className="self-center text-xs text-warning-400">
+              Выберите до 366 дней включительно, не позднее сегодняшнего дня по UTC.
+            </p>
           )}
         </div>
       )}
@@ -145,8 +170,12 @@ export default function ArcTraffic() {
       {data && (
         <>
           <p className="text-xs text-dark-400">
-            {data.start_date} — {data.end_date} включительно · дни UTC · Обновлено{' '}
-            {adminDate(data.as_of)} МСК
+            {data.start_date && data.end_date && (
+              <>
+                {data.start_date} — {data.end_date} включительно · дни UTC
+              </>
+            )}
+            {data.as_of && <> · Обновлено {adminDate(data.as_of)} МСК</>}
           </p>
           <section
             className="grid gap-3 sm:grid-cols-3"
@@ -172,7 +201,8 @@ export default function ArcTraffic() {
               <p className="text-xs text-dark-400">Всего · все пользователи</p>
               <p className="mt-1 text-2xl font-semibold text-dark-100">
                 {Number.isFinite(data.groups.main.bytes) && Number.isFinite(data.groups.lte.bytes)
-                  ? gigabytes(data.groups.main.bytes + data.groups.lte.bytes) : 'Нет данных'}
+                  ? gigabytes(data.groups.main.bytes + data.groups.lte.bytes)
+                  : 'Нет данных'}
               </p>
             </div>
           </section>
@@ -206,19 +236,22 @@ export default function ArcTraffic() {
                 <option value="main_bytes">По обычному трафику</option>
                 <option value="lte_bytes">По LTE-трафику</option>
               </select>
-              <button className={control} onClick={() => setDescending(!descending)}>
+              <button
+                className={control}
+                onClick={() => update({ order: descending ? 'asc' : '' })}
+              >
                 {descending ? 'По убыванию ↓' : 'По возрастанию ↑'}
               </button>
             </div>
             {data.items.length === 0 && (
               <p className="p-5 text-sm text-dark-400">Пользователей по этому запросу нет.</p>
             )}
-            {data.items.map((row: Record<string, any>) => (
+            {data.items.map((row: TrafficRow) => (
               <article
                 key={row.user_id}
                 className="grid min-w-0 gap-3 border-b border-dark-700/70 px-4 py-4 last:border-b-0 sm:grid-cols-[minmax(0,1fr)_130px_130px_130px] sm:gap-4 sm:px-5"
               >
-                <Link className="min-w-0" to={`/admin/users/${row.telegram_id}`}>
+                <Link state={{ backTo }} className="min-w-0" to={`/admin/users/${row.telegram_id}`}>
                   <b className="break-words text-sm text-dark-100 hover:text-accent-300">
                     {row.first_name || row.username || 'Без имени'}
                   </b>
@@ -236,7 +269,7 @@ export default function ArcTraffic() {
                     <div key={key} className="text-sm tabular-nums text-dark-200 sm:text-right">
                       <small className="mb-1 block text-xs text-dark-400 sm:hidden">{label}</small>
                       <span className={key === 'total_bytes' ? 'font-semibold' : ''}>
-                        {gigabytes(row[key])}
+                        {gigabytes(row[key as 'main_bytes' | 'lte_bytes' | 'total_bytes'])}
                       </span>
                     </div>
                   ))}

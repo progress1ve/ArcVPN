@@ -165,6 +165,38 @@ def test_disabled_promocode_is_rejected_without_recording_usage(campaign_db):
 
 
 @pytest.mark.skipif(api is None, reason=f"subscription_api unavailable: {IMPORT_ERROR}")
+@pytest.mark.parametrize("route,payload", [
+    ("campaigns", {"is_active": "false"}),
+    ("campaigns", {"entry_bonus_days": 1.5}),
+    ("campaigns", {"invalid": 2}),
+    ("promocodes", {"is_active": "0"}),
+    ("promocodes", {"max_uses": 2**65}),
+    ("promocodes", {"expires_at": "bad date"}),
+    ("promocodes", ["invalid"]),
+])
+def test_invalid_marketing_updates_have_no_side_effects(route, payload, monkeypatch):
+    monkeypatch.setattr(api, "_admin_authorized", lambda _permission: True)
+    monkeypatch.setattr(db_campaigns, "update_campaign", lambda *a, **k: pytest.fail("unexpected write"))
+    monkeypatch.setattr(db_promocodes, "update_promocode", lambda *a, **k: pytest.fail("unexpected write"))
+    response = api.app.test_client().patch(f"/api/admin/{route}/1", json=payload)
+    assert response.status_code == 400
+
+
+@pytest.mark.skipif(api is None, reason=f"subscription_api unavailable: {IMPORT_ERROR}")
+def test_admin_promocode_expiry_is_unambiguous(monkeypatch):
+    monkeypatch.setattr(api, "_admin_authorized", lambda _permission: True)
+    monkeypatch.setattr(db_promocodes, "get_all_promocodes", lambda: [
+        {"expires_at": "2000-01-01T04:00:00+03:00"},
+        {"expires_at": "invalid"},
+    ])
+    response = api.app.test_client().get("/api/admin/promocodes")
+    first, second = response.get_json()["promocodes"]
+    assert first["expires_at_utc"] == "2000-01-01T01:00:00+00:00"
+    assert first["expired"] is True
+    assert second["expires_at_utc"] is None
+
+
+@pytest.mark.skipif(api is None, reason=f"subscription_api unavailable: {IMPORT_ERROR}")
 def test_campaign_admin_api_returns_deep_links_and_aggregates(monkeypatch):
     monkeypatch.setattr(api, "_admin_authorized", lambda _permission: True)
     monkeypatch.setattr(api, "_get_bot_username", lambda: "arcvpn_test_bot")

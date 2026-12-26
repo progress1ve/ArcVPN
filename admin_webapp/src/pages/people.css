@@ -1,0 +1,214 @@
+.admin-workspace .admin-people {
+  container: people / inline-size;
+}
+.admin-people .people-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+  scroll-margin-top: 84px;
+  font-size: 14px;
+}
+.people-filters select {
+  width: 100%;
+}
+.people-tools,
+.people-pages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  align-items: center;
+  font-size: 14px;
+}
+.people-pages {
+  justify-content: space-between;
+}
+.people-tools {
+  padding-block: 6px;
+  min-height: 52px;
+  color: var(--ops-muted);
+}
+.people-tools button,
+.people-tools label {
+  display: flex;
+  align-items: center;
+  min-height: 42px;
+}
+.people-summary {
+  padding-inline: 14px;
+  border-radius: 18px;
+  margin-bottom: 12px;
+  background: var(--panel-card);
+}
+.admin-people input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
+  cursor: pointer;
+  accent-color: var(--ops-accent);
+}
+.admin-workspace .admin-people .people-row {
+  display: flex;
+  padding: 0 16px 0 2px;
+  align-items: stretch;
+  gap: 0;
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.admin-workspace .admin-people .people-row[data-checked='true'] {
+  background: rgb(91 140 255 / 10%);
+}
+.people-check {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  cursor: pointer;
+  flex: none;
+}
+.admin-workspace .people-row .people-detail {
+  display: grid;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 0;
+  grid-template-columns:
+    minmax(0, 1.6fr) minmax(0, 1fr) minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 0.84fr)
+    18px;
+  min-width: 0;
+  flex: auto;
+  color: var(--panel-main);
+  text-align: left;
+  border-radius: 0;
+  outline-offset: -2px;
+}
+.people-detail small {
+  display: block;
+  color: var(--ops-muted);
+  font-size: 12px;
+  margin-top: 3px;
+}
+.people-id {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+}
+.people-id b {
+  font-weight: 600;
+  font-size: 15px;
+}
+.people-id small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.people-initial {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  width: 38px;
+  height: 38px;
+  flex: none;
+  background: rgb(91 140 255 / 15%);
+  color: var(--ops-accent);
+  font-weight: 600;
+}
+.people-spent {
+  text-align: right;
+}
+.people-detail > svg {
+  color: var(--ops-muted);
+  width: 18px;
+}
+@container people (width < 880px) {
+  .admin-workspace .people-row .people-detail {
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) minmax(0, 1fr);
+    gap: 10px 14px;
+  }
+  .people-id {
+    grid-column: span 2;
+  }
+  .people-detail > svg {
+    display: none;
+  }
+  .people-access {
+    text-align: right;
+  }
+  .admin-people .people-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .people-filters > div {
+    grid-column: 1/-1;
+  }
+}
+@container people (width < 530px) {
+  .admin-workspace .people-row .people-detail {
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+    gap: 10px 6px;
+    font-size: 13px;
+  }
+  .admin-workspace .admin-people .people-row {
+    padding-right: 12px;
+  }
+  .people-check {
+    align-items: start;
+    padding-top: 25px;
+    width: 38px;
+  }
+  .people-access {
+    text-align: left;
+  }
+  .people-presence {
+    text-align: right;
+  }
+  .people-detail small {
+    font-size: 11px;
+  }
+  .people-tools {
+    font-size: 13px;
+    gap: 4px 10px;
+  }
+  .people-initial {
+    width: 34px;
+    height: 34px;
+  }
+  .admin-people .people-filters {
+    gap: 7px;
+  }
+  .admin-people .people-filters select {
+    font-size: 13px;
+    padding-inline: 10px 24px;
+  }
+  .admin-people .people-guests span {
+    display: none;
+  }
+  .admin-people .people-guests {
+    justify-content: center;
+    padding-inline: 0;
+    width: 42px;
+  }
+  .admin-people .admin-user-stats .admin-stat-card {
+    padding: 11px 9px;
+  }
+  .admin-people .admin-stat-card > div:nth-child(2) > span {
+    display: none;
+  }
+  .admin-people .admin-user-stats,
+  .admin-people > header {
+    margin-bottom: 12px;
+  }
+  .admin-people .admin-stat-card > div:first-child span {
+    font-size: 12px;
+  }
+  .admin-people .admin-stat-card > div:nth-child(2) {
+    margin-top: 3px;
+  }
+}
+
+@container people (width < 336px) {
+  .admin-people .people-filters select {
+    font-size: 12px;
+    padding-inline: 8px 20px;
+  }
+  .admin-people .admin-stat-card > div:first-child span {
+    font-size: 11px;
+  }
+}

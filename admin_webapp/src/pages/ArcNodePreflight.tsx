@@ -1,10 +1,11 @@
+import { adminFetch } from '@/arcvpn/adminFetch';
 import { useState } from 'react';
 
 type HostKey = { fingerprint: string; algorithm: string };
 type Preflight = { host: string; port: number; system: string; fingerprint: string };
 
 async function post<T>(path: string, body: Record<string, unknown>): Promise<T> {
-  const response = await fetch(path, {
+  const response = await adminFetch(path, {
     method: 'POST',
     credentials: 'include',
     cache: 'no-store',

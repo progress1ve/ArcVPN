@@ -257,3 +257,58 @@ def test_weekly_summary_is_not_limited_to_search_or_status(client, detail_db):
     assert response['total'] == 0
     assert sorted((row['previous'], row['orders']) for row in response['weekly']) == [(0, 1), (1, 1)]
     assert client.get("/api/admin/payments?status=successful").get_json()['total'] == 2
+
+
+def test_admin_directory_literal_handle_email_and_internal_id(client, detail_db):
+    detail_db.execute("ALTER TABLE users ADD COLUMN email TEXT")
+    detail_db.execute("UPDATE users SET username='friendXone',email='reader@example.test' WHERE id=3")
+    detail_db.execute("UPDATE users SET first_name='Лидия' WHERE id=2")
+    for term, expected in (('@friend_one', [2]), ('%', []), ('лидия', [2]), ('#3', [3]),
+                           ('Reader@example.test', [3]), ('Reader@example', [])):
+        response = client.get('/api/admin/users', query_string={'q': term}).get_json()
+        assert [row['id'] for row in response['users']] == expected
+        assert all('email' not in row for row in response['users'])
+
+
+def test_admin_directory_filters_and_live_sort(client, detail_db, monkeypatch):
+    detail_db.execute("ALTER TABLE users ADD COLUMN is_banned INTEGER DEFAULT 0")
+    detail_db.execute("UPDATE users SET is_banned=1 WHERE id=3")
+    monkeypatch.setattr(api, '_admin_live_presence', lambda: (
+        True, {2: {'online_at': '2030-01-01', 'online_node': 'demo'}}
+    ))
+
+    def ids(**params):
+        return [row['id'] for row in client.get('/api/admin/users', query_string=params).get_json()['users']]
+
+    assert ids(sort='online')[0] == 2
+    assert ids(sort='expiry') == [2, 1, 3]
+    assert ids(status='expiring') == [2]
+    assert ids(status='no_subscription') == [3]
+    assert ids(status='blocked') == [3]
+    detail_db.execute("UPDATE vpn_keys SET panel_disabled_at=CURRENT_TIMESTAMP WHERE user_id=2")
+    assert ids(status='expiring') == []
+    assert ids(status='trial') == []
+    assert ids(status='active') == [1]
+    detail_db.execute("UPDATE vpn_keys SET expires_at=datetime('now','-1 day') WHERE user_id=1")
+    assert ids(status='expired') == [1]
+    assert client.get('/api/admin/users?cursor=999999999999999999999').status_code == 400
+
+
+def test_paid_directory_matches_dashboard_and_honors_search(client, detail_db, monkeypatch):
+    from database.paid_subscriber_stats import paid_subscriber_stats
+
+    monkeypatch.setattr(api.config, 'ADMIN_IDS', [700002])
+    result = client.get('/api/admin/users?status=paid&q=owner&totals=1').get_json()
+    assert result['total'] == paid_subscriber_stats(detail_db, admin_telegram_ids=api.config.ADMIN_IDS)['paid'] == 1
+    assert [row['id'] for row in result['users']] == [1]
+    monkeypatch.setattr(api.config, 'ADMIN_IDS', [700001])
+    assert client.get('/api/admin/users?status=paid').get_json()['total'] == 0
+
+
+def test_directory_includes_active_devices_beyond_history_limit(client, detail_db):
+    detail_db.executemany("INSERT INTO user_devices(id,user_id,is_active,imported_at) VALUES (?,1,0,'2026-09-10')",
+                          [(index,) for index in range(50, 120)])
+    data = client.get('/api/admin/users/700001').get_json()
+    assert len(data['devices']) == 51
+    assert [item['id'] for item in data['devices'] if item['active']] == [20]
+    assert client.get('/api/admin/users/700001/profile?payment_cursor=-1').status_code == 400

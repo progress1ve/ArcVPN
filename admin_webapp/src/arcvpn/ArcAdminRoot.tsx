@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
+import '@/styles/controls.css';
+import { lazy, Suspense, useEffect, useState } from 'react';
+import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import Twemoji from 'react-twemoji';
 import { PlatformProvider } from '@/platform/PlatformProvider';
@@ -9,51 +10,37 @@ import { ToastProvider } from '@/components/Toast';
 import { TooltipProvider } from '@/components/primitives/Tooltip';
 import Layout from '@/components/layout/Layout';
 import AdminPanel from '@/pages/AdminPanel';
-import AdminDashboard from '@/pages/AdminDashboard';
-import AdminUsers from '@/pages/AdminUsers';
-import AdminFriendSubscriptions from '@/pages/AdminFriendSubscriptions';
-import ArcUserProfile from './ArcUserProfile';
-import ArcFeedback from './ArcFeedback';
-import ReferralNetwork from '@/pages/ReferralNetwork';
-import AdminPayments from '@/pages/AdminPayments';
-import AdminSalesStats from '@/pages/AdminSalesStats';
-import AdminProfit from '@/pages/AdminProfit';
-import ArcTraffic from './ArcTraffic';
-import ArcSupport from './ArcSupport';
-import AdminRemnawave from '@/pages/AdminRemnawave';
-import ArcNodeDetail from '@/pages/ArcNodeDetail';
-import ArcNodePreflight from '@/pages/ArcNodePreflight';
-import AdminRemnawaveSquadDetail from '@/pages/AdminRemnawaveSquadDetail';
-import AdminSquads from '@/pages/AdminSquads';
-import ArcMarketing from './ArcMarketing';
-import ArcPartners from './ArcPartners';
-import ArcBroadcasts from './ArcBroadcasts';
+import { BackIcon } from '@/components/icons';
 import { useAuthStore } from '@/store/auth';
 import { usePermissionStore } from '@/store/permissions';
-import { access, login } from './api';
+import { effectivePermissions, roleNames, routePermissions } from './navigation';
+import { AdminAudit, AdminRoles, AdminSettings } from './AdminControls';
+import { access, login, resetOverview, resetReferralNetwork } from './api';
 import { ArcVpnLogo } from '@/components/ArcVpnLogo';
+
+const AdminDashboard = lazy(() => import('@/pages/AdminDashboard'));
+const AdminUsers = lazy(() => import('@/pages/AdminUsers'));
+const AdminFriendSubscriptions = lazy(() => import('@/pages/AdminFriendSubscriptions'));
+const ArcUserProfile = lazy(() => import('./ArcUserProfile'));
+const ArcFeedback = lazy(() => import('./ArcFeedback'));
+const ReferralNetwork = lazy(() => import('@/pages/ReferralNetwork'));
+const AdminPayments = lazy(() => import('@/pages/AdminPayments'));
+const AdminSalesStats = lazy(() => import('@/pages/AdminSalesStats'));
+const AdminProfit = lazy(() => import('@/pages/AdminProfit'));
+const ArcTraffic = lazy(() => import('./ArcTraffic'));
+const ArcSupport = lazy(() => import('./ArcSupport'));
+const AdminRemnawave = lazy(() => import('@/pages/AdminRemnawave'));
+const ArcNodeDetail = lazy(() => import('@/pages/ArcNodeDetail'));
+const ArcNodePreflight = lazy(() => import('@/pages/ArcNodePreflight'));
+const AdminRemnawaveSquadDetail = lazy(() => import('@/pages/AdminRemnawaveSquadDetail'));
+const AdminSquads = lazy(() => import('@/pages/AdminSquads'));
+const ArcMarketing = lazy(() => import('./ArcMarketing'));
+const ArcPartners = lazy(() => import('./ArcPartners'));
+const ArcBroadcasts = lazy(() => import('./ArcBroadcasts'));
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } },
 });
-const permissions = [
-  'stats:read',
-  'users:read',
-  'payments:read',
-  'tickets:read',
-  'traffic:read',
-  'sales_stats:read',
-  'expenses:manage',
-  'servers:read',
-  'remnawave:read',
-  'audit:read',
-  'campaigns:read',
-  'campaigns:manage',
-  'promocodes:read',
-  'promocodes:manage',
-  'partners:read',
-];
-
 try {
   sessionStorage.setItem(
     'cabinet_branding',
@@ -64,7 +51,13 @@ try {
   // Storage can be unavailable in hardened webviews; upstream fallbacks still apply.
 }
 
-function seedSession(role = 'owner') {
+function seedSession(result: Awaited<ReturnType<typeof access>>) {
+  const role = String(result.role || '');
+  const permissions = effectivePermissions(result.permissions);
+  if (!result.ok || !permissions.length) throw new Error('admin_forbidden');
+  queryClient.clear();
+  resetOverview();
+  resetReferralNetwork();
   useAuthStore.setState({
     isAuthenticated: true,
     isLoading: false,
@@ -73,23 +66,23 @@ function seedSession(role = 'owner') {
     user: {
       id: 0,
       telegram_id: 0,
-      username: 'owner',
-      first_name: 'Владелец',
+      username: role,
+      first_name: roleNames[role] || 'Администратор',
       last_name: null,
     } as never,
   });
   usePermissionStore.setState({
-    permissions: role === 'owner' ? [...permissions, 'broadcasts:read', 'nodes:preflight'] : permissions.filter(p => p !== 'partners:read'),
+    permissions,
     roles: [role],
-    roleLevel: 999,
+    roleLevel: role === 'owner' ? 999 : 0,
     isLoaded: true,
   });
 }
 
 const adminColors = {
   accent: '#2e64ed',
-  darkBackground: '#06070a',
-  darkSurface: '#14161c',
+  darkBackground: '#000000',
+  darkSurface: '#161619',
   darkText: '#f7f9ff',
   darkTextSecondary: '#a7afc1',
 };
@@ -108,7 +101,7 @@ function Login({ onSuccess }: { onSuccess: () => void }) {
           setError('');
           try {
             await login(password);
-            seedSession();
+            seedSession(await access());
             onSuccess();
           } catch {
             setError('Неверный пароль или сервер недоступен');
@@ -136,7 +129,11 @@ function Login({ onSuccess }: { onSuccess: () => void }) {
           aria-invalid={Boolean(error)}
           aria-describedby={error ? 'login-error' : undefined}
         />
-        {error && <p id="login-error" role="alert" className="mt-3 text-sm text-error-400">{error}</p>}
+        {error && (
+          <p id="login-error" role="alert" className="mt-3 text-sm text-error-400">
+            {error}
+          </p>
+        )}
         <button type="submit" disabled={busy || !password}>
           {busy ? 'Проверяем…' : 'Войти'}
         </button>
@@ -153,50 +150,96 @@ function Login({ onSuccess }: { onSuccess: () => void }) {
   );
 }
 
-function Unavailable() {
+function Unavailable({ denied = false }: { denied?: boolean }) {
   return (
     <div className="py-20 text-center">
       <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-xl border border-dark-700 bg-dark-800 text-accent-100">
         <ArcVpnLogo className="h-8 w-8" />
       </div>
-      <h1 className="text-xl font-bold text-dark-100">Раздел подключается к ArcVPN</h1>
+      <h1 className="text-xl font-bold text-dark-100">
+        {denied ? 'Нет доступа к разделу' : 'Страница не найдена'}
+      </h1>
       <p className="mt-2 text-sm text-dark-400">
-        Интерфейс BEDOLAGA перенесён; для этого раздела ещё нужен серверный адаптер.
+        <Link className="text-accent-400" to="/admin">
+          Вернуться на главную
+        </Link>
       </p>
     </div>
   );
 }
 
 function AdminRoutes() {
+  const path = useLocation()
+    .pathname.toLowerCase()
+    .split('/')
+    .slice(0, 3)
+    .join('/')
+    .replace(/\/$/, '');
+  const required = routePermissions.get(path === '/admin/nodes' ? '/admin/nodes/new' : path);
+  const allowed = usePermissionStore(
+    (state) =>
+      path === '/admin' ||
+      !path.startsWith('/admin/') ||
+      (!!required && state.hasPermission(required)),
+  );
+  if (!allowed)
+    return (
+      <Layout>
+        <Unavailable denied />
+      </Layout>
+    );
   return (
     <>
       <Layout>
-        <Routes>
-          <Route path="/admin" element={<AdminPanel />} />
-          <Route path="/admin/dashboard" element={<AdminDashboard />} />
-          <Route path="/admin/users" element={<AdminUsers />} />
-          <Route path="/admin/friend-subscriptions" element={<AdminFriendSubscriptions />} />
-          <Route path="/admin/users/:id" element={<ArcUserProfile />} />
-          <Route path="/admin/feedback" element={<ArcFeedback />} />
-          <Route path="/admin/referral-network" element={<ReferralNetwork />} />
-          <Route path="/admin/marketing" element={<ArcMarketing />} />
-          <Route path="/admin/partners" element={<ArcPartners />} />
-          <Route path="/admin/broadcasts" element={<ArcBroadcasts />} />
-          <Route path="/admin/payments" element={<AdminPayments />} />
-          <Route path="/admin/sales-stats" element={<AdminSalesStats />} />
-          <Route path="/admin/profit" element={<AdminProfit />} />
-          <Route path="/admin/traffic" element={<ArcTraffic />} />
-          <Route path="/admin/traffic-usage" element={<ArcTraffic />} />
-          <Route path="/admin/tickets" element={<ArcSupport />} />
-          <Route path="/admin/tickets/:ticketId" element={<ArcSupport />} />
-          <Route path="/admin/remnawave" element={<AdminRemnawave />} />
-          <Route path="/admin/nodes/new" element={<div className="space-y-4 pb-12"><a href="/admin/remnawave" className="text-sm text-accent-400">← Ноды</a><h1 className="text-2xl font-semibold text-dark-50">Новый сервер</h1><ArcNodePreflight initialOpen /></div>} />
-          <Route path="/admin/remnawave/nodes/:host" element={<ArcNodeDetail />} />
-          <Route path="/admin/squads" element={<AdminSquads />} />
-          <Route path="/admin/remnawave/squads/:uuid" element={<AdminRemnawaveSquadDetail />} />
-          <Route path="/admin/*" element={<Unavailable />} />
-          <Route path="*" element={<Navigate to="/admin" replace />} />
-        </Routes>
+        <Suspense
+          fallback={
+            <p role="status" className="p-5 text-dark-400">
+              Загрузка раздела…
+            </p>
+          }
+        >
+          <Routes>
+            <Route path="/admin" element={<AdminPanel />} />
+            <Route path="/admin/dashboard" element={<AdminDashboard />} />
+            <Route path="/admin/users" element={<AdminUsers />} />
+            <Route path="/admin/friend-subscriptions" element={<AdminFriendSubscriptions />} />
+            <Route path="/admin/users/:id" element={<ArcUserProfile />} />
+            <Route path="/admin/feedback" element={<ArcFeedback />} />
+            <Route path="/admin/referral-network" element={<ReferralNetwork />} />
+            <Route path="/admin/marketing" element={<ArcMarketing />} />
+            <Route path="/admin/partners" element={<ArcPartners />} />
+            <Route path="/admin/broadcasts" element={<ArcBroadcasts />} />
+            <Route path="/admin/payments" element={<AdminPayments />} />
+            <Route path="/admin/sales-stats" element={<AdminSalesStats />} />
+            <Route path="/admin/profit" element={<AdminProfit />} />
+            <Route path="/admin/traffic" element={<ArcTraffic />} />
+            <Route path="/admin/traffic-usage" element={<ArcTraffic />} />
+            <Route path="/admin/tickets" element={<ArcSupport />} />
+            <Route path="/admin/tickets/:ticketId" element={<ArcSupport />} />
+            <Route path="/admin/remnawave" element={<AdminRemnawave />} />
+            <Route
+              path="/admin/nodes/new"
+              element={
+                <div className="space-y-4 pb-12">
+                  <Link to="/admin/remnawave?tab=nodes" className="ops-return">
+                    <BackIcon />
+                    Ноды
+                  </Link>
+                  <h1 className="text-2xl font-semibold text-dark-50">Новый сервер</h1>
+                  <ArcNodePreflight initialOpen />
+                </div>
+              }
+            />
+            <Route path="/admin/remnawave/nodes/:host" element={<ArcNodeDetail />} />
+            <Route path="/admin/squads" element={<AdminSquads />} />
+            <Route path="/admin/remnawave/squads/:uuid" element={<AdminRemnawaveSquadDetail />} />
+            <Route path="/admin/audit-log" element={<AdminAudit />} />
+            <Route path="/admin/roles" element={<AdminRoles />} />
+            <Route path="/admin/settings" element={<AdminSettings />} />
+            <Route path="/admin/*" element={<Unavailable />} />
+            <Route path="*" element={<Navigate to="/admin" replace />} />
+          </Routes>
+        </Suspense>
       </Layout>
     </>
   );
@@ -207,19 +250,54 @@ export function ArcAdminRoot() {
   useEffect(() => {
     access()
       .then((result) => {
-        seedSession(String(result.role || 'owner'));
+        seedSession(result);
         setState('ready');
       })
       .catch(() => setState('login'));
   }, []);
+  useEffect(() => {
+    if (state !== 'ready') return;
+    let live = true;
+    let pending = false;
+    const refresh = async () => {
+      if (pending || document.hidden) return;
+      pending = true;
+      try {
+        const next = await access();
+        if (!live) return;
+        const current = usePermissionStore.getState();
+        if (
+          next.role !== current.roles[0] ||
+          effectivePermissions(next.permissions).join() !== current.permissions.join()
+        ) {
+          seedSession(next);
+          setRevision((r) => r + 1);
+        }
+      } catch (error) {
+        if (live && (error as { data?: { error?: string } }).data?.error === 'admin_unauthorized') {
+          queryClient.clear();
+          resetOverview();
+          resetReferralNetwork();
+          usePermissionStore.getState().reset();
+          setState('login');
+        }
+      } finally {
+        pending = false;
+      }
+    };
+    const timer = window.setInterval(refresh, 60000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      live = false;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [state]);
+  const [revision, setRevision] = useState(0);
   if (state === 'loading')
-    return (
-      <div className="admin-entry text-sm text-dark-400">
-        Загрузка ArcVPN Admin…
-      </div>
-    );
+    return <div className="admin-entry text-sm text-dark-400">Загрузка ArcVPN Admin…</div>;
   if (state === 'login') return <Login onSuccess={() => setState('ready')} />;
-  return <AdminRoutes />;
+  return <AdminRoutes key={revision} />;
 }
 
 export default function Root() {

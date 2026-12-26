@@ -1,4 +1,6 @@
 import { uiLocale } from '@/utils/uiLocale';
+import { Link } from 'react-router';
+import { usePermissionStore } from '@/store/permissions';
 import { useTranslation } from 'react-i18next';
 import { useQuery } from '@tanstack/react-query';
 import { referralNetworkApi } from '@/api/referralNetwork';
@@ -15,6 +17,7 @@ interface UserDetailPanelProps {
 export function UserDetailPanel({ userId, className }: UserDetailPanelProps) {
   const { t } = useTranslation();
   const setSelectedNode = useReferralNetworkStore((s) => s.setSelectedNode);
+  const canViewProfile = usePermissionStore(s => s.hasPermission('users:read'));
 
   const {
     data: user,
@@ -71,7 +74,10 @@ export function UserDetailPanel({ userId, className }: UserDetailPanelProps) {
               {user.tg_id && (
                 <div className="flex items-center justify-between text-sm">
                   <span className="text-dark-500">{t('admin.referralNetwork.user.tgId')}</span>
-                  <span className="font-mono text-dark-200">{user.tg_id}</span>
+                  {canViewProfile ? (
+                    <Link className="font-mono text-accent-300" to={'/admin/users/' + user.tg_id}
+                      state={{ backTo: '/admin/referral-network' }}>{user.tg_id} →</Link>
+                  ) : <span className="font-mono text-dark-200">{user.tg_id}</span>}
                 </div>
               )}
               {user.email && (
@@ -143,14 +149,14 @@ export function UserDetailPanel({ userId, className }: UserDetailPanelProps) {
                     {formatKopeksToRubles(user.personal_spent_kopeks)} ₽
                   </span>
                 </div>
-                <div className="flex items-center justify-between text-sm">
+                {user.personal_revenue_kopeks > 0 && <div className="flex items-center justify-between text-sm">
                   <span className="text-dark-400">
                     {t('admin.referralNetwork.user.referralEarnings')}
                   </span>
                   <span className="font-mono text-accent-400">
                     {formatKopeksToRubles(user.personal_revenue_kopeks)} ₽
                   </span>
-                </div>
+                </div>}
               </div>
             </div>
 

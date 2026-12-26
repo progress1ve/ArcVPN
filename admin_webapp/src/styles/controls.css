@@ -1,0 +1,293 @@
+/* Search is a native modal; keep focus and scrolling inside the results. */
+body:has(.ops-palette[open]) {
+  overflow: hidden;
+}
+.ops-search-open,
+.ops-palette button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--panel-card);
+  color: var(--panel-main);
+}
+.ops-search-open svg,
+.ops-palette svg {
+  width: 21px;
+  height: 21px;
+  flex: none;
+}
+.ops-search-open:hover,
+.ops-palette button:hover,
+.ops-palette a:hover {
+  background: var(--ops-hover);
+}
+.ops-palette {
+  position: fixed;
+  inset: 0;
+  margin: clamp(18px, 12dvh, 130px) auto auto;
+  padding: 0;
+  width: min(560px, calc(100vw - 24px));
+  border: 0;
+  border-radius: 24px;
+  color: var(--panel-main);
+  background: var(--panel-card);
+}
+.ops-palette::backdrop {
+  background: #000b;
+}
+.ops-palette input {
+  min-width: 0;
+  flex: 1;
+  background: transparent;
+  color: inherit;
+  font-size: 16px;
+  outline: none;
+}
+.ops-palette input::placeholder {
+  color: var(--ops-muted);
+}
+.ops-palette p {
+  padding: 8px 14px;
+  font-size: 13px;
+  color: var(--ops-muted);
+  overflow-wrap: anywhere;
+}
+.ops-search-results {
+  padding: 0 10px 12px;
+  max-height: 62dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.ops-palette a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 44px;
+  padding: 10px 14px;
+  font-size: 15px;
+  border-radius: 14px;
+  overflow-wrap: anywhere;
+}
+.ops-palette :is(a, button):focus-visible,
+.ops-search-open:focus-visible {
+  outline: 2px solid var(--ops-accent);
+  outline-offset: -2px;
+}
+.ops-palette a svg,
+.ops-palette small {
+  color: var(--ops-muted);
+  font-size: 13px;
+}
+.ops-controls {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.ops-controls header {
+  margin-bottom: 6px;
+}
+.ops-controls h2 {
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+.control-card {
+  display: grid;
+  align-content: start;
+  gap: 15px;
+  min-width: 0;
+  background: var(--panel-card);
+  border-radius: 24px;
+  padding: clamp(16px, 2vw, 26px);
+}
+.control-card label {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  font-size: 14px;
+  color: var(--ops-muted);
+}
+.control-card :is(p, dt, small),
+.control-confirm p {
+  color: var(--ops-muted);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.55;
+}
+.control-row,
+.control-confirm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.control-confirm {
+  padding: 16px;
+  border-radius: 18px;
+  background: var(--ops-raised);
+}
+.control-card dl .control-row {
+  padding: 7px 0;
+  font-size: 14px;
+}
+.control-event {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 25% 205px;
+  gap: 12px;
+  align-items: center;
+  font-size: 14px;
+}
+.control-event small {
+  text-align: right;
+}
+.control-event + .control-event {
+  padding-top: 14px;
+  border-top: 1px solid var(--panel-line);
+}
+.control-split,
+.control-plans {
+  display: grid;
+  gap: var(--ops-gap);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+}
+.control-plans {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.ops-controls .ops-refresh[aria-pressed="true"] {
+  background: #223354;
+  color: #95bcff;
+}
+.ops-controls .ops-refresh {
+  min-height: 44px;
+}
+.ops-controls .ops-primary {
+  min-height: 44px;
+  font-size: 14px;
+}
+.ops-controls .input {
+  padding-inline: 14px;
+}
+@media (max-width: 850px) {
+  .control-split,
+  .control-plans {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .control-event {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 3px 8px;
+  }
+  .control-event small {
+    grid-column: 1 / -1;
+    text-align: left;
+    font-size: 12px;
+  }
+  .ops-controls .ops-segment {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ops-palette[open],
+  .control-card {
+    animation: ops-arrive 0.19s ease-out;
+  }
+  .ops-search-open,
+  .ops-palette a {
+    transition: background-color 0.18s ease;
+  }
+}
+
+.admin-workspace .control-card .ops-refresh {
+  background: #29292f;
+  color: var(--panel-main);
+}
+.admin-workspace .control-card .ops-refresh:hover {
+  background: #35353d;
+}
+.admin-workspace .control-card .ops-refresh:disabled {
+  opacity: 0.55;
+}
+.ops-controls .control-event span {
+  max-width: 38vw;
+}
+.admin-workspace .control-row.control-card {
+  display: flex;
+}
+.admin-hub .admin-metrics:has(> :nth-child(5):last-child) {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+@media (max-width: 1023px) {
+  .admin-hub .admin-metrics:has(> :nth-child(5):last-child) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .admin-hub .admin-metrics:has(> :nth-child(5):last-child) > :nth-child(2) {
+    grid-column: 1 / -1;
+  }
+}
+
+.admin-workspace .ops-traffic-period button[aria-pressed="true"] {
+  background: #223354;
+  color: #95bcff;
+}
+.admin-workspace .ops-traffic-period button {
+  min-height: 44px;
+}
+@media (max-width: 640px) {
+  .admin-workspace .ops-traffic-period input {
+    flex-basis: 100%;
+  }
+}
+
+.ops-policy fieldset:disabled button,
+.ops-policy button:disabled {
+  opacity: 0.5;
+}
+.ops-policy article,
+.ops-policy section:first-child {
+  background: var(--panel-card);
+  border-radius: 22px;
+}
+.ops-policy article .ops-refresh {
+  background: #29292f;
+  min-height: 44px;
+  min-width: 44px;
+  justify-content: center;
+}
+.ops-policy article label {
+  min-width: 0;
+}
+.ops-policy article label.flex-1 {
+  flex-basis: 220px;
+}
+.ops-policy article input[type="number"] {
+  width: 75px;
+}
+
+.ops-policy section article > div:first-child {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px 44px;
+  align-items: end;
+  gap: 8px;
+}
+.ops-policy section article .ops-refresh {
+  width: 44px;
+  padding: 0;
+  font-size: 19px;
+}
+@media (max-width: 360px) {
+  .ops-policy section article > div:first-child {
+    grid-template-columns: 1fr 1fr;
+  }
+  .ops-policy section article > div:first-child label {
+    grid-column: 1 / -1;
+  }
+  .ops-policy section article .ops-refresh {
+    width: 100%;
+  }
+}

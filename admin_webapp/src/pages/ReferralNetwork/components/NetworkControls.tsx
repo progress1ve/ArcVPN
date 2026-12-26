@@ -44,7 +44,7 @@ export function NetworkControls({ className }: NetworkControlsProps) {
 
   function handleFullscreen() {
     const container = document.getElementById('referral-network-container');
-    if (!container) return;
+    if (!container || !document.fullscreenEnabled) return;
 
     if (!document.fullscreenElement) {
       container
@@ -128,7 +128,7 @@ export function NetworkControls({ className }: NetworkControlsProps) {
     <div
       className={`flex gap-1 rounded-xl border border-dark-700/50 bg-dark-900/80 p-1.5 backdrop-blur-md ${className ?? ''}`}
     >
-      {buttons.map((btn) => (
+      {buttons.filter(btn => btn.onClick !== handleFullscreen || document.fullscreenEnabled).map((btn) => (
         <button
           key={btn.label}
           onClick={btn.onClick}

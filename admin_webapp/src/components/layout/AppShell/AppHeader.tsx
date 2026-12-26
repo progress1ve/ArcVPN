@@ -229,14 +229,15 @@ export function AppHeader({
             {/* Right side */}
             <div className="flex items-center gap-1.5">
               {/* Command palette trigger (web only) */}
-              {platform !== 'telegram' && (
+              {(isAdminActive() || platform !== 'telegram') && (
                 <button
+                  aria-label="Поиск по панели"
                   onClick={() => {
                     haptic.impact('light');
                     onCommandPaletteOpen();
                   }}
-                  className="btn-icon hidden sm:flex"
-                  title="Search (⌘K)"
+                  className={isAdminActive() ? "ops-search-open" : "btn-icon hidden sm:flex"}
+                  title="Поиск (Ctrl / ⌘ K)"
                 >
                   <SearchIcon className="h-5 w-5" />
                 </button>

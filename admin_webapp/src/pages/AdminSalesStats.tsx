@@ -1,13 +1,16 @@
-import { useMemo, useState } from 'react';
+import './adminFinance.css';
+import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 
 import type { SalesStatsParams } from '../api/adminSalesStats';
 import { salesStatsApi } from '../api/adminSalesStats';
 import { SALES_STATS } from '../constants/salesStats';
 import { useCurrency } from '../hooks/useCurrency';
-import { getMonthToDateRange } from '../utils/period';
-import { AdminBackButton } from '../components/admin/AdminBackButton';
+import { Link, useLocation, useSearchParams } from 'react-router';
+import { periodDates } from '@/components/admin/PeriodPicker';
+import { usePermissionStore } from '@/store/permissions';
+import { AdminBackButton, backTo } from '../components/admin/AdminBackButton';
 import {
   BanknotesIcon,
   GiftIcon,
@@ -24,7 +27,6 @@ import {
   AddonsTab,
   DepositsTab,
   PaymentHealthTab,
-  PeriodSelector,
   RenewalsTab,
   SalesTab,
   TrialsTab,
@@ -45,10 +47,11 @@ function getPreviousPeriodParams(period: {
     const datesOnly = period.startDate.length === 10 && period.endDate.length === 10;
     const start = new Date(period.startDate).getTime();
     const length = new Date(period.endDate).getTime() - start + (datesOnly ? 86_400_000 : 0);
-    if (datesOnly) return {
-      start_date: new Date(start - length).toISOString().slice(0, 10),
-      end_date: new Date(start - 86_400_000).toISOString().slice(0, 10),
-    };
+    if (datesOnly)
+      return {
+        start_date: new Date(start - length).toISOString().slice(0, 10),
+        end_date: new Date(start - 86_400_000).toISOString().slice(0, 10),
+      };
     return {
       start_date: new Date(start - length).toISOString(),
       end_date: new Date(start).toISOString(),
@@ -75,12 +78,48 @@ export default function AdminSalesStats() {
   const { t } = useTranslation();
   const { formatWithCurrency } = useCurrency();
 
-  const [activeTab, setActiveTab] = useState<TabId>('trials');
-  const [period, setPeriod] = useState<{
-    days?: number;
-    startDate?: string;
-    endDate?: string;
-  }>(() => getMonthToDateRange());
+  const [search, setSearch] = useSearchParams();
+  const location = useLocation();
+  const canReadPayments = usePermissionStore((s) => s.hasPermission('payments:read'));
+  const tab = search.get('tab') as TabId;
+  const activeTab = ['trials', 'sales', 'renewals', 'addons', 'deposits', 'payment'].includes(tab)
+    ? tab
+    : 'trials';
+  const ranges = {
+    month: 'Этот месяц',
+    week: '7 дней',
+    '30days': '30 дней',
+    quarter: '90 дней',
+    all: 'Всё время',
+    custom: 'Свои даты',
+  };
+  const selection = search.get('period') as keyof typeof ranges;
+  const range = Object.keys(ranges).includes(selection) ? selection : 'month';
+  const setRange = (period: string) =>
+    setSearch({ tab: activeTab, period }, { replace: true, state: location.state });
+  const update = (key: string, value: string) => {
+    const next = new URLSearchParams(search);
+    next.set(key, value);
+    setSearch(next, { replace: true, state: location.state });
+  };
+  const dates = periodDates(range === 'quarter' ? 'today' : range);
+  const from =
+    range === 'custom'
+      ? search.get('date_from') || ''
+      : range === 'quarter'
+        ? new Date(Date.parse(dates.to) - 89 * 86400000).toISOString().slice(0, 10)
+        : dates.from;
+  const to = range === 'custom' ? search.get('date_to') || '' : dates.to;
+  const period = useMemo(
+    () =>
+      range === 'all'
+        ? { days: 0, startDate: undefined, endDate: undefined }
+        : { startDate: from, endDate: to, days: undefined },
+    [range, from, to],
+  );
+  const ledger = new URLSearchParams(
+    range === 'all' ? { period: 'all' } : { period: 'custom', date_from: from, date_to: to },
+  );
 
   const params: SalesStatsParams = useMemo(
     () => ({
@@ -91,7 +130,13 @@ export default function AdminSalesStats() {
     [period.days, period.startDate, period.endDate],
   );
 
-  const isValidPeriod = period.days !== undefined || (!!period.startDate && !!period.endDate);
+  const isValidPeriod =
+    range === 'all' ||
+    (!!from &&
+      !!to &&
+      from <= to &&
+      Number.isFinite(Date.parse(from)) &&
+      Number.isFinite(Date.parse(to)));
 
   const {
     data: summary,
@@ -103,16 +148,17 @@ export default function AdminSalesStats() {
     queryFn: () => salesStatsApi.getSummary(params),
     staleTime: SALES_STATS.STALE_TIME,
     enabled: isValidPeriod,
-    placeholderData: keepPreviousData,
   });
 
-  const prevParams = useMemo(() => getPreviousPeriodParams(period), [period]);
+  const prevParams = useMemo(
+    () => (isValidPeriod ? getPreviousPeriodParams(period) : null),
+    [period, isValidPeriod],
+  );
   const { data: prevSummary } = useQuery({
     queryKey: ['sales-stats', 'summary', prevParams],
     queryFn: () => salesStatsApi.getSummary(prevParams as SalesStatsParams),
     staleTime: SALES_STATS.STALE_TIME,
     enabled: isValidPeriod && prevParams !== null,
-    placeholderData: keepPreviousData,
   });
 
   const deltas = useMemo(() => {
@@ -137,7 +183,7 @@ export default function AdminSalesStats() {
   ];
 
   return (
-    <div className="animate-fade-in space-y-4 overflow-hidden">
+    <div className="finance-page animate-fade-in space-y-4 overflow-hidden">
       {/* Header */}
       <div className="flex items-center gap-3">
         <AdminBackButton />
@@ -150,97 +196,160 @@ export default function AdminSalesStats() {
       </div>
 
       {/* Period selector */}
-      <PeriodSelector value={period} onChange={setPeriod} />
+      <div
+        className="ops-segment finance-tabs"
+        data-count={6}
+        role="group"
+        aria-label="Период отчёта"
+      >
+        {Object.entries(ranges).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            aria-pressed={range === key}
+            onClick={() => setRange(key)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {range === 'custom' && (
+        <div className="ops-dates">
+          <label>
+            С
+            <input
+              type="date"
+              value={from}
+              max={to}
+              onChange={(e) => update('date_from', e.target.value)}
+            />
+          </label>
+          <label>
+            По
+            <input
+              type="date"
+              value={to}
+              min={from}
+              onChange={(e) => update('date_to', e.target.value)}
+            />
+          </label>
+        </div>
+      )}
+      {!isValidPeriod ? (
+        <p role="status">{from && to ? 'Проверьте порядок дат.' : 'Укажите обе даты.'}</p>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-dark-400">
+          <span>
+            {range === 'all'
+              ? 'Всё время'
+              : [from, to].map((v) => v.split('-').reverse().join('.')).join(' — ')}{' '}
+            · МСК
+          </span>
+          {canReadPayments && (
+            <Link {...backTo(location)} className="ops-return" to={'/admin/payments?' + ledger}>
+              Платежи за период
+            </Link>
+          )}
+        </div>
+      )}
 
       {/* Summary cards */}
       {summaryError && (
-        <div className="rounded-xl bg-error-500/10 px-4 py-3 text-sm text-error-400">
-          {summaryFailure?.message === 'Для точного отчёта выберите меньший период' ? summaryFailure.message : t('admin.salesStats.loadError')}
+        <div role="alert" className="rounded-xl bg-error-500/10 px-4 py-3 text-sm text-error-400">
+          {summaryFailure?.message === 'Для точного отчёта выберите меньший период'
+            ? summaryFailure.message
+            : t('admin.salesStats.loadError')}
         </div>
       )}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 max-sm:[&>*:last-child:nth-child(odd)]:col-span-2">
-        <StatCard
-          label={t('admin.salesStats.summary.revenue')}
-          value={
-            summaryLoading
-              ? '...'
-              : formatWithCurrency(
-                  (summary?.total_revenue_kopeks ?? 0) / SALES_STATS.KOPEKS_DIVISOR,
-                  0,
-                )
-          }
-          icon={<BanknotesIcon className="h-5 w-5" />}
-          tone="success"
-          delta={deltas?.revenue}
-        />
-        <StatCard
-          label={t('admin.salesStats.summary.activeSubs')}
-          value={summaryLoading ? '...' : (summary?.active_subscriptions ?? 0)}
-          icon={<TicketIcon className="h-5 w-5" />}
-          tone="accent"
-        />
-        <StatCard
-          label={t('admin.salesStats.summary.newPaid')}
-          value={summaryLoading ? '...' : (summary?.new_paid_subscriptions ?? 0)}
-          icon={<RocketIcon className="h-5 w-5" />}
-          tone="success"
-          delta={deltas?.newPaid}
-        />
-        <StatCard
-          label={t('admin.salesStats.summary.activeTrials')}
-          value={summaryLoading ? '...' : (summary?.active_trials ?? 0)}
-          icon={<GiftIcon className="h-5 w-5" />}
-          tone="neutral"
-        />
-        <StatCard
-          label={t('admin.salesStats.summary.newTrials')}
-          value={summaryLoading ? '...' : (summary?.new_trials ?? 0)}
-          icon={<SparklesIcon className="h-5 w-5" />}
-          tone="accent"
-          delta={deltas?.newTrials}
-        />
-        <StatCard
-          label={t('admin.salesStats.summary.conversion')}
-          value={summaryLoading ? '...' : `${summary?.trial_to_paid_conversion ?? 0}%`}
-          icon={<PercentIcon className="h-5 w-5" />}
-          tone="warning"
-        />
-        <StatCard
-          label={t('admin.salesStats.summary.renewals')}
-          value={summaryLoading ? '...' : (summary?.renewals_count ?? 0)}
-          icon={<RepeatIcon className="h-5 w-5" />}
-          tone="success"
-          delta={deltas?.renewals}
-        />
-        <StatCard
-          label={t('admin.salesStats.summary.addonRevenue')}
-          value={
-            summaryLoading
-              ? '...'
-              : formatWithCurrency(
-                  (summary?.addon_revenue_kopeks ?? 0) / SALES_STATS.KOPEKS_DIVISOR,
-                  0,
-                )
-          }
-          icon={<PlusIcon className="h-5 w-5" />}
-          tone="accent"
-          delta={deltas?.addonRevenue}
-        />
-        <StatCard
-          label="Пополнения баланса"
-          value={
-            summaryLoading
-              ? '...'
-              : formatWithCurrency(
-                  (summary?.topup_kopeks ?? 0) / SALES_STATS.KOPEKS_DIVISOR,
-                  0,
-                )
-          }
-          icon={<WalletIcon className="h-5 w-5" />}
-          tone="warning"
-          delta={deltas?.manualTopup}
-        />
-      </div>
+      {isValidPeriod && !summaryError && (
+        <>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 max-sm:[&>*:last-child:nth-child(odd)]:col-span-2">
+            <StatCard
+              label="Продажи в рублях"
+              value={
+                summaryLoading
+                  ? '...'
+                  : formatWithCurrency(
+                      (summary?.total_revenue_kopeks ?? 0) / SALES_STATS.KOPEKS_DIVISOR,
+                      2,
+                    )
+              }
+              icon={<BanknotesIcon className="h-5 w-5" />}
+              tone="success"
+              delta={deltas?.revenue}
+            />
+            <StatCard
+              label="Действующие подписки сейчас"
+              value={summaryLoading ? '...' : (summary?.active_subscriptions ?? 0)}
+              icon={<TicketIcon className="h-5 w-5" />}
+              tone="accent"
+            />
+            <StatCard
+              label="Впервые оплатили подписку"
+              value={summaryLoading ? '...' : (summary?.new_paid_subscriptions ?? 0)}
+              icon={<RocketIcon className="h-5 w-5" />}
+              tone="success"
+              delta={deltas?.newPaid}
+            />
+            <StatCard
+              label="Активные триалы сейчас"
+              value={summaryLoading ? '...' : (summary?.active_trials ?? 0)}
+              icon={<GiftIcon className="h-5 w-5" />}
+              tone="neutral"
+            />
+            <StatCard
+              label={t('admin.salesStats.summary.newTrials')}
+              value={summaryLoading ? '...' : (summary?.new_trials ?? 0)}
+              icon={<SparklesIcon className="h-5 w-5" />}
+              tone="accent"
+              delta={deltas?.newTrials}
+            />
+            <StatCard
+              label={t('admin.salesStats.summary.conversion')}
+              value={summaryLoading ? '...' : `${summary?.trial_to_paid_conversion ?? 0}%`}
+              icon={<PercentIcon className="h-5 w-5" />}
+              tone="warning"
+            />
+            <StatCard
+              label={t('admin.salesStats.summary.renewals')}
+              value={summaryLoading ? '...' : (summary?.renewals_count ?? 0)}
+              icon={<RepeatIcon className="h-5 w-5" />}
+              tone="success"
+              delta={deltas?.renewals}
+            />
+            <StatCard
+              label={t('admin.salesStats.summary.addonRevenue')}
+              value={
+                summaryLoading
+                  ? '...'
+                  : formatWithCurrency(
+                      (summary?.addon_revenue_kopeks ?? 0) / SALES_STATS.KOPEKS_DIVISOR,
+                      2,
+                    )
+              }
+              icon={<PlusIcon className="h-5 w-5" />}
+              tone="accent"
+              delta={deltas?.addonRevenue}
+            />
+            <StatCard
+              label="Пополнения баланса"
+              value={
+                summaryLoading
+                  ? '...'
+                  : formatWithCurrency((summary?.topup_kopeks ?? 0) / SALES_STATS.KOPEKS_DIVISOR, 2)
+              }
+              icon={<WalletIcon className="h-5 w-5" />}
+              tone="warning"
+              delta={deltas?.manualTopup}
+            />
+          </div>
+
+          <p className="text-sm text-dark-400">
+            Денежные показатели учитывают рублёвые операции. Пополнения показаны отдельно.
+            {deltas && ' Изменения рассчитаны к предыдущему периоду той же длины.'}
+          </p>
+        </>
+      )}
 
       {/* Tabs */}
       <div
@@ -255,7 +364,7 @@ export default function AdminSalesStats() {
             role="tab"
             aria-selected={activeTab === tab.id}
             aria-controls={`panel-${tab.id}`}
-            onClick={() => setActiveTab(tab.id)}
+            onClick={() => update('tab', tab.id)}
             className={`shrink-0 whitespace-nowrap rounded-lg px-3 py-2.5 text-xs font-medium transition-colors sm:text-sm ${
               activeTab === tab.id
                 ? 'bg-dark-700/60 text-dark-100'
@@ -268,14 +377,48 @@ export default function AdminSalesStats() {
       </div>
 
       {/* Tab content */}
-      {isValidPeriod && (
-        <div role="tabpanel" id={`panel-${activeTab}`} aria-labelledby={`tab-${activeTab}`}>
+      {isValidPeriod && !summaryError && (
+        <div
+          key={ledger.toString()}
+          role="tabpanel"
+          id={`panel-${activeTab}`}
+          aria-labelledby={`tab-${activeTab}`}
+        >
           {activeTab === 'trials' && <TrialsTab params={params} />}
           {activeTab === 'sales' && <SalesTab params={params} />}
           {activeTab === 'renewals' && <RenewalsTab params={params} />}
           {activeTab === 'addons' && <AddonsTab params={params} />}
           {activeTab === 'deposits' && <DepositsTab params={params} />}
-          {activeTab === 'payment' && <PaymentHealthTab params={params} />}
+          {activeTab === 'payment' && (
+            <>
+              {canReadPayments && (
+                <div className="mb-3 flex flex-wrap gap-2">
+                  <Link
+                    {...backTo(location)}
+                    className="ops-return"
+                    to={'/admin/payments?' + ledger + '&status=closed'}
+                  >
+                    Не прошли
+                  </Link>
+                  <Link
+                    {...backTo(location)}
+                    className="ops-return"
+                    to={'/admin/payments?' + ledger + '&status=refunded'}
+                  >
+                    Возвраты
+                  </Link>
+                  <Link
+                    {...backTo(location)}
+                    className="ops-return"
+                    to={'/admin/payments?' + ledger + '&status=review'}
+                  >
+                    Ошибки выдачи
+                  </Link>
+                </div>
+              )}
+              <PaymentHealthTab params={params} />
+            </>
+          )}
         </div>
       )}
     </div>

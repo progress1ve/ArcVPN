@@ -25,6 +25,8 @@ import SuccessNotificationModal from '@/components/SuccessNotificationModal';
 import { PromptDialogHost } from '@/components/PromptDialogHost';
 import LanguageSwitcher from '@/components/LanguageSwitcher';
 import TicketNotificationBell from '@/components/TicketNotificationBell';
+import { AdminSearch } from '@/arcvpn/AdminSearch';
+import { Search24Regular } from '@fluentui/react-icons';
 import ArcSupportBell from '@/arcvpn/ArcSupportBell';
 import { ArcVpnLogo } from '@/components/ArcVpnLogo';
 import {
@@ -109,6 +111,19 @@ export function AppShell({ children }: AppShellProps) {
   const adminPage = location.pathname.startsWith('/admin');
   const hasPermission = usePermissionStore((state) => state.hasPermission);
   const reduceMotion = useReducedMotion();
+  const [searchOpen, setSearchOpen] = useState(false);
+  useEffect(() => {
+    if (!adminPage) return;
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setSearchOpen(open => !open);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [adminPage]);
+  useEffect(() => setSearchOpen(false), [location.key]);
   const desktopNav = adminPage ? [
     { path: '/admin', label: 'Главная', icon: Home24Regular, permission: '' },
     { path: '/admin/dashboard', label: 'Статистика', icon: ChartMultiple24Regular, permission: 'stats:read' },
@@ -126,8 +141,7 @@ export function AppShell({ children }: AppShellProps) {
     haptic.impact('light');
   };
 
-  // A single elegant nav link: icon + label always visible, with a shared
-  // framer-motion pill that slides to the active item on navigation.
+  // The compact dock keeps the accessible name on the link.
   const renderNavLink = (
     path: string,
     label: string,
@@ -141,6 +155,7 @@ export function AppShell({ children }: AppShellProps) {
         to={path}
         onClick={handleNavClick}
         aria-label={label}
+        title={mobile ? label : undefined}
         aria-current={active ? 'page' : undefined}
         className={cn(
           'relative flex shrink-0 items-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-medium transition-colors duration-200',
@@ -151,15 +166,18 @@ export function AppShell({ children }: AppShellProps) {
           <motion.span
             layoutId={mobile ? 'mobile-admin-active' : 'desktop-nav-active'}
             className={cn(
-              // Подсветка-пилюля активного пункта — «приподнята» над треком капсулы
               'absolute inset-0 rounded-full shadow-sm',
               adminPage ? 'admin-nav-highlight' : 'bg-dark-700/80 ring-1 ring-dark-600/40',
             )}
-            transition={reduceMotion ? { duration: 0 } : { type: 'spring', stiffness: 500, damping: 35 }}
+            transition={
+              reduceMotion ? { duration: 0 } : adminPage
+                ? { duration: 0.265, ease: [0.2, 0.8, 0.25, 1] }
+                : { type: 'spring', stiffness: 500, damping: 35 }
+            }
           />
         )}
         <Icon className="relative h-4 w-4 shrink-0" />
-        <span className="relative whitespace-nowrap">{mobile && label === 'Пользователи' ? 'Люди' : mobile && label === 'Статистика' ? 'Сводка' : label}</span>
+        {!mobile && <span className="relative whitespace-nowrap">{label}</span>}
       </Link>
     );
   };
@@ -232,7 +250,10 @@ export function AppShell({ children }: AppShellProps) {
 
           {/* Right side actions — правая колонка grid, прижата к краю, не сжимается */}
           <div className="flex shrink-0 items-center gap-2 justify-self-end">
-            {adminPage ? <ArcSupportBell /> : (
+            {adminPage ? <>
+              <button className="ops-search-open" aria-label="Поиск по панели" title="Поиск (Ctrl / ⌘ K)" onClick={() => setSearchOpen(true)}><Search24Regular /></button>
+              <ArcSupportBell />
+            </> : (
               <>
                 <button
                   onClick={() => {
@@ -271,7 +292,7 @@ export function AppShell({ children }: AppShellProps) {
       <AppHeader
         mobileMenuOpen={mobileMenuOpen}
         setMobileMenuOpen={setMobileMenuOpen}
-        onCommandPaletteOpen={() => {}}
+        onCommandPaletteOpen={() => setSearchOpen(true)}
         headerHeight={headerHeight}
         isFullscreen={isMobileFullscreen}
         safeAreaInset={safeAreaInset}
@@ -300,6 +321,7 @@ export function AppShell({ children }: AppShellProps) {
       </main>
 
       {/* Mobile Bottom Navigation — только на экранах её кнопок */}
+      {adminPage && searchOpen && <AdminSearch close={() => setSearchOpen(false)} />}
       {adminPage && !mobileMenuOpen && !location.pathname.startsWith('/admin/tickets/') && (
         <nav className="ops-dock" aria-label="Разделы панели">
           {desktopNav.map((item) => renderNavLink(item.path, item.label, item.icon, true))}

@@ -53,8 +53,9 @@ from database.db_autoselect import choose_autoselect_country
 from database.db_webapp import DeviceLimitReached, get_lte_identity, get_user_entitlements
 from database.db_servers import get_server_by_id
 from database.db_admin_audit import append_admin_audit, list_admin_audit
+from database.db_admin_console import audit_page, change_role, change_trial_enabled
 from database.db_admin_roles import (
-    get_admin_role, get_assigned_admin_role, list_admin_roles,
+    ROLE_PERMISSIONS, get_assigned_admin_role, list_admin_roles,
     role_allows, role_permissions, set_admin_role,
 )
 from database.db_statistics import (
@@ -3562,9 +3563,12 @@ def _admin_cookie_valid() -> bool:
 
 
 def _admin_access_context() -> Optional[Dict[str, Any]]:
-    telegram_id = _admin_telegram_id()
+    telegram_id = _webapp_telegram_id()
     if telegram_id is not None:
-        return {"actor_id": str(telegram_id), "role": get_admin_role(telegram_id, default="owner")}
+        # A concurrent revocation must never turn a missing assignment into owner access.
+        role = get_assigned_admin_role(telegram_id)
+        if role or telegram_id in set(getattr(config, "ADMIN_IDS", [])):
+            return {"actor_id": str(telegram_id), "role": role or "owner"}
     if _admin_cookie_valid():
         return {"actor_id": "password-session", "role": "owner"}
     return None
@@ -3728,6 +3732,8 @@ def api_public_custom_tariff_quote():
 def _append_admin_audit_best_effort(action: str, outcome: str, **kwargs: Any) -> None:
     """Never turn an already-decided admin action into a misleading retry."""
     try:
+        if 'actor_id' not in kwargs and has_request_context():
+            kwargs['actor_id'] = (_admin_access_context() or {}).get('actor_id')
         append_admin_audit(action, outcome, **kwargs)
     except Exception:
         logger.exception("Admin audit append failed action=%s outcome=%s", action, outcome)
@@ -6010,24 +6016,63 @@ def api_admin_roles():
     """Owner-only role assignments for Telegram-authenticated administrators."""
     if not _admin_authorized("roles.manage"):
         return _api_error("admin_forbidden", 403)
-    context = _admin_access_context() or {}
+    context = _admin_access_context()
+    if not context or not role_allows(context["role"], "roles.manage"):
+        return _api_error("admin_forbidden", 403)
+    actor = context["actor_id"]
+    protected = set(getattr(config, "ADMIN_IDS", []) or [])
     if request.method == "POST":
-        payload = request.get_json(silent=True) or {}
-        try:
-            telegram_id = int(payload.get("telegram_id"))
-        except (TypeError, ValueError):
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict) or not re.fullmatch(r"[1-9][0-9]{0,15}", str(payload.get("telegram_id"))):
+            return _api_error("invalid_telegram_id", 400)
+        telegram_id = int(payload["telegram_id"])
+        if telegram_id > 2**52 - 1:
             return _api_error("invalid_telegram_id", 400)
         role = str(payload.get("role") or "").strip().lower()
-        if telegram_id <= 0 or role not in {"owner", "operator", "support", "finance", "viewer"}:
+        revoke = payload.get("revoke") is True
+        if telegram_id in protected or telegram_id == (int(actor) if actor.isdecimal() else None):
+            return _api_error("protected_assignment", 403)
+        if revoke:
+            if role or not payload.get("expected_role"):
+                return _api_error("invalid_role_assignment", 400)
+        elif role not in ROLE_PERMISSIONS:
             return _api_error("invalid_role_assignment", 400)
-        actor_id = context.get("actor_id")
-        assigned_by = int(actor_id) if str(actor_id).isdigit() else None
-        set_admin_role(telegram_id, role, assigned_by)
-        _append_admin_audit_best_effort(
-            "rbac.assign", "success", actor_id=str(actor_id),
-            target_type="telegram_admin", target_id=str(telegram_id), metadata={"role": role},
-        )
-    return _api_no_store(jsonify({"ok": True, "assignments": list_admin_roles()}))
+        if "expected_role" in payload:
+            if not change_role(telegram_id, None if revoke else role, payload["expected_role"], actor):
+                return _api_error("assignment_changed", 409)
+        else:
+            # Backward compatibility with existing assignment clients.
+            set_admin_role(telegram_id, role, int(actor) if actor.isdecimal() else None)
+            _append_admin_audit_best_effort(
+                "rbac.assign", "success", actor_id=actor,
+                target_type="telegram_admin", target_id=str(telegram_id), metadata={"role": role},
+            )
+    return _api_no_store(jsonify({
+        "ok": True, "assignments": list_admin_roles(), "protected_ids": sorted(protected),
+        "current": int(actor) if actor.isdecimal() else None,
+        "roles": {key: sorted(value) for key, value in ROLE_PERMISSIONS.items()},
+    }))
+
+
+@app.route('/api/admin/settings', methods=['GET', 'PATCH'])
+def api_admin_settings():
+    from database.db_settings import get_trial_days, is_trial_enabled
+
+    permission = "settings.manage" if request.method == "PATCH" else "overview.read"
+    if not _admin_authorized(permission):
+        return _api_error("admin_forbidden", 403)
+    if request.method == "PATCH":
+        payload = request.get_json(silent=True)
+        if (not isinstance(payload, dict) or set(payload) != {"trial_enabled", "expected"}
+                or not all(isinstance(v, bool) for v in payload.values())):
+            return _api_error("invalid_trial_setting", 400)
+        context = _admin_access_context()
+        if not context or not role_allows(context["role"], permission):
+            return _api_error("admin_forbidden", 403)
+        if not change_trial_enabled(payload["trial_enabled"], payload["expected"], context["actor_id"]):
+            return _api_error("settings_changed", 409)
+    return _api_no_store(jsonify({"ok": True, "trial_enabled": is_trial_enabled(),
+                                  "trial_days": get_trial_days(), "tariffs": _public_tariff_payload()}))
 
 
 @app.route('/api/admin/audit', methods=['GET'])
@@ -6038,6 +6083,19 @@ def api_admin_audit():
         limit = int(request.args.get("limit", "100"))
     except ValueError:
         return _api_error("invalid_limit", 400)
+    if request.args.get("view") == "page":
+        try:
+            days = int(request.args.get("days", "7"))
+            before = int(request.args.get("before", "0"))
+        except ValueError:
+            return _api_error("invalid_filters", 400)
+        status = request.args.get("status", "")
+        if (days not in (1, 7, 30, 90) or not 0 <= before < 2**63 or
+                status not in ("", "denied", "success", "issue") or not 1 <= limit <= 100):
+            return _api_error("invalid_filters", 400)
+        page = audit_page(days=days, status=status, phrase=request.args.get("q", "").strip()[:80],
+                          before=before, limit=limit)
+        return _api_no_store(jsonify({"ok": True, **page}))
     return _api_no_store(jsonify({"ok": True, "events": list_admin_audit(limit)}))
 
 
@@ -6655,10 +6713,12 @@ def api_admin_subscription_balancers():
                 return _api_error("rendered_structure_unavailable",503)
         return _api_no_store(jsonify({"ok": True, "live": live, "draft": draft,
                                      "defaults": effective_defaults, "revision": revision}))
-    if request.headers.get("Origin", "") not in {"https://arccnet.space", "https://www.arccnet.space",
+    if request.headers.get("Origin", "") not in {"https://arccnet.space", "https://www.arccnet.space", "https://panel.arccnet.space",
                                                  "http://127.0.0.1:5173", "http://localhost:5173"}:
         return _api_error("invalid_origin", 403)
     payload = request.get_json(silent=True) or {}
+    if not isinstance(payload, dict):
+        return _api_error("invalid_balancer_policy", 400)
     try:
         policy = validate(payload.get("balancers"))
     except (ValueError, TypeError):
@@ -6700,21 +6760,34 @@ def api_admin_subscription_catalog():
         for name in [*SUBSCRIPTION_INBOUND_ORDER, *TEMPORARY_LOCATION_ALIAS_NAMES, *SWEDEN_SPECIAL_NAMES]
     ]
     allowed_sources = set(defaults)
+
+    def read_catalog(conn):
+        rows = [dict(row) for row in conn.execute(
+            "SELECT source_name,display_name,sort_order,enabled,include_in_auto "
+            "FROM subscription_profile_overrides ORDER BY source_name"
+        )]
+        revision = hashlib.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()
+        return rows, revision
+
     if request.method == "PATCH":
-        if request.headers.get("Origin", "") not in {"https://arccnet.space", "https://www.arccnet.space"}:
+        if request.headers.get("Origin", "") not in {"https://arccnet.space", "https://www.arccnet.space", "https://panel.arccnet.space"}:
             return _api_error("invalid_origin",403)
         payload = request.get_json(silent=True) or {}
-        profiles = payload.get("profiles")
+        profiles = payload.get("profiles") if isinstance(payload, dict) else None
         if not isinstance(profiles, list) or not 1 <= len(profiles) <= 100:
             return _api_error("invalid_profiles", 400)
         parsed = []
         seen = set()
         display_names = set()
+        partial = payload.get("partial") is True
+        if partial and not payload.get("revision"):
+            return _api_error("catalog_changed", 409)
         for index, item in enumerate(profiles):
             if not isinstance(item, dict):
                 return _api_error("invalid_profile", 400)
             source = _subscription_source_name(_clean_text(item.get("source_name"), 120))
             display = _clean_text(item.get("display_name"), 120)
+            display = re.sub(r"^[\U0001F1E6-\U0001F1FF]{2}\s*", "", display).strip()
             if not source or source not in allowed_sources or not display or source in seen or display.casefold() in display_names:
                 return _api_error("invalid_profile", 400)
             seen.add(source)
@@ -6728,19 +6801,34 @@ def api_admin_subscription_catalog():
             ))
         with get_db() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            conn.execute("DELETE FROM subscription_profile_overrides")
+            existing, current_revision = read_catalog(conn)
+            if "revision" in payload and current_revision != payload["revision"]:
+                return _api_error("catalog_changed", 409)
+            if partial:
+                # The editor only submits visible locations. Preserve the hidden entries
+                # and reuse the positions of those that are being reordered.
+                positions = {name: i for i, name in enumerate(dict.fromkeys(defaults))}
+                positions.update({row["source_name"]: row["sort_order"] for row in existing})
+                slots = sorted(positions[source] for source in seen)
+                parsed = [(source, display, slots[i], enabled, auto)
+                          for i, (source, display, _, enabled, auto) in enumerate(parsed)]
+            else:
+                conn.execute("DELETE FROM subscription_profile_overrides")
             conn.executemany("""INSERT INTO subscription_profile_overrides
                 (source_name,display_name,sort_order,enabled,include_in_auto)
-                VALUES(?,?,?,?,?)""", parsed)
+                VALUES(?,?,?,?,?) ON CONFLICT(source_name) DO UPDATE SET
+                display_name=excluded.display_name, sort_order=excluded.sort_order,
+                enabled=excluded.enabled, include_in_auto=excluded.include_in_auto""", parsed)
         _CATALOG_CACHE = (0.0, {})
         _append_admin_audit_best_effort(
             "catalog.update", "success", actor_id=str(_admin_telegram_id() or "password-session"),
             target_type="subscription_catalog", metadata={"profiles": len(parsed)},
         )
+    with get_db() as conn:
+        rows, revision = read_catalog(conn)
     overrides = {
-        _subscription_source_name(source): item
-        for source, item in _catalog_overrides().items()
-        if _subscription_source_name(source) in allowed_sources
+        _subscription_source_name(row["source_name"]): row
+        for row in rows if _subscription_source_name(row["source_name"]) in allowed_sources
     }
     names = list(dict.fromkeys(_subscription_source_name(name) for name in [*defaults, *overrides]))
     profiles = []
@@ -6760,6 +6848,7 @@ def api_admin_subscription_catalog():
     return _api_no_store(jsonify({
         "ok": True,
         "profiles": profiles,
+        "revision": revision,
         "generated_profiles": [{
             "display_name": "Автовыбор | Самый быстрый",
             "protocol_label": "Формируется автоматически из доступных основных профилей",
@@ -6813,15 +6902,30 @@ def api_admin_expenses(expense_id: Optional[int] = None):
     permission = "expenses.manage" if request.method != "GET" else "overview.read"
     if not _admin_authorized(permission):
         return _api_error("admin_forbidden", 403)
+    selected_month = _clean_text(request.args.get("month"), 20) or _moscow_report_month()
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", selected_month):
+        return _api_error("invalid_month", 400)
+
+    try:
+        page = max(1, int(request.args.get("page") or 1))
+    except (TypeError, ValueError):
+        return _api_error("invalid_pagination", 400)
     if request.method == "POST":
+        from decimal import Decimal
         payload = request.get_json(silent=True) or {}
+        if not isinstance(payload, dict) or payload.get("recurring_monthly", False) not in (True, False):
+            return _api_error("invalid_expense", 400)
         title = _clean_text(payload.get("title"), 100)
         category = _clean_text(payload.get("category"), 32) or "other"
         note = _clean_text(payload.get("note"), 500)
-        incurred_on = _clean_text(payload.get("incurred_on"), 10)
+        incurred_on = _clean_text(payload.get("incurred_on"), 32)
+        amount = str(payload.get("amount_rub", "")).strip()
+        if not re.fullmatch(r"[0-9]{1,9}(?:[.,][0-9]{1,2})?", amount):
+            return _api_error("invalid_expense", 400)
+        amount_cents = int(Decimal(amount.replace(",", ".")) * 100)
         try:
-            amount_cents = int(round(float(payload.get("amount_rub")) * 100))
-            datetime.strptime(incurred_on, "%Y-%m-%d")
+            if datetime.strptime(incurred_on, "%Y-%m-%d").strftime("%Y-%m-%d") != incurred_on:
+                raise ValueError
         except (TypeError, ValueError):
             return _api_error("invalid_expense", 400)
         if not title or amount_cents <= 0 or amount_cents > 100_000_000_00:
@@ -6841,25 +6945,33 @@ def api_admin_expenses(expense_id: Optional[int] = None):
         if not cursor.rowcount:
             return _api_error("expense_not_found", 404)
         _append_admin_audit_best_effort("expense.delete", "success", actor_id=str(_admin_telegram_id() or "password-session"), target_type="expense", target_id=str(expense_id))
-    selected_month = _clean_text(request.args.get("month"), 7) or _moscow_report_month()
-    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", selected_month):
-        return _api_error("invalid_month", 400)
-
     series_start = _add_report_months(selected_month, -11)
     months = [_add_report_months(series_start, index) for index in range(12)]
     with get_db() as conn:
-        rows = [dict(row) for row in conn.execute("""SELECT id,title,category,
+        # Aggregate all relevant entries in integer cents. The visible page is
+        # deliberately independent of the 12-month report and recurring charges.
+        where, values = "", []
+        if request.args.get("scope") == "month":
+            where = """WHERE substr(incurred_on,1,7)=?
+                OR (recurring_monthly=1 AND substr(incurred_on,1,7)<?)"""
+            values = [selected_month, selected_month]
+        count = int(conn.execute(f"SELECT COUNT(*) FROM service_expenses {where}", values).fetchone()[0])
+        page_size = 50
+        pages = max(1, (count + page_size - 1) // page_size)
+        page = min(page, pages)
+        rows = [dict(row) for row in conn.execute(f"""SELECT id,title,category,
             amount_cents/100.0 AS amount_rub,incurred_on,recurring_monthly,note,created_at
-            FROM service_expenses ORDER BY incurred_on DESC,id DESC LIMIT 500""").fetchall()]
+            FROM service_expenses {where} ORDER BY incurred_on DESC,id DESC LIMIT ? OFFSET ?""",
+            (*values, page_size, (page-1) * page_size))]
         revenue_cents = _monthly_subscription_revenue(conn, months)
-
-    expense_cents = {month: 0 for month in revenue_cents}
-    for expense in rows:
-        incurred_month = str(expense.get("incurred_on") or "")[:7]
-        cents = int(round(float(expense.get("amount_rub") or 0) * 100))
-        for month in expense_cents:
-            if month == incurred_month or (expense.get("recurring_monthly") and incurred_month <= month):
-                expense_cents[month] += cents
+        expense_cents = {month: 0 for month in revenue_cents}
+        for entry in conn.execute("""SELECT substr(incurred_on,1,7) AS incurred_month,
+                recurring_monthly, SUM(amount_cents) AS cents FROM service_expenses
+            WHERE substr(incurred_on,1,7)<=? AND (recurring_monthly=1 OR substr(incurred_on,1,7)>=?)
+            GROUP BY incurred_month, recurring_monthly""", (selected_month, series_start)):
+            for month in expense_cents:
+                if entry["incurred_month"] == month or (entry["recurring_monthly"] and entry["incurred_month"] < month):
+                    expense_cents[month] += int(entry["cents"])
 
     monthly = [{
         "month": month,
@@ -6868,7 +6980,8 @@ def api_admin_expenses(expense_id: Optional[int] = None):
         "net_profit_rub": (revenue_cents[month] - expense_cents[month]) / 100.0,
     } for month in revenue_cents]
     selected = next(item for item in monthly if item["month"] == selected_month)
-    return _api_no_store(jsonify({"ok": True, "expenses": rows, "summary": {
+    return _api_no_store(jsonify({"ok": True, "expenses": rows,
+        "total": count, "page": page, "pages": pages, "summary": {
         "month": selected_month,
         "month_revenue_rub": selected["recognized_revenue_rub"],
         "month_expenses_rub": selected["expenses_rub"],
@@ -6884,9 +6997,21 @@ def api_admin_campaigns(campaign_id: Optional[int] = None):
     permission = "campaigns.manage" if request.method != "GET" else "overview.read"
     if not _admin_authorized(permission):
         return _api_error("admin_forbidden", 403)
+    if request.method in {"POST", "PATCH"}:
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict) or not payload:
+            return _api_error("invalid_campaign", 400)
+        if "is_active" in payload and (type(payload["is_active"]) not in (int, bool) or payload["is_active"] not in (0, 1)):
+            return _api_error("invalid_campaign_status", 400)
+        for field in ("entry_bonus_days", "payment_bonus_days"):
+            if field in payload and not re.fullmatch(r"[0-9]{1,3}", str(payload[field])):
+                return _api_error("invalid_campaign_bonus", 400)
+        if "name" in payload and (not isinstance(payload["name"], str) or not 1 <= len(payload["name"].strip()) <= 100):
+            return _api_error("invalid_campaign_name", 400)
+        if payload.get("code") is not None and (not isinstance(payload["code"], str) or len(payload["code"].strip()) > 40):
+            return _api_error("invalid_campaign_code", 400)
     try:
         if request.method == "POST":
-            payload = request.get_json(silent=True) or {}
             created = create_campaign(
                 _clean_text(payload.get("name"), 100),
                 code=_clean_text(payload.get("code"), 40) or None,
@@ -6898,10 +7023,11 @@ def api_admin_campaigns(campaign_id: Optional[int] = None):
                 target_type="campaign", target_id=str(created["id"]),
             )
         elif request.method == "PATCH":
-            payload = request.get_json(silent=True) or {}
             changes = {key: payload[key] for key in (
                 "name", "is_active", "entry_bonus_days", "payment_bonus_days"
             ) if key in payload}
+            if not changes:
+                return _api_error("invalid_campaign", 400)
             updated = update_campaign(int(campaign_id), **changes)
             if not updated:
                 return _api_error("campaign_not_found", 404)
@@ -6931,10 +7057,20 @@ def api_admin_promocodes(promocode_id: Optional[int] = None):
     permission = "promocodes.manage" if request.method != "GET" else "overview.read"
     if not _admin_authorized(permission):
         return _api_error("admin_forbidden", 403)
+    if request.method in {"POST", "PATCH"}:
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict) or not payload:
+            return _api_error("invalid_promocode", 400)
+        if "is_active" in payload and (type(payload["is_active"]) not in (int, bool) or payload["is_active"] not in (0, 1)):
+            return _api_error("invalid_promocode_status", 400)
+        for field in ("max_uses", "duration_days", "discount_value"):
+            if field in payload and not re.fullmatch(r"[0-9]{1,15}", str(payload[field])):
+                return _api_error("invalid_promocode", 400)
     try:
         if request.method == "POST":
-            payload = request.get_json(silent=True) or {}
-            code = _clean_text(payload.get("code"), 32).upper()
+            if not isinstance(payload.get("code"), str):
+                return _api_error("invalid_promocode_code", 400)
+            code = payload["code"].strip().upper()
             discount_type = str(payload.get("discount_type") or "fixed").lower()
             discount_value = int(payload.get("discount_value") or 0)
             max_uses = int(payload.get("max_uses") or 0)
@@ -6959,8 +7095,18 @@ def api_admin_promocodes(promocode_id: Optional[int] = None):
                 target_type="promocode", target_id=str(created_id),
             )
         elif request.method == "PATCH":
-            payload = request.get_json(silent=True) or {}
             changes = {key: payload[key] for key in ("max_uses", "expires_at", "is_active") if key in payload}
+            if not changes:
+                return _api_error("invalid_promocode", 400)
+            if "expires_at" in changes:
+                try:
+                    expires = datetime.fromisoformat(str(changes["expires_at"]).replace("Z", "+00:00"))
+                    # The bot compares expiration to naive server-local datetime.now().
+                    if expires.tzinfo is not None:
+                        expires = expires.astimezone().replace(tzinfo=None)
+                    changes["expires_at"] = expires.isoformat()
+                except (ValueError, OverflowError, OSError):
+                    return _api_error("invalid_promocode_expiry", 400)
             updated = update_promocode(int(promocode_id), **changes)
             if not updated:
                 return _api_error("promocode_not_found", 404)
@@ -6970,7 +7116,17 @@ def api_admin_promocodes(promocode_id: Optional[int] = None):
             )
     except (TypeError, ValueError) as exc:
         return _api_error(str(exc) if isinstance(exc, ValueError) else "invalid_promocode", 400)
-    return _api_no_store(jsonify({"ok": True, "promocodes": get_all_promocodes()}))
+    promocodes = get_all_promocodes()
+    now = datetime.now().astimezone()
+    for promo in promocodes:
+        try:
+            expires = datetime.fromisoformat(promo["expires_at"]).astimezone()
+            promo["expires_at_utc"] = expires.astimezone(timezone.utc).isoformat()
+            promo["expired"] = expires < now
+        except (ValueError, TypeError, OverflowError, OSError):
+            promo["expires_at_utc"] = None
+            promo["expired"] = None
+    return _api_no_store(jsonify({"ok": True, "promocodes": promocodes}))
 
 
 @app.route('/api/admin/friend-subscriptions', methods=['GET', 'POST'])
@@ -7070,7 +7226,7 @@ def api_admin_user_subscription(telegram_id: int):
         except Exception:
             return _api_error("identity_unavailable", 502)
     with get_db() as conn:
-        if term_action and not conn.in_transaction:
+        if (term_action or action == "set_plan_limits") and not conn.in_transaction:
             conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("""SELECT vk.id,vk.expires_at,vk.user_id,vk.panel_disabled_at FROM vpn_keys vk JOIN users u ON u.id=vk.user_id
             WHERE u.telegram_id=? ORDER BY (vk.expires_at>datetime('now')) DESC,vk.expires_at DESC,vk.id DESC LIMIT 1""", (telegram_id,)).fetchone()
@@ -7144,6 +7300,15 @@ def api_admin_user_subscription(telegram_id: int):
                     or type(quota) is not int or not 0 <= quota <= 1000
                     or (tariff_id is not None and type(tariff_id) is not int)):
                 return _api_error("invalid_limits", 400)
+            if "expected_limits" in payload:
+                before = conn.execute(
+                    """SELECT vk.tariff_id,u.device_limit,u.lte_quota_gb FROM vpn_keys vk
+                       JOIN users u ON u.id=vk.user_id WHERE vk.id=?""", (key_id,)
+                ).fetchone()
+                expected = {"key_id": key_id, "tariff_id": before["tariff_id"],
+                            "device_limit": before["device_limit"], "lte_quota_gb": before["lte_quota_gb"] or 0}
+                if payload["expected_limits"] != expected:
+                    return _api_error("subscription_changed", 409)
             if tariff_id is not None:
                 tariff = conn.execute(
                     "SELECT traffic_limit_gb FROM tariffs WHERE id=? AND is_active=1", (tariff_id,)
@@ -7347,7 +7512,9 @@ def api_admin_user_detail(telegram_id: int):
     if not _admin_authorized("overview.read"):
         return _api_error("admin_forbidden", 403)
     try:
-        payment_cursor = max(0, int(request.args.get('payment_cursor', 0)))
+        payment_cursor = int(request.args.get('payment_cursor', 0))
+        if not 0 <= payment_cursor <= 2_147_483_647:
+            return _api_error('invalid_pagination', 400)
     except ValueError:
         return _api_error('invalid_pagination', 400)
     with get_db() as conn:
@@ -7387,7 +7554,10 @@ def api_admin_user_detail(telegram_id: int):
             payment["tariff_name"] = payment_label(payment)
         devices = [dict(row) for row in conn.execute("""SELECT id,display_name,platform,model,
             COALESCE(is_active,1) AS active,imported_at,last_seen_at,revoked_at
-            FROM user_devices WHERE user_id=? ORDER BY COALESCE(last_seen_at,imported_at) DESC LIMIT 50""", (user_id,)).fetchall()]
+            FROM user_devices WHERE user_id=? AND (COALESCE(is_active,1)=1 OR id IN (
+                SELECT id FROM user_devices WHERE user_id=? AND is_active=0
+                ORDER BY COALESCE(revoked_at,last_seen_at,imported_at) DESC,id DESC LIMIT 50))
+            ORDER BY active DESC,COALESCE(last_seen_at,imported_at) DESC,id DESC""", (user_id,user_id)).fetchall()]
         referral_friends = [dict(row) for row in conn.execute("""
             WITH referral_edges AS (
               SELECT id AS referral_id FROM users WHERE referred_by=?
@@ -7479,12 +7649,18 @@ def api_admin_user_profile(telegram_id: int):
     user_id = int(payload['user']['id'])
     with get_db() as conn:
         payload['summary'] = profile_facts(conn, user_id, payload['subscriptions'])
+        if any(col['name'] == 'is_banned' for col in conn.execute('PRAGMA table_info(users)')):
+            payload['user']['blocked'] = bool(conn.execute(
+                'SELECT is_banned FROM users WHERE id=?', (user_id,)
+            ).fetchone()[0])
         payment_count = conn.execute('SELECT COUNT(*) FROM payments WHERE user_id=?', (user_id,)).fetchone()[0]
         payment_cursor = max(0, int(request.args.get('payment_cursor', 0)))
         payload['payments_page'] = {'cursor': payment_cursor, 'total': payment_count,
             'next_cursor': payment_cursor+100 if payment_cursor+100<payment_count else None}
         payload['support'] = None
-        if _admin_authorized('support.read'):
+        # Optional profile fields do not represent an attempted support action.
+        viewer = _admin_access_context()
+        if viewer and role_allows(viewer["role"], "support.read"):
             payload['support'] = [dict(row) for row in conn.execute('''
                 SELECT t.id,t.status,t.created_at,t.updated_at,t.ai_handoff_reason,
                   (SELECT COUNT(*) FROM support_messages m WHERE m.thread_id=t.id) AS messages_count,
@@ -7628,7 +7804,7 @@ def api_admin_users():
     """Server-side customer search; never load the whole customer base in the browser."""
     if not _admin_authorized("overview.read"):
         return _api_error("admin_forbidden", 403)
-    query = _clean_text(request.args.get("q"), 100).casefold()
+    query = _clean_text(request.args.get("q"), 100).casefold().removeprefix("@")
     status = str(request.args.get("status") or "all")
     sort = str(request.args.get("sort") or "new")
     usage = str(request.args.get("usage") or "all")
@@ -7636,19 +7812,25 @@ def api_admin_users():
     try:
         limit = min(100, max(10, int(request.args.get("limit") or 40)))
         offset = max(0, int(request.args.get("cursor") or 0))
+        if offset > 2_147_483_647:
+            return _api_error("invalid_pagination", 400)
     except (TypeError, ValueError):
         return _api_error("invalid_pagination", 400)
     presence_authoritative, live_presence = _admin_live_presence()
     where = []
     params: list[Any] = []
-    if query:
-        where.append("(lower(COALESCE(username,'')) LIKE ? OR arc_casefold(first_name) LIKE ? OR CAST(telegram_id AS TEXT) LIKE ?)")
-        pattern = f"%{query}%"
-        params.extend((pattern, pattern, pattern))
     if status == "active":
         where.append("active=1")
     elif status == "inactive":
         where.append("active=0")
+    elif status == "expiring":
+        where.append("active=1 AND datetime(expires_at)<=datetime('now','+7 days')")
+    elif status == "expired":
+        where.append("datetime(expires_at)<=datetime('now')")
+    elif status == "no_subscription":
+        where.append("expires_at IS NULL")
+    elif status == "blocked":
+        where.append("blocked=1")
     elif status == "online":
         if presence_authoritative:
             if live_presence:
@@ -7660,9 +7842,9 @@ def api_admin_users():
         else:
             where.append("online_devices>0")
     elif status == "friend":
-        where.append("account_friend=1")
+        where.append("active=1 AND account_friend=1")
     elif status == "trial":
-        where.append("active_trial=1 AND account_friend=0")
+        where.append("active=1 AND active_trial=1 AND account_friend=0")
     elif status in {"dormant_7", "dormant_30", "dormant_90", "never_online"}:
         if status == "never_online":
             where.append("last_online_at IS NULL")
@@ -7674,7 +7856,7 @@ def api_admin_users():
             placeholders = ",".join("?" for _ in live_presence)
             where.append(f"id NOT IN ({placeholders})")
             params.extend(live_presence)
-    elif status != "all":
+    elif status not in {"all", "paid"}:
         return _api_error("invalid_status", 400)
     if usage == "main":
         where.append("main_used_bytes>0")
@@ -7690,14 +7872,13 @@ def api_admin_users():
         "new": "created_at DESC,id DESC",
         "top": "paid_rub DESC,id DESC",
         "online": "online_devices DESC,last_online_at DESC,id DESC",
-        "expiry": "expires_at ASC,id DESC",
+        "expiry": "active DESC,expires_at IS NULL,expires_at ASC,id DESC",
         "main_usage": "main_used_bytes DESC,id DESC",
         "lte_usage": "lte_used_bytes DESC,id DESC",
         "oldest_activity": "last_online_at ASC,id DESC",
     }.get(sort)
     if not order_sql:
         return _api_error("invalid_sort", 400)
-    where_sql = f"WHERE {' AND '.join(where)}" if where else ""
     rub_amount_sql = _admin_payment_rub_sql()
     with get_db() as conn:
         if query:
@@ -7705,6 +7886,28 @@ def api_admin_users():
         from database.db_lte_addons import reconcile_lte_addons
         reconcile_lte_addons(conn)
         user_columns = {column['name'] for column in conn.execute('PRAGMA table_info(users)')}
+        if status == "paid":
+            from database.paid_subscriber_stats import active_paid_subscriber_ids
+            paid_sql, paid_params = active_paid_subscriber_ids(conn, admin_telegram_ids=config.ADMIN_IDS)
+            where.insert(0, f"id IN ({paid_sql})")
+            params[:0] = paid_params
+        if query:
+            # Treat underscores in Telegram handles literally. Email is exact-match only
+            # and is never part of the list response.
+            if query.startswith("#") and query[1:].isdecimal():
+                where.append("CAST(id AS TEXT)=?")
+                params.append(query[1:])
+            elif "@" in query and "email" in user_columns:
+                where.append("id IN (SELECT id FROM users WHERE lower(email)=?)")
+                params.append(query)
+            else:
+                where.append("(instr(lower(username),?) OR instr(arc_casefold(first_name),?) OR instr(CAST(telegram_id AS TEXT),?))")
+                params.extend((query, query, query))
+        where_sql = f"WHERE {' AND '.join(where)}" if where else ""
+        if sort == "online" and presence_authoritative:
+            # Order the whole result by the same live source that supplies the row badges.
+            conn.create_function("arc_online", 1, lambda user_id: int(user_id in live_presence))
+            order_sql = "arc_online(id) DESC,last_online_at DESC,id DESC"
         guest_join = guest_filter = ""
         name_expr, friend_id, guest_expiry = "u.first_name", "NULL", "NULL"
         if "identity_source" in user_columns:
@@ -7720,16 +7923,22 @@ def api_admin_users():
                 guest_filter = "WHERE COALESCE(u.identity_source,'telegram')!='guest' OR f.id IS NOT NULL"
             else:
                 guest_filter = "WHERE COALESCE(u.identity_source,'telegram')!='guest'"
+        key_columns = {column['name'] for column in conn.execute('PRAGMA table_info(vpn_keys)')}
+        enabled_key = " AND vk.panel_disabled_at IS NULL" if "panel_disabled_at" in key_columns else ""
         base_sql = f"""WITH customer_rows AS (
           SELECT u.id,u.telegram_id,u.username,{name_expr} AS first_name,u.created_at,
             {friend_id} AS friend_subscription_id,
             {"u.is_banned" if "is_banned" in user_columns else "0"} AS blocked,
             {friend_access.active_sql(conn, "u.id")} AS account_friend,
             {"u.device_limit" if "device_limit" in user_columns else "NULL"} AS device_limit,
-            EXISTS(SELECT 1 FROM vpn_keys vk WHERE vk.user_id=u.id AND vk.expires_at>datetime('now')) AS active,
+            EXISTS(SELECT 1 FROM vpn_keys vk WHERE vk.user_id=u.id AND vk.expires_at>datetime('now'){enabled_key}) AS active,
+            (SELECT { "vk.panel_disabled_at" if enabled_key else "NULL" } FROM vpn_keys vk
+              WHERE vk.user_id=u.id ORDER BY vk.expires_at DESC,vk.id DESC LIMIT 1) AS disabled_at,
             COALESCE((SELECT SUM(vk.online_devices) FROM vpn_keys vk WHERE vk.user_id=u.id),0) AS online_devices,
             (SELECT MAX(vk.last_online_at) FROM vpn_keys vk WHERE vk.user_id=u.id) AS last_online_at,
-            COALESCE({guest_expiry}, (SELECT MAX(vk.expires_at) FROM vpn_keys vk WHERE vk.user_id=u.id)) AS expires_at,
+            COALESCE({guest_expiry},
+              (SELECT MAX(vk.expires_at) FROM vpn_keys vk WHERE vk.user_id=u.id AND vk.expires_at>datetime('now'){enabled_key}),
+              (SELECT MAX(vk.expires_at) FROM vpn_keys vk WHERE vk.user_id=u.id)) AS expires_at,
             COALESCE((SELECT SUM(COALESCE(vk.traffic_used,0)) FROM vpn_keys vk WHERE vk.user_id=u.id),0) AS main_used_bytes,
             COALESCE(u.lte_used_bytes,0) AS lte_used_bytes,
             COALESCE(u.lte_quota_gb,0)+COALESCE(u.lte_cycle_bonus_gb,0) AS lte_quota_gb,
@@ -7777,6 +7986,41 @@ def api_admin_users():
 def api_admin_acquisition():
     if not _admin_authorized("overview.read"):
         return _api_error("admin_forbidden", 403)
+    if request.args.get("scope") == "retention":
+        # Snapshot of six first-purchase cohorts; a free entitlement is neither
+        # paid retention nor a loss of access. Never infer churn from renew codes.
+        from database.paid_subscriber_stats import PAYMENT
+        admin_ids = tuple(config.ADMIN_IDS or ())
+        exclude = ""
+        if admin_ids:
+            placeholders = ",".join("?" for _ in admin_ids)
+            exclude = f"AND u.telegram_id NOT IN ({placeholders})"
+        with get_db() as conn:
+            gift = friend_access.active_sql(conn, "cohort.user_id")
+            cohorts = [dict(row) for row in conn.execute(f"""
+                WITH cohort AS (
+                    SELECT p.user_id, MIN(datetime(p.paid_at)) AS first_at, COUNT(*) AS sales
+                    FROM payments p JOIN users u ON u.id=p.user_id
+                    WHERE {PAYMENT} AND datetime(p.paid_at)<=datetime('now') {exclude}
+                    GROUP BY p.user_id
+                    HAVING first_at >= datetime('now','+3 hours','start of month','-5 months','-3 hours')
+                ), access AS (
+                    SELECT cohort.user_id, cohort.first_at, cohort.sales,
+                        CASE WHEN {gift} THEN 'free'
+                             WHEN MAX(CASE WHEN k.id IS NOT NULL AND te.vpn_key_id IS NULL THEN 1 ELSE 0 END)=1 THEN 'paid'
+                             WHEN COUNT(k.id)>0 THEN 'free'
+                             ELSE 'inactive' END AS state
+                    FROM cohort LEFT JOIN vpn_keys k ON k.user_id=cohort.user_id
+                        AND k.panel_disabled_at IS NULL AND datetime(k.expires_at)>datetime('now')
+                    LEFT JOIN trial_entitlements te ON te.vpn_key_id=k.id AND te.status='active'
+                    GROUP BY cohort.user_id
+                )
+                SELECT strftime('%Y-%m',first_at,'+3 hours') AS month, COUNT(*) AS buyers,
+                       SUM(sales>1) AS repeat_buyers, SUM(state='paid') AS active,
+                       SUM(state='free') AS free, SUM(state='inactive') AS inactive
+                FROM access GROUP BY month ORDER BY month DESC
+            """, admin_ids)]
+        return _api_no_store(jsonify(ok=True, cohorts=cohorts))
     from database.db_acquisition import acquisition_report
     now = datetime.now(timezone.utc) + timedelta(hours=3)
     start = request.args.get("from", now.strftime('%Y-%m-01'))
@@ -7914,6 +8158,15 @@ def _admin_payment_rub_sql(alias: str = "p") -> str:
       ELSE 0 END"""
 
 
+def _admin_sales_sql() -> str:
+    """One completed sale per order, without counting balance funding twice."""
+    return """p.status IN ('paid','succeeded') AND datetime(p.paid_at)<=datetime('now')
+        AND COALESCE(p.payment_type,'') NOT IN ('trial','demo')
+        AND COALESCE(p.operation_type,'')!='topup'
+        AND CASE WHEN p.payment_type='stars' THEN COALESCE(p.amount_stars,0)
+                 ELSE COALESCE(p.amount_cents,0) END > 0"""
+
+
 @app.route('/api/admin/payments', methods=['GET'])
 def api_admin_payments_registry():
     if not _admin_authorized("overview.read"):
@@ -7929,15 +8182,27 @@ def api_admin_payments_registry():
     period = _clean_text(request.args.get("period"), 20).lower()
     date_from = _clean_text(request.args.get("date_from"), 32)
     date_to = _clean_text(request.args.get("date_to"), 32)
+    if period not in ("", "all", "week", "24h", "7d", "30d", "custom"):
+        return _api_error("invalid_period", 400)
+    try:
+        for value in (date_from, date_to):
+            if value and datetime.strptime(value, "%Y-%m-%d").strftime("%Y-%m-%d") != value:
+                raise ValueError
+        if date_from and date_to and date_from > date_to:
+            raise ValueError
+    except ValueError:
+        return _api_error("invalid_period", 400)
     where = ["COALESCE(p.payment_type,'')!='trial'"]
     params = []
     if status == "successful":
         where.append("p.status IN ('paid','succeeded')")
+    elif status == "refunded":
+        where.append("p.status IN ('refund','refunded','partially_refunded')")
     elif status == "closed":
         where.append("p.status IN ('cancelled','canceled','failed','expired')")
     elif status == "waiting":
         where.append("p.status IN ('pending','waiting','waiting_for_capture','processing')")
-    elif status and status != "all":
+    elif status and status not in ("all", "review"):
         where.append("lower(COALESCE(p.status,''))=?")
         params.append(status)
     if method:
@@ -7945,60 +8210,83 @@ def api_admin_payments_registry():
         params.append(method)
     modifiers = {"24h": "-1 day", "7d": "-7 days", "30d": "-30 days"}
     if period == 'week':
-        where.append("p.paid_at>=datetime('now','+3 hours','start of day','-6 days','-3 hours')")
+        where.append("datetime(p.paid_at)>=datetime('now','+3 hours','start of day','-6 days','-3 hours')")
     elif period in modifiers:
-        where.append("p.paid_at>=datetime('now',?)")
+        where.append("datetime(p.paid_at)>=datetime('now',?)")
         params.append(modifiers[period])
     if date_from:
-        where.append("p.paid_at>=datetime(?,'-3 hours')")
+        where.append("datetime(p.paid_at)>=datetime(?,'-3 hours')")
         params.append(date_from)
     if date_to:
-        where.append("p.paid_at<datetime(?,'+1 day','-3 hours')")
+        where.append("datetime(p.paid_at)<datetime(?,'+1 day','-3 hours')")
         params.append(date_to)
     amount_sql = _admin_payment_rub_sql()
     with get_db() as conn:
+        has_fulfillment = any(r["name"] == "fulfillment_status" for r in conn.execute("PRAGMA table_info(payments)"))
+        fulfillment = "p.fulfillment_status" if has_fulfillment else "NULL"
+        review_filter = f"p.status IN ('paid','succeeded') AND {fulfillment} IN ('manual_review','failed')"
+        if status == "review":
+            where.append(review_filter)
         if search:
             fields = ["p.order_id", "u.username", "CAST(u.telegram_id AS TEXT)"]
             if any(c["name"] == "email" for c in conn.execute("PRAGMA table_info(users)")):
                 fields.append("u.email")
-            where.append("(" + " OR ".join(f"instr(lower(COALESCE({f},'')),?)>0" for f in fields) + ")")
+            search = search.removeprefix("@")
+            matches = [f"instr(lower(COALESCE({f},'')),?)>0" for f in fields]
             params.extend([search] * len(fields))
-        where_sql = " AND ".join(where)
+            if re.fullmatch(r"#?[0-9]{1,18}", search):
+                matches.append("p.id=?")
+                params.append(int(search.lstrip("#")))
+            where.append("(" + " OR ".join(matches) + ")")
         # Seven calendar days in Moscow, independent of filters and pagination.
-        paid_filter = f"""p.paid_at<=datetime('now') AND p.status IN ('paid','succeeded')
-            AND COALESCE(p.payment_type,'') NOT IN ('trial','demo')
-            AND COALESCE(p.operation_type,'')!='topup'
-            AND (({amount_sql})>0 OR (p.payment_type IN ('crypto','stars') AND
-                 (p.amount_stars>0 OR p.amount_cents>0)))"""
+        paid_filter = _admin_sales_sql()
+        if request.args.get("sales_only") == "1":
+            where.append(paid_filter)
+        where_sql = " AND ".join(where)
         weekly = [dict(row) for row in conn.execute(f"""
-            SELECT CASE WHEN p.paid_at>=datetime('now','+3 hours','start of day','-6 days','-3 hours') THEN 0 ELSE 1 END AS previous,
+            SELECT CASE WHEN datetime(p.paid_at)>=datetime('now','+3 hours','start of day','-6 days','-3 hours') THEN 0 ELSE 1 END AS previous,
                 COUNT(*) orders, COUNT(DISTINCT p.user_id) buyers,
                 ROUND(SUM({amount_sql}),2) rub,
                 SUM(CASE WHEN p.payment_type='stars' THEN COALESCE(p.amount_stars,0) ELSE 0 END) stars,
                 ROUND(SUM(CASE WHEN p.payment_type='crypto' THEN p.amount_cents/100.0 ELSE 0 END),2) usd,
-                MAX(p.paid_at) latest
-            FROM payments p
-            WHERE p.paid_at>=datetime('now','+3 hours','start of day','-13 days','-3 hours') AND {paid_filter}
+                MAX(datetime(p.paid_at)) latest
+            FROM payments p JOIN users u ON u.id=p.user_id
+            WHERE datetime(p.paid_at)>=datetime('now','+3 hours','start of day','-13 days','-3 hours') AND {paid_filter}
             GROUP BY previous""")]
         daily = [dict(row) for row in conn.execute(f"""
             SELECT date(p.paid_at,'+3 hours') day,COUNT(*) orders,ROUND(SUM({amount_sql}),2) rub
-            FROM payments p WHERE p.paid_at >= datetime('now','+3 hours','start of day','-6 days','-3 hours')
+            FROM payments p JOIN users u ON u.id=p.user_id WHERE datetime(p.paid_at) >= datetime('now','+3 hours','start of day','-6 days','-3 hours')
             AND {paid_filter}
             GROUP BY day""")]
+        if request.args.get("summary_only") == "1":
+            review_count = conn.execute(f"""SELECT count(*) FROM payments p JOIN users u ON u.id=p.user_id
+                WHERE COALESCE(p.payment_type,'')!='trial' AND {review_filter}""").fetchone()[0] if has_fulfillment else None
+            return _api_no_store(jsonify(ok=True, weekly=weekly, daily=daily, review_count=review_count))
         methods = [r[0] for r in conn.execute("""SELECT DISTINCT lower(payment_type)
             FROM payments WHERE payment_type IS NOT NULL AND payment_type NOT IN ('trial','') ORDER BY 1""")]
-        if request.args.get("summary_only") == "1":
-            return _api_no_store(jsonify(ok=True, weekly=weekly, daily=daily))
-        total = int(conn.execute(f"SELECT COUNT(*) FROM payments p JOIN users u ON u.id=p.user_id WHERE {where_sql}", params).fetchone()[0])
+        # A refund status alone does not establish the amount actually refunded.
+        # Keep original amounts on the ledger and count refund records separately.
+        totals = dict(conn.execute(f"""
+            SELECT COUNT(*) AS count,
+              COUNT(CASE WHEN {paid_filter} THEN 1 END) AS sales,
+              COUNT(DISTINCT CASE WHEN {paid_filter} THEN p.user_id END) AS buyers,
+              ROUND(COALESCE(SUM(CASE WHEN {paid_filter} THEN {amount_sql} END),0),2) AS rub,
+              ROUND(COALESCE(SUM(CASE WHEN {paid_filter} AND p.payment_type='crypto' THEN p.amount_cents END),0)/100.0,2) AS usd,
+              COALESCE(SUM(CASE WHEN {paid_filter} AND p.payment_type='stars' THEN p.amount_stars END),0) AS stars,
+              COUNT(CASE WHEN p.status IN ('refund','refunded','partially_refunded') THEN 1 END) AS refunds
+            FROM payments p JOIN users u ON u.id=p.user_id WHERE {where_sql}
+        """, params).fetchone())
+        total = totals["count"]
+        page = min(page, max(1, (total + per_page - 1) // per_page))
         rows = [dict(row) for row in conn.execute(f"""
-            SELECT p.id,p.order_id,p.payment_type,p.operation_type,p.period_days,p.offer_code,p.is_custom_tariff,
+            SELECT p.id,p.order_id,p.payment_type,p.operation_type,{fulfillment} AS fulfillment_status,p.period_days,p.offer_code,p.is_custom_tariff,
                    p.requested_device_limit,p.requested_lte_quota_gb,p.addon_kind,p.addon_units,p.addon_lte_gb,p.addon_device_units,
                    t.name AS tariff_name,t.device_limit AS tariff_device_limit,t.lte_quota_gb AS tariff_lte_quota_gb,p.status,p.paid_at AS created_at,p.paid_at,
                    p.amount_cents,p.amount_stars,{amount_sql} AS amount_rub,
                    u.id AS user_id,u.telegram_id,u.username,u.first_name
             FROM payments p JOIN users u ON u.id=p.user_id LEFT JOIN tariffs t ON t.id=p.tariff_id
             WHERE {where_sql}
-            ORDER BY p.paid_at DESC,p.id DESC LIMIT ? OFFSET ?
+            ORDER BY datetime(p.paid_at) DESC,p.id DESC LIMIT ? OFFSET ?
         """, [*params, per_page, (page - 1) * per_page]).fetchall()]
         from bot.services.payment_labels import payment_label
         for payment in rows:
@@ -8013,7 +8301,7 @@ def api_admin_payments_registry():
         """, params).fetchall()]
     return _api_no_store(jsonify({"ok": True, "items": rows, "total": total,
         "page": page, "per_page": per_page, "pages": (total + per_page - 1) // per_page,
-        "stats": stats_rows, "weekly": weekly, "methods": methods, "daily": daily}))
+        "stats": stats_rows, "totals": totals, "weekly": weekly, "methods": methods, "daily": daily}))
 
 
 @app.route('/api/admin/sales-stats', methods=['GET'])
@@ -8026,6 +8314,16 @@ def api_admin_sales_stats():
         days = min(3660, max(0, int(request.args.get("days") or 0)))
     except (TypeError, ValueError):
         return _api_error("invalid_period", 400)
+    from database.paid_subscriber_stats import PAYMENT
+    try:
+        for value in (start, end):
+            if value:
+                datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if start and end and start[:10] > end[:10]:
+            raise ValueError
+    except ValueError:
+        return _api_error("invalid_period", 400)
+
     def period_filter(column: str) -> tuple[str, list[str]]:
         clauses, values = ["1=1"], []
         if start:
@@ -8060,10 +8358,21 @@ def api_admin_sales_stats():
         for payment in payments:
             payment["tariff_name"] = payment_label(payment)
         active_subscriptions = int(conn.execute("SELECT COUNT(*) FROM vpn_keys WHERE expires_at>datetime('now')").fetchone()[0])
-        paid_trial_sql = """EXISTS (SELECT 1 FROM payments p WHERE p.user_id=te.user_id
-            AND p.status IN ('paid','succeeded') AND p.operation_type IN ('new','renew','upgrade')
-            AND COALESCE(p.payment_type,'')!='trial' AND COALESCE(p.offer_code,'')!='email_paid_trial'
-            AND datetime(p.paid_at)>=datetime(te.activated_at))"""
+        # First payment is a user event, independent of how the provider labelled the order.
+        admin_ids = tuple(config.ADMIN_IDS or ())
+        exclude = ""
+        if admin_ids:
+            placeholders = ",".join("?" for _ in admin_ids)
+            exclude = f"AND u.telegram_id NOT IN ({placeholders})"
+        first_paid_users = int(conn.execute(f"""
+            WITH first_sales AS (
+                SELECT p.user_id, MIN(datetime(p.paid_at)) AS paid_at
+                FROM payments p JOIN users u ON u.id=p.user_id WHERE {PAYMENT} AND datetime(p.paid_at)<=datetime('now') {exclude}
+                GROUP BY p.user_id)
+            SELECT COUNT(*) FROM first_sales p WHERE {payment_where}
+        """, (*admin_ids, *payment_params)).fetchone()[0])
+        paid_trial_sql = f"""EXISTS (SELECT 1 FROM payments p WHERE p.user_id=te.user_id
+            AND {PAYMENT} AND datetime(p.paid_at) BETWEEN datetime(te.activated_at) AND datetime('now'))"""
         trial_cohort = dict(conn.execute(f"""
             SELECT COUNT(*) total, SUM(CASE WHEN {paid_trial_sql} THEN 1 ELSE 0 END) converted
             FROM trial_entitlements te WHERE te.activated_at IS NOT NULL AND {trial_where}
@@ -8095,7 +8404,7 @@ def api_admin_sales_stats():
         """, trial_params).fetchall()]
     return _api_no_store(jsonify({"ok": True, "payments": payments[:10000],
                                   "truncated": len(payments) > 10000,
-                                  "active_subscriptions": active_subscriptions,
+                                  "active_subscriptions": active_subscriptions, "first_paid_users": first_paid_users,
                                   "trial_stats": {
                                       "total_trials": int(trial_cohort["total"] or 0),
                                       "converted_trials": int(trial_cohort["converted"] or 0),
@@ -8372,15 +8681,15 @@ def api_admin_overview():
             ORDER BY invited_count DESC,converted_count DESC
             LIMIT 100
         """).fetchall()]
+        sale = _admin_sales_sql()
         recent_payments = [dict(row) for row in conn.execute(f"""
-            SELECT p.order_id, p.status, p.amount_cents, p.payment_type, p.paid_at, p.operation_type,p.period_days,p.offer_code,p.is_custom_tariff,p.requested_device_limit,p.requested_lte_quota_gb,p.addon_kind,p.addon_units,p.addon_lte_gb,p.addon_device_units,t.device_limit AS tariff_device_limit,t.lte_quota_gb AS tariff_lte_quota_gb,
+            SELECT p.order_id, p.status, p.amount_cents, p.amount_stars, p.payment_type, p.paid_at, p.operation_type,p.period_days,p.offer_code,p.is_custom_tariff,p.requested_device_limit,p.requested_lte_quota_gb,p.addon_kind,p.addon_units,p.addon_lte_gb,p.addon_device_units,t.device_limit AS tariff_device_limit,t.lte_quota_gb AS tariff_lte_quota_gb,
                    u.telegram_id, u.username, t.name AS tariff_name, t.price_rub AS tariff_price_rub,
                    {rub_amount_sql} AS display_amount_rub,
                    CASE WHEN COALESCE(p.payment_type,'')='crypto' THEN p.amount_cents / 100.0 ELSE 0 END AS display_amount_usd
             FROM payments p JOIN users u ON u.id=p.user_id
             LEFT JOIN tariffs t ON t.id=p.tariff_id
-            WHERE p.status IN ('paid','succeeded') AND datetime(p.paid_at) IS NOT NULL
-              AND COALESCE(p.payment_type,'') NOT IN ('trial','demo')
+            WHERE {sale}
             ORDER BY datetime(p.paid_at) DESC,p.id DESC LIMIT 200
         """).fetchall()]
         from bot.services.payment_labels import payment_label
@@ -8389,21 +8698,13 @@ def api_admin_overview():
             stamp = _parse_db_datetime(payment["paid_at"])
             payment["paid_at_iso"] = stamp.isoformat() if stamp else None
         financials = dict(conn.execute(f"""
-            SELECT
-              SUM(CASE WHEN p.status IN ('paid','succeeded') THEN {rub_amount_sql} ELSE 0 END) AS lifetime_rub,
-              SUM(CASE WHEN p.status IN ('paid','succeeded') AND COALESCE(p.payment_type,'')='crypto' THEN p.amount_cents / 100.0 ELSE 0 END) AS lifetime_usd,
-              COUNT(DISTINCT CASE WHEN p.status IN ('paid','succeeded') AND (
-                {rub_amount_sql} > 0 OR
-                (COALESCE(p.payment_type,'')='crypto' AND COALESCE(p.amount_cents,0)>0) OR
-                (COALESCE(p.payment_type,'')='stars' AND COALESCE(p.amount_cents,0)>0)
-              ) THEN p.user_id END) AS paying_users,
-              COUNT(CASE WHEN p.status IN ('paid','succeeded') AND (
-                {rub_amount_sql} > 0 OR
-                (COALESCE(p.payment_type,'')='crypto' AND COALESCE(p.amount_cents,0)>0) OR
-                (COALESCE(p.payment_type,'')='stars' AND COALESCE(p.amount_cents,0)>0)
-              ) THEN 1 END) AS successful_orders
-            FROM payments p
-            WHERE COALESCE(p.payment_type,'') != 'trial'
+            SELECT ROUND(COALESCE(SUM({rub_amount_sql}),0),2) AS lifetime_rub,
+                   ROUND(COALESCE(SUM(CASE WHEN p.payment_type='crypto' THEN p.amount_cents END),0)/100.0,2) AS lifetime_usd,
+                   COALESCE(SUM(CASE WHEN p.payment_type='stars' THEN p.amount_stars END),0) AS lifetime_stars,
+                   ROUND(COALESCE(SUM(CASE WHEN p.operation_type IN ('new','renew','upgrade')
+                       AND COALESCE(p.offer_code,'')!='email_paid_trial' THEN {rub_amount_sql} END),0),2) AS subscriptions_rub,
+                   COUNT(DISTINCT p.user_id) AS paying_users, COUNT(*) AS successful_orders
+            FROM payments p JOIN users u ON u.id=p.user_id WHERE {sale}
         """).fetchone())
         report_month = _moscow_report_month()
         financials["month_rub"] = _monthly_subscription_revenue(conn, [report_month])[report_month] / 100.0
@@ -8441,31 +8742,28 @@ def api_admin_overview():
         }
         payment_periods: dict[str, dict[str, Any]] = {}
         for period, since in (("day", "datetime(date('now','+3 hours'),'-3 hours')"),
-                              ("week", "datetime('now','-7 days')"),
+                              ("week", "datetime('now','+3 hours','start of day','-6 days','-3 hours')"),
                               ("month", "datetime('now','-30 days')")):
             payment_periods[period] = dict(conn.execute(f"""
                 SELECT COUNT(*) AS orders,
                        COALESCE(SUM({rub_amount_sql}),0) AS revenue_rub,
                        COUNT(DISTINCT p.user_id) AS paying_users
-                FROM payments p
-                WHERE p.status IN ('paid','succeeded')
-                  AND COALESCE(p.payment_type,'') NOT IN ('trial','demo')
-                  AND datetime(p.paid_at) BETWEEN {since} AND datetime('now')
+                FROM payments p JOIN users u ON u.id=p.user_id
+                WHERE {sale} AND datetime(p.paid_at)>={since}
             """).fetchone())
         revenue_series = [dict(row) for row in conn.execute(f"""
             WITH RECURSIVE days(day) AS (
-              SELECT date('now','-13 days')
+              SELECT date('now','+3 hours','-13 days')
               UNION ALL
-              SELECT date(day,'+1 day') FROM days WHERE day<date('now')
+              SELECT date(day,'+1 day') FROM days WHERE day<date('now','+3 hours')
             ), daily AS (
-              SELECT date(p.paid_at) AS day,
+              SELECT date(p.paid_at,'+3 hours') AS day,
                      COUNT(*) AS orders,
                      COALESCE(SUM({rub_amount_sql}),0) AS revenue_rub
-              FROM payments p
-              WHERE p.status IN ('paid','succeeded')
-                AND COALESCE(p.payment_type,'')!='trial'
-                AND p.paid_at>=datetime('now','-13 days','start of day')
-              GROUP BY date(p.paid_at)
+              FROM payments p JOIN users u ON u.id=p.user_id
+              WHERE {sale}
+                AND datetime(p.paid_at)>=datetime('now','+3 hours','start of day','-13 days','-3 hours')
+              GROUP BY date(p.paid_at,'+3 hours')
             )
             SELECT days.day,COALESCE(daily.orders,0) AS orders,
                    COALESCE(daily.revenue_rub,0) AS revenue_rub
@@ -8478,10 +8776,8 @@ def api_admin_overview():
                    COUNT(*) AS orders,
                    COUNT(DISTINCT p.user_id) AS buyers,
                    COALESCE(SUM({rub_amount_sql}),0) AS revenue_rub
-            FROM payments p LEFT JOIN tariffs t ON t.id=p.tariff_id
-            WHERE p.status IN ('paid','succeeded')
-              AND COALESCE(p.payment_type,'') != 'trial'
-              AND p.paid_at >= datetime('now','-30 days')
+            FROM payments p JOIN users u ON u.id=p.user_id LEFT JOIN tariffs t ON t.id=p.tariff_id
+            WHERE {sale} AND datetime(p.paid_at) >= datetime('now','-30 days')
             GROUP BY COALESCE(t.product_code,'other'),COALESCE(t.name,'Без тарифа')
             ORDER BY orders DESC,revenue_rub DESC
             LIMIT 6
@@ -8983,7 +9279,7 @@ def api_admin_support_threads():
     if not _admin_authorized("support.read"):
         return _api_error("admin_unauthorized", 403)
     try:
-        cursor = max(0, int(request.args.get('cursor', 0)))
+        cursor = min(2**63 - 1, max(0, int(request.args.get('cursor', 0))))
         limit = min(100, max(1, int(request.args.get('limit', 100))))
     except ValueError:
         return _api_error('invalid_pagination', 400)
@@ -9009,7 +9305,7 @@ def api_admin_support_threads():
         filters.append('waiting_since IS NOT NULL')
     elif status:
         filters.append('status=?'); params.append(status)
-    needle = _clean_text(request.args.get('q'), 100).lower()
+    needle = _clean_text(request.args.get('q'), 100).lstrip('@').lower()
     if needle:
         filters.append("instr(arc_casefold(COALESCE(username,'') || ' ' || COALESCE(first_name,'') || ' ' || CAST(telegram_id AS TEXT)),?)>0")
         params.append(needle.casefold())
@@ -9054,10 +9350,21 @@ def api_admin_support_thread(thread_id: int):
     if not thread:
         return _api_error("thread_not_found", 404)
     if request.method == 'POST':
-        body = str((request.get_json(silent=True) or {}).get('body') or '').strip()
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict) or not isinstance(payload.get('body'), str):
+            return _api_error("invalid_message", 400)
+        body = payload['body'].strip()
         if not body or len(body) > 4000:
             return _api_error("invalid_message", 400)
-        message = add_admin_support_message(thread_id, int(_admin_telegram_id() or -1), body)
+        revision = payload.get('revision')
+        if 'revision' in payload and (type(revision) is not int or revision < 0):
+            return _api_error("invalid_revision", 400)
+        if thread.get('status') == 'closed':
+            return _api_error("support_reply_changed", 409)
+        options = {'revision': revision} if revision is not None else {}
+        message = add_admin_support_message(thread_id, int(_admin_telegram_id() or -1), body, **options)
+        if not message:
+            return _api_error("support_reply_changed", 409)
         try:
             append_admin_audit(
                 "support.reply", "success", actor_id=str(_admin_telegram_id() or "password-session"),
@@ -9068,26 +9375,33 @@ def api_admin_support_thread(thread_id: int):
             # operator retry and can create a duplicate message for the user.
             logger.exception("Не удалось записать audit для ответа поддержки thread=%s", thread_id)
         token = getattr(config, 'BOT_TOKEN', '')
+        notified = False
         if token:
             try:
                 encoded = urllib.parse.urlencode({"chat_id": thread["telegram_id"], "text": f"💬 Поддержка ArcVPN\n\n{body}"}).encode()
                 urllib.request.urlopen(f"https://api.telegram.org/bot{token}/sendMessage", data=encoded, timeout=8).read()
+                notified = True
             except Exception:
-                logger.exception("Не удалось отправить ответ поддержки thread=%s", thread_id)
-        return _api_no_store(jsonify({"ok": True, "message": message}))
+                logger.warning("Не удалось отправить ответ поддержки thread=%s", thread_id)
+        return _api_no_store(jsonify({"ok": True, "message": message, "telegram_notified": notified}))
     with get_db() as conn:
         metadata = conn.execute('SELECT created_at,updated_at,ai_handoff_reason FROM support_threads WHERE id=?', (thread_id,)).fetchone()
         thread.update(dict(metadata))
         rows = conn.execute("SELECT id,sender,body,created_at,read_at,(sender='admin' AND sender_telegram_id=0) AS is_ai FROM support_messages WHERE thread_id=? ORDER BY id", (thread_id,)).fetchall()
-        conn.execute("UPDATE support_messages SET read_at=CURRENT_TIMESTAMP WHERE thread_id=? AND sender='user' AND read_at IS NULL", (thread_id,))
-    return _api_no_store(jsonify({"ok": True, "thread": thread, "messages": [dict(row) for row in rows]}))
+        revision = rows[-1]["id"] if rows else 0
+        if any(row["sender"] == "user" and row["read_at"] is None for row in rows):
+            conn.execute("UPDATE support_messages SET read_at=CURRENT_TIMESTAMP WHERE thread_id=? AND id<=? AND sender='user' AND read_at IS NULL", (thread_id, revision))
+    return _api_no_store(jsonify({"ok": True, "thread": thread, "revision": revision, "messages": [dict(row) for row in rows]}))
 
 
 @app.route('/api/admin/support/threads/<int:thread_id>/status', methods=['PATCH'])
 def api_admin_support_thread_status(thread_id: int):
     if not _admin_authorized("support.reply"):
         return _api_error("admin_unauthorized", 403)
-    status = str((request.get_json(silent=True) or {}).get("status") or "").strip().lower()
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return _api_error("invalid_status", 400)
+    status = str(payload.get("status") or "").strip().lower()
     if status not in {"open", "pending", "answered", "closed"}:
         return _api_error("invalid_status", 400)
     with get_db() as conn:
@@ -9098,7 +9412,7 @@ def api_admin_support_thread_status(thread_id: int):
         if status == 'closed':
             conn.execute("UPDATE support_threads SET ai_handoff_reason=CASE WHEN ai_handoff_reason IN ('human','manual') THEN ai_handoff_reason ELSE NULL END WHERE id=?", (thread_id,))
             conn.execute("DELETE FROM support_ai_attempts WHERE thread_id=?", (thread_id,))
-    append_admin_audit("support.status", "success",
+    _append_admin_audit_best_effort("support.status", "success",
         actor_id=str(_admin_telegram_id() or "password-session"),
         target_type="support_thread", target_id=str(thread_id), metadata={"status": status})
     return _api_no_store(jsonify({"ok": True, "status": status}))
@@ -9114,7 +9428,7 @@ def api_admin_support_thread_ai(thread_id: int):
     result = support_ai.db_support.set_support_ai_enabled(thread_id, payload['enabled'])
     if result is None:
         return _api_error('thread_not_found', 404)
-    append_admin_audit('support.ai', 'success',
+    _append_admin_audit_best_effort('support.ai', 'success',
         actor_id=str(_admin_telegram_id() or 'password-session'),
         target_type='support_thread', target_id=str(thread_id), metadata={'enabled': payload['enabled']})
     return _api_no_store(jsonify({'ok': True, 'ai': result}))

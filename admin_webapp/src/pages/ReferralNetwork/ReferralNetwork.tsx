@@ -12,6 +12,7 @@ import { CampaignDetailPanel } from './components/CampaignDetailPanel';
 import { NetworkStats } from './components/NetworkStats';
 import { NetworkLegend } from './components/NetworkLegend';
 import { NetworkControls } from './components/NetworkControls';
+import './referralNetwork.css';
 
 export function ReferralNetwork() {
   const { t } = useTranslation();
@@ -31,6 +32,7 @@ export function ReferralNetwork() {
     data: networkData,
     isLoading,
     isError,
+    refetch,
   } = useQuery({
     queryKey: isFullNetwork
       ? ['referral-network', 'full']
@@ -38,7 +40,7 @@ export function ReferralNetwork() {
     queryFn: () =>
       isFullNetwork ? referralNetworkApi.getFullGraph() : referralNetworkApi.getScopedGraph(scope),
     enabled: hasScope,
-    staleTime: 120_000,
+    staleTime: 60_000,
   });
 
   const isPanelOpen = selectedNode !== null;
@@ -46,7 +48,7 @@ export function ReferralNetwork() {
   return createPortal(
     <div
       id="referral-network-container"
-      className="fixed inset-x-0 bottom-0 z-50 grid grid-rows-[auto_1fr] bg-[#0a0a0f] lg:!top-14"
+      className="arc-admin-network fixed inset-x-0 bottom-0 z-50 grid grid-rows-[auto_minmax(0,1fr)] bg-black lg:!top-20"
       style={
         {
           top: mobileHeaderHeight,
@@ -54,12 +56,12 @@ export function ReferralNetwork() {
         } as React.CSSProperties
       }
     >
-      <div className="z-20 border-b border-dark-700/50 bg-dark-900/90 backdrop-blur-md">
+      <div className="z-20 mx-auto w-full max-w-[1360px]">
         {/* Mobile: two rows — title on top, selector below */}
         <div className="flex flex-col gap-1.5 px-3 py-2 sm:flex-row sm:items-center sm:gap-3 sm:px-4 sm:py-3">
           <div className="flex items-center gap-2">
             <AdminBackButton />
-            <h1 className="shrink-0 text-sm font-bold text-dark-100 sm:text-base">
+            <h1 className="shrink-0 text-xl font-bold tracking-tight text-dark-100 sm:text-2xl">
               {t('admin.referralNetwork.title')}
             </h1>
           </div>
@@ -112,8 +114,9 @@ export function ReferralNetwork() {
 
         {/* Error state */}
         {hasScope && isError && (
-          <div className="absolute inset-0 z-10 flex items-center justify-center">
-            <p className="text-sm text-error-400">{t('admin.referralNetwork.error')}</p>
+          <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3">
+            <p role="alert" className="text-sm text-error-400">{t('admin.referralNetwork.error')}</p>
+            <button type="button" className="rounded-full bg-dark-800 px-4 py-2 text-sm" onClick={() => refetch()}>Повторить</button>
           </div>
         )}
 
@@ -132,18 +135,13 @@ export function ReferralNetwork() {
           networkData &&
           (networkData.users.length > 0 || networkData.campaigns.length > 0) && (
             <>
-              <NetworkGraph data={networkData} className="absolute inset-0 h-full w-full" />
-
-              <div className="absolute bottom-[calc(12px+var(--safe-bottom,0px))] left-3 z-10 sm:bottom-4 sm:left-4">
+              <div className="arc-network-body">
                 <NetworkStats data={networkData} />
+                <NetworkGraph data={networkData} className="arc-network-canvas min-h-0 min-w-0" />
+                <NetworkControls className="arc-network-controls" />
               </div>
-
-              <div className="absolute bottom-[calc(12px+var(--safe-bottom,0px))] right-3 z-10 hidden sm:bottom-4 sm:right-4 sm:block">
+              <div className="absolute bottom-4 right-4 z-10 hidden lg:block">
                 <NetworkLegend />
-              </div>
-
-              <div className="absolute bottom-[calc(12px+var(--safe-bottom,0px))] left-1/2 z-10 -translate-x-1/2 sm:bottom-4">
-                <NetworkControls />
               </div>
             </>
           )}
