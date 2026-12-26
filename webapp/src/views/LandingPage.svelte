@@ -68,9 +68,9 @@
   let introHeight = 0
   let tint = 0
   let compact = false
-  // Both edges follow the light band in dawn.webp, even when motion is reduced.
-  $: darkHeader = tint >= .766
-  $: lightHeader = tint >= .50 && !darkHeader
+  // Both edges follow the light band in the blue wave, even when motion is reduced.
+  $: darkHeader = tint >= .833
+  $: lightHeader = tint >= .53 && !darkHeader
   let hero
   let menuOpen = false
   let menuButton
@@ -335,6 +335,7 @@
     class:expanded={menuOpen}
     style:--shade={Math.max(.04, Math.min(1, (tint - .235) * 5))}
     style:--sky-y={-skyPosition+'px'} style:--sky-height={skyHeight+'px'} bind:this={header}>
+    <div class="sky" aria-hidden="true"></div>
     <div class="wrap bar">
       <a class="brand" href="#top" aria-label="ArcVPN — наверх" on:click={() => menuOpen=false}>
         <img src={base+'assets/arc-flow/arc-logo.svg'} width="34" height="32" alt="" />ArcVPN
@@ -382,6 +383,7 @@
 
   <main id="main" use:reveal>
     <section class="hero" bind:this={hero} id="top" data-nav-section aria-labelledby="headline">
+      <div class="sky" aria-hidden="true"></div>
       <div class="wrap intro" bind:clientHeight={introHeight}>
         <div class="actions">
           <a class="primary" href="/app" on:click={() => track('landing_cabinet_click',{place:'hero'})}>
@@ -628,7 +630,6 @@
   :global(.landing-document body) { overscroll-behavior-y:auto; background:#06070a; }
   :global(.landing-document #app) { max-width:none; overflow:clip; }
   .landing {
-    --sky:url('../assets/landing/dawn.webp');
     --sky-width:100%;
     --ink:#06070a;
     --paper:#f7f9ff;
@@ -670,18 +671,27 @@
     --tint-time:.23s cubic-bezier(.25,.55,.35,1);
     position:fixed; inset:0 0 auto; z-index:10; color:white; transition:color var(--tint-time);
   }
-  /* Reproduce the sky at the same document coordinates so objects pass under it. */
-  header::before {
-    content:''; position:absolute; z-index:-1; inset:0;
-    background-color:var(--ink); background-image:var(--sky); background-repeat:no-repeat;
-    background-position:center var(--sky-y); background-size:var(--sky-width) var(--sky-height);
+  /* The fixed strip shares the hero's texture coordinates and animation clock.
+     Blend three baked phases of a radial wave, keeping scroll off the render loop. */
+  .sky, .sky::before, .sky::after {
+    position:absolute; inset:0; pointer-events:none; background-repeat:no-repeat;
+    background-size:var(--sky-width) var(--sky-height,100%);
+    background-position:center var(--sky-y,0px);
   }
-  header.settled::before { background:rgb(6 7 10 / 91%); backdrop-filter:blur(20px); }
+  .sky { z-index:-1; background-color:var(--ink); background-image:url('../assets/landing/haze-sky-0.webp'); }
+  .sky::before { content:''; background-image:url('../assets/landing/haze-sky-1.webp'); opacity:.2; }
+  .sky::after { content:''; background-image:url('../assets/landing/haze-sky-2.webp'); opacity:.167; }
+  @media (prefers-reduced-motion:no-preference) {
+    .sky::before { animation:waveMiddle 12s linear infinite; }
+    .sky::after { animation:waveFront 12s linear infinite; }
+  }
+  header.settled .sky { background:rgb(6 7 10 / 91%); backdrop-filter:blur(20px); }
+  header.settled .sky::before, header.settled .sky::after { visibility:hidden; }
   header::after {
     content:''; pointer-events:none; position:absolute; inset:0 0 -95%; z-index:-1;
     background:linear-gradient(#0004 30%,transparent); opacity:var(--shade); transition:opacity var(--tint-time);
   }
-  header.lightHeader::after { opacity:0; }
+  header.lightHeader::after { background:linear-gradient(#fff4 30%,transparent); opacity:1; }
   header.darkHeader::after { opacity:.53; }
   header.settled::after { opacity:0; }
   .bar {
@@ -755,10 +765,41 @@
   .action :global(.arc-icon),.inline :global(.arc-icon) { transition:transform .25s var(--spring); }
 
   .hero { position:relative; isolation:isolate; overflow:clip; text-align:center; }
-  .hero::before {
-    content:''; pointer-events:none; position:absolute; z-index:-1;
-    inset:0; background-image:var(--sky); background-position:center top;
-    background-size:var(--sky-width) 100%; background-repeat:no-repeat;
+  @keyframes waveMiddle {
+    0%,100% { opacity:0.2; }
+    6.25% { opacity:0.311; }
+    12.5% { opacity:0.424; }
+    18.75% { opacity:0.538; }
+    25% { opacity:0.651; }
+    31.25% { opacity:0.763; }
+    37.5% { opacity:0.87; }
+    43.75% { opacity:0.959; }
+    50% { opacity:1.0; }
+    56.25% { opacity:0.937; }
+    62.5% { opacity:0.717; }
+    68.75% { opacity:0.388; }
+    75% { opacity:0.118; }
+    81.25% { opacity:0.006; }
+    87.5% { opacity:0.02; }
+    93.75% { opacity:0.097; }
+  }
+  @keyframes waveFront {
+    0%,100% { opacity:0.167; }
+    6.25% { opacity:0.069; }
+    12.5% { opacity:0.011; }
+    18.75% { opacity:0.003; }
+    25% { opacity:0.045; }
+    31.25% { opacity:0.13; }
+    37.5% { opacity:0.247; }
+    43.75% { opacity:0.377; }
+    50% { opacity:0.5; }
+    56.25% { opacity:0.598; }
+    62.5% { opacity:0.655; }
+    68.75% { opacity:0.664; }
+    75% { opacity:0.622; }
+    81.25% { opacity:0.536; }
+    87.5% { opacity:0.42; }
+    93.75% { opacity:0.29; }
   }
   .intro { padding-top:112px; padding-bottom:56px; }
   h1 { font-size:48px; font-weight:520; letter-spacing:-.032em; line-height:1.1; color:white; }
@@ -968,7 +1009,7 @@
   }
   @media (max-width:720px) {
     .landing {
-      --gutter:clamp(16px,5vw,30px); --space:76px; --sky-width:165%;
+      --gutter:clamp(16px,5vw,30px); --space:76px; --sky-width:225%;
     }
     .menu { margin-left:3px; }
     .actions .primary { font-size:clamp(13px,3.85vw,16px); gap:6px; }

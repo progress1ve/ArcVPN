@@ -9,6 +9,12 @@ for (const width of [320, 360, 390, 430, 768, 1440, 1920]) {
     const links = page.locator('#sections')
     await expect(page.locator('.landing h1')).toBeVisible()
     await expect(page.locator('.scene .objects img').first()).toHaveCSS('animation-name', 'none')
+    await expect(page.locator('.hero .sky').evaluate(el => getComputedStyle(el, '::after').animationName)).resolves.toBe('none')
+    const medals = page.locator('.scene .objects img')
+    await expect(medals).toHaveCount(6)
+    await expect.poll(() => medals.evaluateAll(images => images.every(img =>
+      img instanceof HTMLImageElement && img.naturalWidth === 640 && img.naturalHeight === 640
+    ))).toBe(true)
     const primary = page.locator('.hero .primary')
     await expect(primary).toHaveAttribute('href', '/app')
     const gaps = await primary.evaluate(el => {
@@ -310,13 +316,17 @@ test.describe('Корпус телефона', () => {
   }
 })
 
-test('Мобильная обложка раскрывает щиты и монеты и синхронно меняет шапку', async ({ page }) => {
+test('Мобильная обложка раскрывает монеты и синхронно меняет шапку', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.emulateMedia({ reducedMotion: 'no-preference' })
   await page.goto('/')
   const header = page.locator('header')
   const login = header.locator('.login')
   const model = page.locator('.model')
+  const sky = page.locator('.sky')
+  await expect(sky).toHaveCount(2)
+  expect(await sky.evaluateAll(layers => layers.map(el => getComputedStyle(el, '::after').animationDuration)))
+    .toEqual(['12s', '12s'])
   const positions = () => model.evaluate(el => {
     const rect = (selector: string) => el.parentElement!.querySelector(selector)!.getBoundingClientRect()
     return ['.left', '.low', '.top', '.far'].map(selector => {

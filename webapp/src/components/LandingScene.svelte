@@ -3,12 +3,13 @@
   import { paintRail, pose } from './landingHandset.js'
   import { createHandset } from './handsetRenderer.js'
   import ArcIcon from './ArcIcon.svelte'
-  import reverse from '../assets/landing/reverse.webp'
   import handset from '../assets/landing/handset.webp'
-  import shieldLeft from '../assets/landing/shield-left.webp'
-  import shieldRight from '../assets/landing/shield-right.webp'
-  import facet from '../assets/landing/facet.webp'
-  import rim from '../assets/landing/rim.webp'
+  import arc from '../assets/landing/haze-arc.webp'
+  import bolt from '../assets/landing/haze-bolt.webp'
+  import pulse from '../assets/landing/haze-pulse.webp'
+  import mark from '../assets/landing/haze-mark.webp'
+  import infinity from '../assets/landing/haze-infinity.webp'
+  import shield from '../assets/landing/haze-shield.webp'
 
   export let scroll = 0
   export let start = 0
@@ -102,15 +103,10 @@
   <div class="pin">
     <div class="scene" style:--in={progress} style:--ease-out={-correction+'px'}>
       <div class="objects">
-        <img class="left" src={shieldLeft} alt="" width="592" height="669" />
-        <img class="back" src={reverse} alt="" width="563" height="669" />
-        <img class="top" src={facet} alt="" width="573" height="669" />
-        <span class="star one"></span>
-        <span class="star two"></span>
-        <span class="star three"></span>
-        <span class="star four"></span>
-        <span class="star five"></span>
-        <span class="star six"></span>
+        <img class="left" src={arc} alt="" width="640" height="640" />
+        <img class="back" src={pulse} alt="" width="640" height="640" />
+        <img class="top" src={mark} alt="" width="640" height="640" />
+        <img class="far" src={shield} alt="" width="640" height="640" />
       </div>
       <div class="notes">
         <div class="note share">
@@ -145,9 +141,8 @@
         </div>
       </div>
       <div class="objects near">
-        <img class="edge" src={rim} alt="" width="669" height="363" />
-        <img class="low" src={rim} alt="" width="669" height="363" />
-        <img class="far" src={shieldRight} alt="" width="549" height="669" />
+        <img class="edge" src={infinity} alt="" width="640" height="640" />
+        <img class="low" src={bolt} alt="" width="640" height="640" />
       </div>
       <div class="model" class:rendered={!!renderer} class:upright={progress === 1} bind:clientHeight={height}>
         <canvas class="handset" bind:this={canvas}></canvas>
@@ -205,58 +200,29 @@
   .near { z-index:2; }
   .objects img {
     position:absolute; height:auto;
-    translate:calc(var(--dx) * var(--in)) calc(var(--dy) * var(--in));
-    rotate:calc(var(--angle) + var(--spin) * var(--in));
-    /* The WebPs include a 15% transparent margin around the glass. */
-    scale:calc(1.3 * (1 - var(--shrink,.12) * var(--in)));
+    translate:calc(-50% + var(--dx) * var(--in)) calc(-50% + var(--dy) * var(--in));
+    rotate:calc(var(--spin) * var(--in));
+    scale:calc(1 - var(--shrink,.12) * var(--in));
     animation:drift 5s ease-in-out var(--delay,0s) infinite alternate;
   }
-  .left {
-    width:14%; left:4%; top:8%; --dx:-32%; --dy:61%; --angle:-9deg; --spin:18deg;
-  }
-  .back {
-    width:13.6%; left:25%; top:12%; --dx:-4%; --dy:20%; --angle:64deg; --spin:-22deg;
-    --delay:-2s;
-  }
-  .top {
-    width:11.5%; right:16%; top:7%; --dx:63%; --dy:52%; --angle:4deg; --spin:-14deg;
-    --delay:-2.3s;
-  }
-  .edge {
-    width:13%; right:23%; top:39%; --dx:-37%; --dy:61%; --angle:-29deg; --spin:-4deg;
-  }
-  .low {
-    width:15%; left:14.5%; top:46%; --dx:22%; --dy:91%; --angle:45deg; --spin:6deg;
-    --delay:-3.8s; --shrink:.17;
-  }
+  /* Centre each pre-tilted medal on the same axis as its scroll path. */
+  .left { width:16.7%; left:8.5%; top:26%; --dx:-26%; --dy:115%; --spin:12deg; --shrink:0; }
+  .back { width:17.2%; left:35%; top:36%; --dx:-3%; --dy:-5%; --spin:-12deg; --delay:-2s; }
+  .top { width:17.7%; left:76%; top:24%; --dx:65%; --dy:10%; --spin:-14deg; --delay:-2.3s; --shrink:.23; }
+  .edge { width:15.5%; left:67%; top:46%; --dx:-14%; --dy:38%; --spin:-8deg; }
+  .low { width:17.8%; left:23%; top:55%; --dx:10%; --dy:77%; --spin:6deg; --delay:-3.8s; }
+  .far { width:17.8%; left:91%; top:54%; --dx:17%; --dy:34%; --spin:-20deg; --delay:-5.5s; --shrink:.24; }
   @media (min-width:721px) {
     .objects .edge {
-      /* Sweep behind the handset and come forward just over the card corner. */
-      translate:calc((var(--dx) - 390% * (1 - var(--in))) * var(--in))
-                calc((var(--dy) + 50% * (1 - var(--in))) * var(--in));
-      animation:none;
+      /* Sweep behind the handset before reaching the corner of the card. */
+      translate:calc(-50% + (var(--dx) - 320% * (1 - var(--in))) * var(--in))
+                calc(-50% + var(--dy) * var(--in));
     }
     .objects .low {
-      /* Take a lower path while crossing the text on the devices card. */
-      translate:calc(var(--dx) * var(--in)) calc((var(--dy) + 310% * (1 - var(--in))) * var(--in));
+      translate:calc(-50% + var(--dx) * var(--in))
+                calc(-50% + (var(--dy) + 205% * (1 - var(--in))) * var(--in));
     }
   }
-  .far {
-    width:13.7%; right:1.5%; top:30%; --dx:20%; --dy:57%; --angle:11deg; --spin:-27deg;
-    --delay:-5.5s; --shrink:.26;
-  }
-  .star {
-    position:absolute; display:block;
-    transform:translate(calc(var(--dx) * var(--in)),calc(var(--dy) * var(--in))) scale(calc(1 - .18 * var(--in)));
-    width:3.1%; aspect-ratio:1;
-    background:#dcebff; opacity:.87; mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M14 3Q16 -3 18 3Q20 12 29 14Q35 16 29 18Q20 20 18 29Q16 35 14 29Q12 20 3 18Q-3 16 3 14Q12 12 14 3Z'/%3E%3C/svg%3E") center/contain no-repeat;
-  }
-  .one { top:25%; left:19%; --dx:135%; --dy:-58%; }
-  .two { top:53%; left:12%; width:2.5%; --dx:67%; --dy:174%; opacity:.75; }
-  .three { top:20%; right:8%; --dx:54%; --dy:108%; }
-  .four { top:50%; right:17%; width:2.5%; --dx:-370%; --dy:187%; opacity:.8; }
-  .five { top:39%; left:5%; width:1.6%; --dx:300%; --dy:460%; opacity:.62; }
-  .six { top:28%; right:12%; width:1.7%; --dx:-500%; --dy:350%; opacity:.62; }
 
   /* Opaque cards share an origin behind the handset. Their edges emerge
      naturally at different scroll positions as their sizes increase. */
@@ -318,6 +284,10 @@
   }
   @keyframes rise { from { opacity:.2; transform:translateY(34px); } }
 
+  @media (min-width:721px) and (max-width:1100px) {
+    .left { --dx:0%; }
+    .far { --dx:7%; }
+  }
   @media (max-width:720px) {
     .track {
       --device:clamp(166px,min(56vw,32svh),290px);
@@ -326,15 +296,13 @@
       padding-bottom:calc(var(--height) * .28);
     }
     .scene { width:96vw; }
-    .left { width:16%; left:5%; top:16%; --dx:-34%; --dy:50%; }
-    .far { width:17.5%; right:9%; top:36%; --dx:49%; --dy:69%; }
-    .top { width:15%; right:12%; top:7%; --dx:65%; --dy:54%; }
-    .low { width:17%; left:8.5%; top:46%; --dx:-42%; --dy:152%; }
-    .one { top:35%; left:10%; width:4%; --dx:-93%; }
-    .two { top:59%; left:12%; width:3%; --dx:-84%; }
-    .three { top:24%; right:9%; width:4%; --dx:83%; }
-    .four { top:59%; right:9%; width:3%; --dx:74%; }
-    .back,.edge,.five,.six,.notes { display:none; }
+    .left { width:25%; left:13%; top:19%; --dx:-14%; --dy:75%; }
+    .back { width:21%; left:16%; top:45%; --dx:64%; --dy:-257%; }
+    .top { width:25%; left:87%; top:15%; --dx:14%; --dy:54%; }
+    .low { width:28%; left:15%; top:76%; --dx:-12%; --dy:28%; }
+    .edge { width:26%; left:85%; top:59%; --dx:8%; --dy:-19%; }
+    .far { width:26%; left:86%; top:83%; --dx:13%; --dy:28%; }
+    .notes { display:none; }
   }
   @media (max-height:520px) and (orientation:landscape) {
     .track { --hold:0px; }
