@@ -612,7 +612,7 @@ async def bot_settings_menu_handler(callback: CallbackQuery):
         "<b>ArcVPN</b>\n\n"
         "⚙️ <b>Настройки</b>\n\n"
         "Управляйте подключёнными устройствами, email и автопродлением подписки.",
-        photo=FSInputFile(Path(__file__).resolve().parents[2] / "assets" / "arc-settings-v2.png"),
+        photo=FSInputFile(Path(__file__).resolve().parents[2] / "assets" / "arc-settings-v3.png"),
         reply_markup=builder.as_markup(),
     )
     await callback.answer()

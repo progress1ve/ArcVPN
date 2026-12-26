@@ -2,7 +2,7 @@
 <html lang="ru" class="dark">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" href="/api/cabinet/branding/favicon" />
+    <link rel="icon" href="/admin/arc-tab-v1.png" />
     <meta
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
@@ -170,8 +170,8 @@
       // установки. React, когда доберётся, поставит data-brand-ready на <html> —
       // после этого мы уже ничего не трогаем.
       //
-      // Фавикон здесь НЕ трогаем: <link rel="icon"> выше ведёт на
-      // /cabinet/branding/favicon у бота — Safari берёт иконку только при
+      // Сборка ArcVPN использует локальный PNG, другие бренды — адрес
+      // /cabinet/branding/favicon у бота. Safari берёт иконку только при
       // загрузке страницы и не замечает смену через JS. И ни в коем случае не
       // на /cabinet/branding/logo: запрос фавикона идёт без Origin, его ответ
       // без CORS-заголовков ложится в кеш, и fetch() логотипа из React получает

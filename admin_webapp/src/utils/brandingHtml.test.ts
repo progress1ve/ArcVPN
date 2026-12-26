@@ -16,6 +16,11 @@ import {
  * замечает смену фавикона через JS.
  */
 describe('brandingHtml', () => {
+  it('для ArcVPN отдаёт локальный значок уже в исходном HTML', () => {
+    const html = renderBrandingHtml(htmlSource, { name: 'ArcVPN' });
+    expect(html).toContain('<link rel="icon" href="/arc-tab-v1.png" />');
+  });
+
   it('index.html содержит плейсхолдеры имени, иконки и адреса API', () => {
     expect(htmlSource).toContain(`<title>${BRANDING_PLACEHOLDERS.name}</title>`);
     expect(htmlSource).toContain(`content="${BRANDING_PLACEHOLDERS.name}"`);

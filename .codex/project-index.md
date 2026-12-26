@@ -1,6 +1,6 @@
 # ArcVPN project index
 
-- Visual style, bot artwork, theme tokens and UI checklist: [ArcVPN style guide](../docs/design/arcvpn-style.md).
+- Visual style, bot artwork, theme tokens and UI checklist: [ArcVPN design system](../DESIGN.md).
 
 - Bot runtime: `bot/`
 - Customer cabinet and Telegram Mini App at `/app` use React + TypeScript. `webapp/src/main.js` selects the entry. `webapp/src/cabinet/index.tsx` mounts `Cabinet.tsx`. See `screens/`, `components/`, `hooks/`, `lib/` and `styles/` for the live cabinet. Shared transport and Telegram integration are in `webapp/src/lib/api.js` and `telegram.js`.

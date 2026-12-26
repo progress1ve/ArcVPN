@@ -28,9 +28,9 @@ ALL_MEDIA_TYPES = ['text', 'photo', 'video', 'animation']
 # загрузке через редактор custom_photo вернёт приоритет выбранному фото.
 _TEMPLATE_COVERS = {
     "main_page_text": "arc-cabinet-v9.png",
-    "tariff_select_text": "arc-tariffs-v1.png",
-    "payment_select_text": "arc-payment-v3.png",
-    "help_page_text": "arc-help-v1.png",
+    "tariff_select_text": "arc-tariffs-v2.png",
+    "payment_select_text": "arc-payment-v4.png",
+    "help_page_text": "arc-help-v2.png",
 }
 
 

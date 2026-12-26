@@ -161,7 +161,7 @@ def test_trial_discount_button_opens_unrestricted_catalog(monkeypatch):
     delivered = []
 
     async def send(message, text, reply_markup, photo):
-        assert photo.path.name == "arc-payment-v3.png"
+        assert photo.path.name == "arc-payment-v4.png"
         delivered.append((text, reply_markup))
 
     monkeypatch.setattr(payment_flow_ui, "safe_edit_or_send", send)
@@ -227,5 +227,5 @@ def test_telegram_covers_keep_long_messages_readable():
     from bot.utils.payment_flow_ui import payment_cover
 
     assert _cabinet_banner().path.name == "arc-cabinet-v9.png"
-    assert payment_cover("Оплата").path.name == "arc-payment-v3.png"
+    assert payment_cover("Оплата").path.name == "arc-payment-v4.png"
     assert payment_cover("а" * 1025) is None

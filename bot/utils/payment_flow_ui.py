@@ -11,7 +11,7 @@ from bot.utils.text import escape_html, safe_edit_or_send
 
 def payment_cover(text: str) -> Optional[FSInputFile]:
     """Use the current ArcVPN cover where the message fits a Telegram caption."""
-    cover = Path(__file__).resolve().parents[1] / "assets" / "arc-payment-v3.png"
+    cover = Path(__file__).resolve().parents[1] / "assets" / "arc-payment-v4.png"
     return FSInputFile(cover) if len(text) <= 1024 and cover.is_file() else None
 
 

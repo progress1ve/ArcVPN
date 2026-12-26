@@ -64,7 +64,7 @@ def test_trial_rating_is_sent_once_after_24_hours(monkeypatch):
     assert [item[0] for item in bot.sent] == [1001]
     assert "работает уже день" in bot.sent[0][1]
     assert bot.sent[0][3] is None
-    assert bot.sent[0][4].endswith("arc-feedback-v3.png")
+    assert bot.sent[0][4].endswith("arc-feedback-v4.png")
     buttons = [button.callback_data for row in bot.sent[0][2].inline_keyboard for button in row]
     assert "lifecycle_rating:service" in buttons
     assert not any(value.endswith((":1", ":3", ":5")) for value in buttons)
@@ -94,7 +94,7 @@ def test_connected_expired_trial_gets_one_offer_not_generic_winback(monkeypatch)
     asyncio.run(_send_lifecycle_batch(bot))
     offers = [item for item in bot.sent if item[0] == 1004 and "скидкой 20%" in item[1]]
     assert len(offers) == 1
-    assert offers[0][4].endswith("arc-winback-v2.png")
+    assert offers[0][4].endswith("arc-winback-v3.png")
     assert "скидкой 20%" in offers[0][1]
     button = offers[0][2].inline_keyboard[0][0]
     assert button.web_app and "offer=trial_winback" in button.web_app.url
@@ -115,7 +115,7 @@ def test_winback_caption_has_bold_entities_without_html_and_sends_once(monkeypat
     asyncio.run(_send_lifecycle_batch(bot))
     sent = [item for item in bot.sent if 'сразу подарим' in item[1]]
     assert len(sent) == 1 and sent[0][3] is None
-    assert sent[0][4].endswith("arc-winback-v2.png")
+    assert sent[0][4].endswith("arc-winback-v3.png")
     payload = lifecycle.WINBACK_MESSAGE.as_caption_kwargs()
     caption = payload['caption'].encode('utf-16-le')
     bold = [caption[2 * e.offset:2 * (e.offset + e.length)].decode('utf-16-le') for e in payload['caption_entities']]

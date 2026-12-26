@@ -17,6 +17,12 @@ Before non-trivial work, read `.codex/handoff.md`, `.codex/project-index.md`, an
   content/interaction contract first, then build and verify it. Preserve the
   existing Svelte stack unless the owner explicitly approves a migration.
 
+## UI and brand work
+
+- Before any interface or artwork change, read [DESIGN.md](DESIGN.md) and its relevant sections. Inspect the nearest existing component and its rendered screen first.
+- Preserve ArcVPN identity. Reuse the surface's tokens and components. Justify any necessary new pattern before adding it. Prototypes stay isolated until approved.
+- After implementation, compare the affected screens in a browser with the references and complete the [design checklist](docs/design/checklist.md). Record evidence and update the guide and examples when an approved design rule changes.
+
 ## Routing
 
 - Simple, low-risk, isolated task: work directly and record evidence.

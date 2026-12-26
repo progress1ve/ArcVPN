@@ -238,7 +238,7 @@ async def _send_lifecycle_batch(bot: Bot) -> None:
             continue
         try:
             await bot.send_photo(
-                row["telegram_id"], FSInputFile(os.path.join(assets, "arc-feedback-v3.png")),
+                row["telegram_id"], FSInputFile(os.path.join(assets, "arc-feedback-v4.png")),
                 **RATING_MESSAGE.as_caption_kwargs(),
                 reply_markup=rating_keyboard(),
             )
@@ -247,7 +247,7 @@ async def _send_lifecycle_batch(bot: Bot) -> None:
         except Exception as exc:
             delivery_failed(row, exc, "rating")
 
-    winback_cover = os.path.join(assets, "arc-winback-v2.png")
+    winback_cover = os.path.join(assets, "arc-winback-v3.png")
     for row in winback_users:
         if row["id"] in blocked_this_batch:
             continue

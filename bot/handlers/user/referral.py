@@ -173,7 +173,7 @@ async def show_referral_system(callback: CallbackQuery):
         earned_days=earned_days,
     )
     
-    cover = Path(__file__).resolve().parents[2] / "assets" / "arc-referral-v3.png"
+    cover = Path(__file__).resolve().parents[2] / "assets" / "arc-referral-v4.png"
     await safe_edit_or_send(callback.message,
         text,
         reply_markup=markup,
