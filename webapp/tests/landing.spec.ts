@@ -181,6 +181,37 @@ test('Меню «Ещё» открывается при наведении и с
   await expect(list).toBeVisible()
 })
 
+test('Быстрый проход курсора не прерывает знак, меню и QR плавно закрываются', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.goto('/')
+  const brand = page.locator('header .brand')
+  const logo = brand.locator('img')
+  await brand.hover()
+  await page.mouse.move(8, 200)
+  await expect(logo).toHaveClass(/folding/)
+  await expect(logo).not.toHaveClass(/folding/)
+  await expect(logo).toHaveCSS('transform', 'none')
+  for (const [trigger, panel] of [['.more button', '#more-links'], ['.login', '.qr']]) {
+    const opener = page.locator(trigger)
+    const popup = page.locator(panel)
+    await opener.hover()
+    await expect(popup).toHaveCSS('opacity', '1')
+    await page.mouse.move(8, 200)
+    await page.waitForFunction(selector => {
+      const el = document.querySelector(selector)
+      if (!el) return false
+      const opacity = Number(getComputedStyle(el).opacity)
+      return opacity < .98 && opacity > .02
+    }, panel)
+    await opener.hover()
+    await expect(popup).toHaveCount(1)
+    await expect(popup).toHaveCSS('opacity', '1')
+    await page.mouse.move(8, 200)
+    await expect(popup).toBeHidden()
+  }
+})
+
 test('У кнопки первого дня при наведении меняется контур без сдвига стрелки', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')

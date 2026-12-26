@@ -1,6 +1,7 @@
 <script>
   import { onMount, tick } from 'svelte'
-  import { slide } from 'svelte/transition'
+  import { fly, slide } from 'svelte/transition'
+  import { sineInOut } from 'svelte/easing'
   import { fetchPublicConfig } from '../lib/api.js'
   import ArcIcon from '../components/ArcIcon.svelte'
   import LandingScene from '../components/LandingScene.svelte'
@@ -36,8 +37,31 @@
   let moreOpen = false
   let moreHovered = false
   let moreTimer
+  let qrTimer
   let moreButton
   let more
+
+  // A brief pointer pass starts one complete fold, independent of hover lifetime.
+  function foldLogo(link) {
+    const mark = link.querySelector('img')
+    const play = event => {
+      if (reducedMotion || (event.type === 'focus' ? !link.matches(':focus-visible') : event.pointerType !== 'mouse')) return
+      mark.classList.add('folding')
+    }
+    const finish = () => mark.classList.remove('folding')
+    link.addEventListener('pointerenter', play)
+    link.addEventListener('focus', play)
+    mark.addEventListener('animationend', finish)
+    mark.addEventListener('animationcancel', finish)
+    return {
+      destroy() {
+        link.removeEventListener('pointerenter', play)
+        link.removeEventListener('focus', play)
+        mark.removeEventListener('animationend', finish)
+        mark.removeEventListener('animationcancel', finish)
+      }
+    }
+  }
 
   function enterMore(event) {
     clearTimeout(moreTimer)
@@ -88,7 +112,13 @@
     button.style.setProperty('--light-y', (event.clientY - bounds.top) + 'px')
   }
 
+  function hideLoginCode() {
+    clearTimeout(qrTimer)
+    qrTimer = setTimeout(() => qrOpen = false, reducedMotion ? 0 : 110)
+  }
+
   async function showLoginCode() {
+    clearTimeout(qrTimer)
     if (!matchMedia('(hover:hover) and (min-width:961px)').matches) return
     moreOpen = false
     qrOpen = true
@@ -148,6 +178,7 @@
   let quoteRequest
   let reducedMotion = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
+  $: popover = { y:-7, duration:reducedMotion || compact ? 0 : 270, easing:sineInOut }
   $: best = tariffs.filter(plan => plan.monthly_rub > 0 && productNames[plan.product_code])
     .reduce((lowest, plan) => !lowest || plan.monthly_rub < lowest.monthly_rub ? plan : lowest, null)
   $: renewal = tariffs.find(plan => plan.product_code === 'standard' && plan.period_months === 1)
@@ -322,6 +353,7 @@
       motion.removeEventListener('change', changeMotion)
       clearTimeout(quoteTimer)
       clearTimeout(moreTimer)
+      clearTimeout(qrTimer)
       quoteRequest?.abort()
       document.documentElement.classList.remove('landing-document')
     }
@@ -344,7 +376,7 @@
     style:--sky-y={-skyPosition+'px'} style:--sky-height={skyHeight+'px'} bind:this={header}>
     <div class="sky" aria-hidden="true"></div>
     <div class="wrap bar">
-      <a class="brand" href="#top" aria-label="ArcVPN — наверх" on:click={() => menuOpen=false}>
+      <a class="brand" use:foldLogo href="#top" aria-label="ArcVPN — наверх" on:click={() => menuOpen=false}>
         <img src={base+'assets/arc-flow/arc-logo.svg'} width="34" height="32" alt="" />ArcVPN
       </a>
       <nav class="links" aria-label="Основная навигация" id="sections">
@@ -355,26 +387,28 @@
           on:pointerenter={enterMore} on:pointerleave={leaveMore}>
           <button bind:this={moreButton} aria-expanded={moreOpen} aria-controls="more-links"
             on:click={toggleMore}>Ещё <i><ArcIcon name="caret" size={16}/></i></button>
-          <div class="extra" id="more-links">
-            <a href="#subscription" aria-current={activeSection==='subscription'?'location':undefined}
-              on:click={() => { menuOpen=false; moreOpen=false }}>Пробный доступ</a>
-            {#each [[config.bot_url,'Telegram-бот'],[config.support_url,'Поддержка'],[config.status_url,'Статус сервиса']] as [url,label]}
-              {#if url}
-                <a href={url} target="_blank" rel="noopener" on:click={() => { menuOpen=false; moreOpen=false }}>
-                  {label} <ArcIcon name="external" size={15}/>
-                </a>
-              {/if}
-            {/each}
-          </div>
+          {#if moreOpen || compact}
+            <div class="extra" id="more-links" transition:fly|local={popover}>
+              <a href="#subscription" aria-current={activeSection==='subscription'?'location':undefined}
+                on:click={() => { menuOpen=false; moreOpen=false }}>Пробный доступ</a>
+              {#each [[config.bot_url,'Telegram-бот'],[config.support_url,'Поддержка'],[config.status_url,'Статус сервиса']] as [url,label]}
+                {#if url}
+                  <a href={url} target="_blank" rel="noopener" on:click={() => { menuOpen=false; moreOpen=false }}>
+                    {label} <ArcIcon name="external" size={15}/>
+                  </a>
+                {/if}
+              {/each}
+            </div>
+          {/if}
         </div>
       </nav>
       <div class="account">
-        <a class="login" href="/app" aria-label="Личный кабинет" on:mouseenter={showLoginCode} on:mouseleave={() => qrOpen=false}
+        <a class="login" href="/app" aria-label="Личный кабинет" on:mouseenter={showLoginCode} on:mouseleave={hideLoginCode}
           on:focus={showLoginCode} on:blur={() => qrOpen=false}
           on:click={() => track('landing_cabinet_click',{place:'nav'})}>
           Кабинет
           {#if qrOpen && qr}
-            <span class="qr" aria-hidden="true">
+            <span class="qr" aria-hidden="true" transition:fly|local={popover}>
               <span class="code" style:--mark={'url('+base+'assets/arc-flow/arc-logo.svg)'}>
                 <img src={qr} alt="" width="186" height="186" />
               </span>
@@ -586,7 +620,7 @@
   </main>
 
   <footer class="wrap">
-    <a class="brand" href="#top" aria-label="ArcVPN — в начало">
+    <a class="brand" use:foldLogo href="#top" aria-label="ArcVPN — в начало">
       <img src={base+'assets/arc-flow/arc-logo.svg'} width="32" height="30" alt=""/>ArcVPN
     </a>
     <nav aria-label="Разделы сайта">
@@ -721,17 +755,17 @@
   .more { position:relative; }
   .more i { display:flex; transform:rotate(90deg); transition:transform .28s var(--spring); }
   .more.open i { transform:rotate(-90deg); }
-  .extra { display:none; }
   .extra a { justify-content:space-between; }
-  .more.open .extra {
-    display:grid; position:absolute; top:calc(100% + 4px); left:-16px;
-    background:var(--card); padding:7px; border-radius:21px; width:216px; color:var(--paper);
-    box-shadow:var(--edge),0 14px 36px #00133e38; animation:arrive .18s ease-out;
+  @media (min-width:961px) {
+    .more:not(.open) .extra { pointer-events:none; }
+    .extra {
+      display:grid; position:absolute; top:calc(100% + 4px); left:-16px;
+      background:var(--card); padding:7px; border-radius:21px; width:216px; color:var(--paper);
+      box-shadow:var(--edge),0 14px 36px #00133e38;
+    }
+    .extra::before { content:''; position:absolute; inset:-5px 0 auto; height:6px; }
+    header:not(.darkHeader) .extra { background:white; color:#101526; }
   }
-  .more.open .extra::before {
-    content:''; position:absolute; inset:-5px 0 auto; height:6px;
-  }
-  header:not(.darkHeader) .more.open .extra { background:white; color:#101526; }
   .extra a { padding-inline:14px; border-radius:15px; font-size:15px; }
   .account { position:relative; justify-self:end; }
   .menu { display:none; }
@@ -753,13 +787,12 @@
     display:grid; justify-items:center; gap:22px; font-size:16px; font-weight:550; letter-spacing:-.025em;
     border-radius:28px; background:white; color:#101526;
     box-shadow:0 0 0 1px #1015261a,0 10px 32px #07133a1a;
-    animation:menuIn .2s ease-out;
   }
   .qr::before { content:''; position:absolute; inset:-13px 0 auto; height:14px; }
   .code { display:grid; place-items:center; }
   .code img,.code::after { display:block; grid-area:1/1; }
   .code::after {
-    content:''; width:25px; height:23px; background:var(--accent);
+    content:''; width:30px; height:27px; background:var(--accent);
     -webkit-mask:var(--mark) center/contain no-repeat;
     mask:var(--mark) center/contain no-repeat;
   }
@@ -821,7 +854,9 @@
       opacity:0; transition:opacity .28s ease;
     }
     .actions .primary:hover::before { opacity:1; }
-    .brand:is(:hover,:focus-visible) img { animation:fold-mark .58s cubic-bezier(.36,.03,.19,1); }
+  }
+  @media (prefers-reduced-motion:no-preference) {
+    .brand img:global(.folding) { animation:fold-mark .58s cubic-bezier(.36,.03,.19,1); }
   }
   @keyframes fold-mark {
     0%,100% { transform:perspective(100px) rotateY(0) rotate(0) scale(1); }
