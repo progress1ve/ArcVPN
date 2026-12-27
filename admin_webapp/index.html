@@ -170,7 +170,7 @@
       // установки. React, когда доберётся, поставит data-brand-ready на <html> —
       // после этого мы уже ничего не трогаем.
       //
-      // Сборка ArcVPN использует локальный PNG, другие бренды — адрес
+      // Сборка ArcVPN использует локальный SVG, другие бренды — адрес
       // /cabinet/branding/favicon у бота. Safari берёт иконку только при
       // загрузке страницы и не замечает смену через JS. И ни в коем случае не
       // на /cabinet/branding/logo: запрос фавикона идёт без Origin, его ответ
@@ -193,7 +193,7 @@
         }
         function setIcon(href) {
           var icon = document.querySelector('link[rel="icon"]');
-          if (icon) icon.setAttribute('href', href);
+          if (icon && !icon.href.endsWith('/arc-admin-v1.svg')) icon.setAttribute('href', href);
         }
         function firstLetter(value, fallback) {
           var ch = (value || '').replace(/^\s+/, '').charAt(0).toUpperCase();

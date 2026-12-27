@@ -87,6 +87,21 @@ afterEach(() => {
 });
 
 describe('ранний бренд из index.html', () => {
+  it('сохраняет значок вкладки администратора при старой подсказке с PNG', async () => {
+    const icon = '/admin/arc-admin-v1.svg';
+    document.querySelector('link[rel="icon"]')!.setAttribute('href', icon);
+    localStorage.setItem(
+      'cabinet-brand-hint',
+      JSON.stringify({ name: 'ArcVPN', icon: 'data:image/png;base64,hint' }),
+    );
+    vi.stubGlobal('fetch', fetchReturning(null));
+
+    runScript();
+    await settle();
+
+    expect(iconHref()).toBe(icon);
+  });
+
   it('на первом заходе берёт имя с API, не дожидаясь React', async () => {
     const fetch = fetchReturning(LOGO_BRAND);
     vi.stubGlobal('fetch', fetch);
