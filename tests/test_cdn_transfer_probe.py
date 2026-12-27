@@ -1,7 +1,7 @@
 import unittest
 from unittest.mock import patch
 
-from scripts.ops.cdn_transfer_probe import parse_result, verdict, select_routes, transfer, TARGETS
+from scripts.ops.cdn_transfer_probe import parse_result, verdict, select_routes, tail_series, transfer, TARGETS
 
 
 def ok():
@@ -23,6 +23,39 @@ def sample():
 
 
 class TestTransfer(unittest.TestCase):
+    @patch("scripts.ops.cdn_transfer_probe.subprocess.run")
+    def test_tail_pairs_alternate_and_report_incomplete_body(self, run):
+        run.return_value.returncode = 28
+        run.return_value.stdout = b"200|.2|10|27936|"
+        rows = list(tail_series(10808, 2))
+        self.assertEqual([r["close"] for r in rows], [False, True] * 2 + [True, False] * 2)
+        self.assertEqual([r["expected"] for r in rows], [29183, 29183, 65536, 65536] * 2)
+        self.assertEqual(rows[0]["missing"], 1247)
+        for call, row in zip(run.call_args_list, rows):
+            args = call.args[0]
+            self.assertIn("--http1.1", args)
+            self.assertEqual("Connection: close" in args, row["close"])
+            self.assertTrue(args[-1].endswith("bytes=" + str(row["expected"])))
+        failed = dict(ok(), tail=rows)
+        self.assertEqual(verdict(ok(), failed, ok()), "transfer_failed")
+        self.assertEqual(verdict(failed, ok(), ok()), "inconclusive_control")
+        self.assertEqual(verdict(ok(), ok(), failed), "inconclusive_control")
+
+    @patch("scripts.ops.cdn_transfer_probe.subprocess.run")
+    def test_tail_metrics_and_complete_pair(self, run):
+        run.return_value.returncode = 0
+        run.return_value.stdout = b""
+        row = dict(ok(), tail=list(tail_series(10808, 1)))
+        self.assertEqual(verdict(ok(), row, ok()), "inconclusive_client")
+        self.assertIsNone(row["tail"][0]["missing"])
+        run.return_value.stdout = b"200|.2|.3|29183|"
+        first = next(tail_series(10808, 1))
+        self.assertTrue(first["ok"])
+        self.assertEqual(first["missing"], 0)
+        self.assertEqual(verdict(ok(), dict(ok(), tail=[first]), ok()), "complete")
+        with self.assertRaises(ValueError):
+            transfer(10808, "down", tail_size=1)
+
     def test_bulk_requires_full_size_in_both_directions(self):
         for kind, body in (("down", "8388608|"), ("up", "0|4194304")):
             metrics = "200|.2|2|" + body

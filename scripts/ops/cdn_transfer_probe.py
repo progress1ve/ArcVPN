@@ -13,6 +13,7 @@ import sys
 import time
 
 DOWNLOAD = 524288
+TAIL_SIZES = (29183, 65536)
 UPLOAD = 131072
 PROBE = "https://sub.arccnet.space:18443/generate_204"
 SPEED = "https://speed.cloudflare.com"
@@ -93,13 +94,13 @@ def local_proxy(binary, outbound):
                 proc.wait()
 
 
-def parse_result(kind, rc, output, *, bulk=False):
+def parse_result(kind, rc, output, *, bulk=False, tail_size=None):
     fields = output.strip().split("|")
     if len(fields) != 5:
         return {"ok": False, "error": "metrics", "curl": rc}
     status, first, elapsed, received, confirmed = fields
     expected_status = "204" if kind == "control" else "200"
-    size = (BULK_TARGETS if bulk else TARGETS)[kind][1]
+    size = (BULK_TARGETS if bulk else TARGETS)[kind][1] if tail_size is None else tail_size
     count = confirmed if kind == "up" else received
     ok = rc == 0 and status == expected_status and count == str(size)
     seconds = float(elapsed)
@@ -108,28 +109,50 @@ def parse_result(kind, rc, output, *, bulk=False):
             "mbps": round(8*size/seconds/1e6, 2) if ok and seconds and size else None}
 
 
-def transfer(port, kind, *, bulk=False):
+def transfer(port, kind, *, bulk=False, tail_size=None, close=False):
     url, size = (BULK_TARGETS if bulk else TARGETS)[kind]
     limit = 22 if bulk and kind in ("down", "up") else 10
     fmt = "%{http_code}|%{time_starttransfer}|%{time_total}|%{size_download}|%header{cf-meta-upload-bytes}"
     args = ["curl", "-q", "--silent", "--max-time", str(limit), "--output", os.devnull, "--write-out", fmt,
             "--noproxy", "localhost", "--socks5-hostname", f"127.0.0.1:{port}"]
+    if tail_size is not None:
+        if kind != "down" or tail_size not in TAIL_SIZES or bulk:
+            raise ValueError("unexpected tail probe")
+        url = SPEED + f"/__down?bytes={tail_size}"
+        args.append("--http1.1")
+        if close:
+            args.extend(["-H", "Connection: close"])
     if kind == "up":
         args += ["-H", "Expect:", "--data-binary", "@-"]
     data = os.urandom(size) if kind == "up" else b""
     try:
         r = subprocess.run([*args, url], input=data, capture_output=True, timeout=limit + 3)
-        return parse_result(kind, r.returncode, r.stdout.decode("ascii"), bulk=bulk)
+        return parse_result(kind, r.returncode, r.stdout.decode("ascii"), bulk=bulk, tail_size=tail_size)
     except subprocess.TimeoutExpired:
         return {"ok": False, "error": "timeout"}
 
 
+def tail_series(port, rounds):
+    """Alternate request order. Keep the same Xray process for every pair."""
+    for i in range(rounds):
+        for size in TAIL_SIZES:
+            for close in ((False, True) if i % 2 == 0 else (True, False)):
+                result = transfer(port, "down", tail_size=size, close=close)
+                count = result.get("bytes")
+                yield {**result, "round": i + 1, "expected": size, "close": close,
+                       "missing": size - count if result.get("http") == 200 and count is not None else None}
+
+
 def verdict(before, current, after):
     def passes(row):
-        return all(row.get(k, {}).get("ok") for k in TARGETS)
+        return (all(row.get(k, {}).get("ok") for k in TARGETS)
+                and all(item["ok"] for item in row.get("tail", [])))
     if not passes(before) or not passes(after):
         return "inconclusive_control"
-    if not current or any(row.get("error") == "metrics" for row in current.values()):
+    if not all(k in current for k in TARGETS):
+        return "inconclusive_client"
+    measurements = [current[k] for k in TARGETS] + current.get("tail", [])
+    if any(item.get("error") == "metrics" for item in measurements):
         return "inconclusive_client"
     if passes(current):
         return "complete"
@@ -139,6 +162,8 @@ def verdict(before, current, after):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--xray", required=True, help="Local trusted Xray executable")
+    parser.add_argument("--tail-rounds", type=int, choices=range(1, 4), default=0,
+                        help="Add 1–3 paired rounds per path (four small HTTP/1.1 downloads per round)")
     parser.add_argument("--bulk", action="store_true",
                         help="Measure 8 MiB down and 4 MiB up per path, including both NL controls")
     parser.add_argument("--flat-vless", action="store_true",
@@ -150,6 +175,8 @@ def main():
         try:
             with local_proxy(options.xray, routes[label]) as port:
                 row = {kind: transfer(port, kind, bulk=options.bulk) for kind in TARGETS}
+                if options.tail_rounds:
+                    row["tail"] = list(tail_series(port, options.tail_rounds))
         except (OSError, RuntimeError):
             row = {}
         rows.append(row)
