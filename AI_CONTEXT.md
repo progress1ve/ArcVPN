@@ -2204,3 +2204,5 @@ The React admin uses the effective permissions from /api/admin/access. The API i
 
 Владелец выбрал для «Пригласи друга» форму коробки «Титан» с материалами «Иней», для «Поддержки» — два облачка «Иней». Сохранены пути referral-gift-v2.webp и support-agent-v2.webp, оба холста 512 × 512 с прозрачностью. У поддержки один ресурс в карточке и перед чатом. Начиная с 88273f91 эти два предмета задают ориентир для следующих моделей. Подарок над телефоном, три шага подключения, Happ и INCY этим решением не заменяются.
 2026-12-27. DESIGN.md links the active ArcVPN guides and reference screens in docs/design. Use the existing frontal Happ and INCY images for client selection. The approved Haze medallions remain the landing reference. Separate illustration studies are proposals until a specific set is approved.
+
+2026-12-27. Landing header popovers share darkHeader at tint 0.50. Keep the cabinet QR field white in both themes and limit hover brightness to the button background.
