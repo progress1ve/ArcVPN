@@ -2208,3 +2208,5 @@ The React admin uses the effective permissions from /api/admin/access. The API i
 2026-12-27. Landing header popovers share darkHeader at tint 0.50. Keep the cabinet QR field white in both themes and limit hover brightness to the button background.
 
 Use a distinct dashboard glyph on the shared circular gradient for the ArcVPN admin browser tab. Keep the Arc mark for customers and partners.
+
+The landing handset is a separate baked image. Refresh its shortcut art from the cabinet via scripts/render_handset_cards.py before building when gift/support artwork changes. Use --check to detect a stale texture.
