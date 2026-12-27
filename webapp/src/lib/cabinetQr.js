@@ -1,4 +1,4 @@
-// The white card supplies the four-module quiet zone around the matrix.
+// The white .code wrapper supplies the four-module quiet zone around the matrix.
 export async function cabinetQr(url) {
   const { default: QRCode } = await import('qrcode')
   const { modules } = QRCode.create(url, { errorCorrectionLevel: 'Q' })

@@ -181,6 +181,38 @@ test('Меню «Ещё» открывается при наведении и с
   await expect(list).toBeVisible()
 })
 
+test('Открытый QR меняет тему вместе с «Ещё» и сохраняет белое поле', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.goto('/')
+  const login = page.locator('.login')
+  const panel = login.locator('.qr')
+  await login.hover()
+  await expect(panel).toBeVisible()
+  const original = await panel.boundingBox()
+  const white = 'rgb(255, 255, 255)'
+  const graphite = 'rgb(22, 22, 25)'
+  await expect(panel).toHaveCSS('background-color', white)
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+  await expect(panel).toHaveCSS('background-color', graphite)
+  await expect(panel).toHaveCSS('color', 'rgb(247, 249, 255)')
+  await expect(login).toHaveCSS('filter', 'none')
+  await expect(panel.locator('.code')).toHaveCSS('background-color', white)
+  await expect(panel.locator('.code')).toHaveCSS('padding', '26px')
+  expect(await panel.boundingBox()).toEqual(original)
+
+  await page.locator('.more button').hover()
+  await expect(page.locator('#more-links')).toHaveCSS('background-color', graphite)
+  await page.keyboard.press('Escape')
+  await login.focus()
+  await expect(panel).toHaveCSS('background-color', graphite)
+  await page.evaluate(() => window.scrollTo(0, 0))
+  await expect(panel).toHaveCSS('background-color', white)
+  await expect(panel).toHaveCSS('color', 'rgb(16, 21, 38)')
+  await page.keyboard.press('Escape')
+  await expect(panel).toBeHidden()
+})
+
 test('Быстрый проход курсора не прерывает знак, меню и QR плавно закрываются', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.emulateMedia({ reducedMotion: 'no-preference' })

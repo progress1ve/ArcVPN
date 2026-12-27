@@ -92,7 +92,7 @@
   let introHeight = 0
   let tint = 0
   let compact = false
-  // The wave stays dark throughout. Only the cabinet action changes colour.
+  // Both popovers and the cabinet action follow the same scroll threshold.
   $: darkHeader = tint >= .50
   let hero
   let menuOpen = false
@@ -412,7 +412,7 @@
               <span class="code" style:--mark={'url('+base+'assets/arc-flow/arc-logo.svg)'}>
                 <img src={qr} alt="" width="186" height="186" />
               </span>
-              Открыть на телефоне
+              <span class="qr-label">Открыть на телефоне</span>
             </span>
           {/if}
         </a>
@@ -760,11 +760,15 @@
     .more:not(.open) .extra { pointer-events:none; }
     .extra {
       display:grid; position:absolute; top:calc(100% + 4px); left:-16px;
-      background:var(--card); padding:7px; border-radius:21px; width:216px; color:var(--paper);
-      box-shadow:var(--edge),0 14px 36px #00133e38;
+      padding:7px; border-radius:21px; width:216px;
     }
     .extra::before { content:''; position:absolute; inset:-5px 0 auto; height:6px; }
-    header:not(.darkHeader) .extra { background:white; color:#101526; }
+    .extra,.qr {
+      background:white; color:#101526;
+      transition:color var(--tint-time),background-color var(--tint-time);
+    }
+    .extra,.darkHeader .qr { box-shadow:var(--edge),0 14px 36px #00133e38; }
+    .darkHeader .extra,.darkHeader .qr { background:var(--card); color:var(--paper); }
   }
   .extra a { padding-inline:14px; border-radius:15px; font-size:15px; }
   .account { position:relative; justify-self:end; }
@@ -780,16 +784,19 @@
     transition:filter .2s,transform .28s var(--spring),background-color .2s;
   }
   .login { min-height:38px; padding-inline:18px; font-size:16px; letter-spacing:-.02em; background:white; color:#101526; box-shadow:none;
-    transition:color var(--tint-time),background-color var(--tint-time),filter .2s,transform .28s var(--spring); }
+    transition:color var(--tint-time),background-color var(--tint-time),transform .28s var(--spring); }
   .darkHeader .login { background:var(--accent); color:white; }
   .qr {
-    position:absolute; right:0; top:calc(100% + 12px); width:250px; padding:32px 0 22px; z-index:2;
-    display:grid; justify-items:center; gap:22px; font-size:16px; font-weight:550; letter-spacing:-.025em;
-    border-radius:28px; background:white; color:#101526;
+    position:absolute; right:0; top:calc(100% + 12px); width:250px; padding:6px 0 10px; z-index:2;
+    display:grid; justify-items:center; gap:8px; font-size:16px; font-weight:550; letter-spacing:-.025em;
+    border-radius:28px;
     box-shadow:0 0 0 1px #1015261a,0 10px 32px #07133a1a;
   }
   .qr::before { content:''; position:absolute; inset:-13px 0 auto; height:14px; }
-  .code { display:grid; place-items:center; }
+  .qr-label { transition:transform var(--tint-time); }
+  header:not(.darkHeader) .qr-label { transform:translateY(-12px); }
+  /* Four modules of white space around the 186px, 29-module production QR. */
+  .code { display:grid; place-items:center; padding:26px; border-radius:22px; background:white; }
   .code img,.code::after { display:block; grid-area:1/1; }
   .code::after {
     content:''; width:30px; height:27px; background:var(--accent);
@@ -997,7 +1004,9 @@
     .terms:hover :global(.arc-icon) { transform:translateX(3px); }
     footer nav a:hover,.inline:hover,
     .period-control button:hover,.custom-period button:hover,.answers button:hover span { color:white; }
-    .action:hover,.darkHeader .login:hover,.device-count button:enabled:hover,.quota-options button:not(.active):hover { filter:brightness(1.16); }
+    /* Brighten only the button, keeping the nested QR panel at its actual colours. */
+    .darkHeader .login:hover { background:#3574ff; }
+    .action:hover,.device-count button:enabled:hover,.quota-options button:not(.active):hover { filter:brightness(1.16); }
     .action.primary:hover { filter:brightness(1.07); }
     .action:hover :global(.arc-icon),.inline:hover :global(.arc-icon) { transform:translateX(2px); }
     .custom-plan:not([open]) summary:hover { background:var(--raised); }
