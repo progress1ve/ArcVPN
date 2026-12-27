@@ -2206,3 +2206,5 @@ The React admin uses the effective permissions from /api/admin/access. The API i
 2026-12-27. DESIGN.md links the active ArcVPN guides and reference screens in docs/design. Use the existing frontal Happ and INCY images for client selection. The approved Haze medallions remain the landing reference. Separate illustration studies are proposals until a specific set is approved.
 
 2026-12-27. Landing header popovers share darkHeader at tint 0.50. Keep the cabinet QR field white in both themes and limit hover brightness to the button background.
+
+Use a distinct dashboard glyph on the shared circular gradient for the ArcVPN admin browser tab. Keep the Arc mark for customers and partners.
