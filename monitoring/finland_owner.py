@@ -1,4 +1,4 @@
-"""A single direct Finland profile for the authorized owner identity."""
+"""Manual Finland and optional direct balancing for the authorized owner identity."""
 import copy
 import json
 import re
@@ -6,11 +6,15 @@ from pathlib import Path
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
 from uuid import UUID
 
+from monitoring.cdn_flush import NAME as STREAM_NAME
 from monitoring.royale_owner import DOMAIN as NL, OWNER, PUBLIC_NAME
 
 DOMAIN = "fi.arccnet.space"
 NAME = "🇫🇮 Финляндия"
 STATE = Path(__file__).resolve().parents[1] / ".secrets/fi-turtle-owner.json"
+AUTO = "🇸🇴 Автовыбор | Самый быстрый"
+NUMBERED = {f"🇪🇺 Обход глушилок #{n}" for n in (2, 5, 8)}
+FI_TAG = "fi-primary"
 
 
 def load(telegram_id, client_uuid, *, sync=False):
@@ -35,6 +39,46 @@ def load(telegram_id, client_uuid, *, sync=False):
     return None
 
 
+def _balance(profile, fi_out):
+    """Only expand the known NL group. Keep the existing fallback and probes."""
+    name = profile.get("remarks")
+    if name == AUTO:
+        group, primary, fallback = "lt-first", "nl-primary", "auto-cdn-stage"
+        observer, prefix = "observatory", "nl-primary"
+    elif name in NUMBERED:
+        group, primary, fallback = "weighted-preferred-0", "proxy-main-1", "cdn-stage"
+        observer, prefix = "burstObservatory", "proxy-main"
+    else:
+        return profile
+
+    outs = profile.get("outbounds", [])
+    by_tag = {o.get("tag"): o for o in outs}
+    groups = profile.get("routing", {}).get("balancers", [])
+    targets = [i for i, g in enumerate(groups) if g.get("tag") == group]
+    subjects = profile.get(observer, {}).get("subjectSelector", [])
+    if (len(targets) != 1 or len(by_tag) != len(outs) or FI_TAG in by_tag
+            or prefix not in subjects or FI_TAG in subjects
+            or by_tag.get(fallback, {}).get("protocol") != "loopback"):
+        return profile
+    target = groups[targets[0]]
+    if (target.get("selector") != [primary] or target.get("fallbackTag") != fallback
+            or target.get("strategy", {}).get("type") != "leastPing"):
+        return profile
+    direct = by_tag.get(primary, {})
+    peers = direct.get("settings", {}).get("vnext", [])
+    if (direct.get("protocol") != "vless" or len(peers) != 1
+            or peers[0].get("address") != NL or peers[0].get("port") != 443
+            or peers[0].get("users") != fi_out["settings"]["vnext"][0]["users"]
+            or direct.get("streamSettings", {}).get("security") != "reality"):
+        return profile
+
+    result = copy.deepcopy(profile)
+    result["outbounds"].append(dict(copy.deepcopy(fi_out), tag=FI_TAG))
+    result["routing"]["balancers"][targets[0]]["selector"].append(FI_TAG)
+    result[observer]["subjectSelector"].append(FI_TAG)
+    return result
+
+
 def apply(profiles, state):
     if not state or any(p.get("remarks") == NAME for p in profiles):
         return profiles
@@ -56,7 +100,12 @@ def apply(profiles, state):
         peers[0]["address"] = DOMAIN
         stream["realitySettings"] = dict(serverName=DOMAIN, fingerprint="firefox",
                                          publicKey=state["public_key"], shortId=state["short_id"])
-        return profiles[:i+1] + [trial] + profiles[i+1:]
+        result = profiles[:i+1] + [trial] + profiles[i+1:]
+        if state.get("balance_direct") is True:
+            result = [_balance(p, proxy) for p in result]
+        if state.get("hide_manual_stream") is True:
+            result = [p for p in result if p.get("remarks") != STREAM_NAME]
+        return result
     return profiles
 
 

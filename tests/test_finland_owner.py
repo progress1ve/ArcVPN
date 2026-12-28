@@ -61,6 +61,63 @@ def test_plain_links_unique_and_identity_bound(trial):
     assert fi.apply_links(src, dict(trial, client_uuid=str(uuid4()))) is src
 
 
+def _catalog(trial):
+    peer = dict(address=fi.NL, port=443, users=[dict(id=trial["client_uuid"])])
+    out = dict(tag="proxy", protocol="vless", settings=dict(vnext=[peer]),
+               streamSettings=dict(network="tcp", security="reality", realitySettings={}))
+    src = [dict(remarks=fi.PUBLIC_NAME, outbounds=[out])]
+    for name in [fi.AUTO, *sorted(fi.NUMBERED), "🇪🇺 Обход глушилок #6",
+                 "🇷🇺 Ютуб без рекламы", "🇪🇺 Лучший обход"]:
+        auto = name == fi.AUTO or "Ютуб" in name
+        tag = "nl-primary" if auto else "proxy-main-1"
+        stage = "auto-cdn-stage" if auto else "cdn-stage"
+        group = dict(tag="lt-first" if auto else "weighted-preferred-0",
+                     selector=[tag], strategy={"type": "leastPing"}, fallbackTag=stage)
+        p = dict(remarks=name, routing=dict(balancers=[group]),
+                 outbounds=[dict(out, tag=tag), dict(tag=stage, protocol="loopback")])
+        p["observatory" if auto else "burstObservatory"] = {
+            "subjectSelector": [tag if auto else "proxy-main", "cdn-fast"]}
+        src.append(p)
+    return src + [dict(remarks=fi.STREAM_NAME)]
+
+
+def test_direct_pool_rollback_and_visibility_are_independent(trial):
+    src = _catalog(trial)
+    original = copy.deepcopy(src)
+    manual = fi.apply(src, trial)
+    assert manual[-1]["remarks"] == fi.STREAM_NAME
+    assert fi.apply(src, None) is src
+    assert fi.apply(src, dict(trial, hide_manual_stream=True)) == manual[:-1]
+    enabled = dict(trial, balance_direct=True, hide_manual_stream=True)
+    after = fi.apply(src, enabled)
+    assert len(after) == len(manual)-1
+    assert fi.apply(after, enabled) == after
+    assert fi.apply(src, dict(trial, balance_direct=True)) == after + [manual[-1]]
+    for before, current in zip(manual, after):
+        if before["remarks"] not in fi.NUMBERED | {fi.AUTO}:
+            assert current == before
+            continue
+        restored = copy.deepcopy(current)
+        candidate = restored["outbounds"].pop()
+        assert candidate["settings"]["vnext"][0]["address"] == fi.DOMAIN
+        assert candidate["tag"] == fi.FI_TAG
+        assert restored["routing"]["balancers"][0]["selector"].pop() == fi.FI_TAG
+        observer = restored.get("observatory") or restored["burstObservatory"]
+        assert observer["subjectSelector"].pop() == fi.FI_TAG
+        assert restored == before
+    assert src == original
+
+
+def test_unknown_topology_or_different_identity_stays_untouched(trial):
+    src = _catalog(trial)
+    src[1]["routing"]["balancers"][0]["fallbackTag"] = "other"
+    src[2].pop("burstObservatory")
+    src[3]["outbounds"].append({"tag": fi.FI_TAG})
+    src[4] = copy.deepcopy(src[4])
+    src[4]["outbounds"][0]["settings"]["vnext"][0]["users"][0]["id"] = str(uuid4())
+    assert fi.apply(src, dict(trial, balance_direct=True)) == fi.apply(src, trial)
+
+
 def test_timer_keeps_only_owner_authorized(monkeypatch, trial, tmp_path):
     for suffix in ("PANEL_URL", "API_TOKEN", "SQUAD_UUID"):
         monkeypatch.setenv("REMNAWAVE_" + suffix, "fixture")
