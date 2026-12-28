@@ -44,3 +44,28 @@
 Цель — сравнить обычный профиль и совместное использование туннеля несколькими соединениями. Только изолированный клиент на loopback nl-royale и действующая выдача INCY владельца через pl-control. Без изменений профилей, нод, CDN и публикации. Приёмка — завершение ответов по полному размеру, сравнение с контролем, повторная серия на других путях, учёт накладных расходов, отсутствие оставшихся процессов. Риск — ошибочное обобщение локального эффекта на телефон. Откат — завершение временных клиентов, прекращение тестов.
 
 Диагностика f6a2dbae, только локально. В scripts/ops/cdn_transfer_probe.py добавлен --tail-rounds от 1 до 3, без флага дополнительных запросов нет. Один раунд на один путь запрашивает 189438 байтов полезных данных без учёта накладных расходов. Pytest для cdn_transfer_probe, cdn_priority, auto_cdn_reserve, cdn_fallbacks и cdn_connections — 27 passed. На NL через тот же код tail_series, два раунда и один в обратном порядке маршрутов, тайм-аут 10 с. Через CDN обычный HTTP/1.1 внутри туннеля 10/18, Connection close 18/18. Локально через Nginx 12/12. На 32768, 4096 и 24000 без close соответственно 3/6, 2/6 и 5/6. Серии 1 и 2 отдельно — пробные клиентские изменения не устранили сбой, с Mux обе попытки установки TLS завершились ошибкой. Серия 4 остановилась до измерений из-за пропуска импорта в обвязке, заменена серией 5. Нельзя переносить Connection close на внешний XHTTP или TLS приложений. Не определено место задержки. Проверены active nginx, remnanode running, рестартов 0, тестовых Xray 0. Откат не потребовался. Выпуск остаётся отложенным. Следующий шаг — сверить время последней порции ответа на границе CDN и источника по отдельному диагностическому запросу. CSV C:/Users/babay/.codex/visualizations/2026/12/27/01a2b90c-2efe-79b1-97d7-525367dc9460/CDN-results.csv.
+
+### NL, проверка потоковой передачи внутри действующего диагностического префикса
+
+Исходный Nginx ebf1dcc7, proxy_buffer_size 1536, postpone_output 0. На время опыта отдельные непредсказуемые URI под существующим /__arcvpn-nl-origin-, только к тому же локальному 10015 через подстановку исходного префикса. Клиент — временная копия выданного владельцу 32768. Цель — проверить HTTP framing, размер порций на выходе источника, время прихода и байты для открытого соединения. Публичная топология, вся пользовательская таблица выше, привязки, штатные обработчики, URL, DNS, CDN, служба и подписки неизменны. Только graceful reload после nginx -t. Откат — отдельный сторож, проверка хеша перед возвратом оригинала, контроль active и совпадения файла. Риски — ложный эффект другой точки CDN, ошибочный URI, неполное завершение теста. Проверить локальный и публичный контроль, реальные передачи, исключить варианты с TLS/502, без данных пользователей в логах.
+
+Кандидат после парных прогонов — изолированный сервис scripts/ops/cdnflush на loopback, только GET к трём фиксированным локальным маршрутам. Отправка двух пустых блоков gzip после затишья без изменения данных приложений, исключительно при согласованном gzip. Проверить декодирование, закрытие, ограничение очереди, обход без gzip, новые и большие загрузки, Telegram и отправку. Временный исполняемый файл удалять. Не оставлять службу на ноде. Промышленное включение только по отдельному решению.
+
+## CDN flush pilot · pending owner approval
+
+| Scope | Path | Rollback |
+| --- | --- | --- |
+| Owner-only extra INCY test profile | Isolated CDN prefix → NL nginx → loopback cdnflush for streaming GET → same 32768 upstream. Other methods direct. | Remove test profile, drain test connections, restore nginx, stop relay |
+| Production Auto, Best, manual, all other users | Unchanged including timers, URLs, limits and existing routes | No action |
+
+Acceptance before wider rollout requires real INCY on mobile, cold connections and idle resume, plus overload and relay outage tests. No wider rollout authorized.
+
+CDN lab 27 Dec · scripts/ops/cdnflush. NL 84/84 before Rewrite change. Moscow Xray 26.9.9 after Rewrite and cancellation handling 84/84 across three experimental paths vs stock 32768 GET 14/21, POST 2/2, MTProto 5/5. run20/run21 and ArcVPN-Moscow.csv in local visualization folder 01a2b90c-2efe-79b1-97d7-525367dc9460. Moscow exited 0. NL guard exited 1 after stdin EOF, restore confirmed by full nginx checksum, active nginx and running node with zero restarts. Relay stopped. Go tests x5 and vet passed. No public release. Owner pilot pending. Leave 12 s observer on hold.
+
+Owner clarified approval for an INCY-only extra profile and requested LatencyLab. No fleet promotion. The live single path #7 matches the measured outbound except for its tag.
+
+| Visible profile | Client hostname | CDN resource | Origin group | Active / backup | Host and SNI | Inbound and path | Multiplier | Public URL impact | Failure behavior | Rollback |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| CDN · Тест 32768 | cdn-de.arccnet.space | existing, unchanged | same NL as live #7 | nginx → loopback 19368 / original 10015 | inherited #7 | private diagnostic prefix mapped to 32768 | 1 | none | original upstream on connect error or overload before headers, #7 stays selectable | remove owner gate, restore site, drain, stop service |
+
+Check unchanged original 15 profiles, absence for other clients and no entitlement, one new trial, actual tunnel, bounded provider comparison, service health. Existing operator monitor and user quotas remain unchanged. No general rollout.

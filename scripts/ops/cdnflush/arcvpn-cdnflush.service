@@ -1,0 +1,29 @@
+[Unit]
+Description=ArcVPN owner CDN streaming pilot
+After=network.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+ExecStart=/usr/local/libexec/arcvpn-cdnflush -port 19368
+Restart=on-failure
+RestartSec=3
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+MemoryMax=160M
+CPUQuota=50%
+TasksMax=48
+LimitNOFILE=1024
+LimitCORE=0
+Environment=GOMEMLIMIT=96MiB GOMAXPROCS=2
+StandardOutput=null
+
+[Install]
+WantedBy=multi-user.target

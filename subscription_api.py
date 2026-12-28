@@ -2119,6 +2119,11 @@ def _build_happ_json_subscription(key: ActiveKeyRecord, links_text: str) -> str:
     rendered_profiles = apply_fingerprint_trial(rendered_profiles, key.telegram_id)
     from monitoring.cdn_priority import apply as prioritize_cdn
     rendered_profiles = prioritize_cdn(rendered_profiles)
+    if has_request_context():
+        from monitoring.owner_cdn_flush import apply as apply_cdn_flush
+        rendered_profiles = apply_cdn_flush(
+            rendered_profiles, key.telegram_id, _detect_client_family(request.user_agent.string)
+        )
     return json.dumps(
         rendered_profiles,
         ensure_ascii=False,

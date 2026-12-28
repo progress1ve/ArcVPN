@@ -396,3 +396,5 @@ Recurring billing (2026-11-20): account API derives the next eligibility window 
 Paid reactivation of an LTE identity now queues a panel traffic reset at the activation boundary. Early renewal keeps the cycle. Scheduler retries failed resets.
 
 2026-11-29 LTE CDN delivery and checks use DNS for 24000/10. The fixed 188.72.110.52 candidate returned the wrong TLS certificate and failed 5/5 Orel probes. DNS passed 5/5 before release.
+
+CDN lab 27 Dec · scripts/ops/cdnflush. NL 84/84 before Rewrite change. Moscow Xray 26.9.9 after Rewrite and cancellation handling 84/84 across three experimental paths vs stock 32768 GET 14/21, POST 2/2, MTProto 5/5. run20/run21 and ArcVPN-Moscow.csv in local visualization folder 01a2b90c-2efe-79b1-97d7-525367dc9460. Moscow exited 0. NL guard exited 1 after stdin EOF, restore confirmed by full nginx checksum, active nginx and running node with zero restarts. Relay stopped. Go tests x5 and vet passed. No public release. Owner pilot pending. Leave 12 s observer on hold.
