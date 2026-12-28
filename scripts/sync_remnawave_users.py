@@ -145,6 +145,10 @@ async def synchronize(apply: bool, db_path: Path) -> dict:
                 royale = load_royale_owner(key['telegram_id'])
                 if royale and royale.get('client_uuid') == str(key['client_uuid']):
                     payload['activeInternalSquads'].append(royale['squad_uuid'])
+                from monitoring.finland_owner import load as load_finland_owner
+                finland = load_finland_owner(key["telegram_id"], key["client_uuid"], sync=True)
+                if finland and finland["squad_uuid"] not in payload["activeInternalSquads"]:
+                    payload["activeInternalSquads"].append(finland["squad_uuid"])
                 if apply:
                     if current:
                         payload["id"] = current["id"]

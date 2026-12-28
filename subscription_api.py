@@ -2121,6 +2121,9 @@ def _build_happ_json_subscription(key: ActiveKeyRecord, links_text: str) -> str:
     rendered_profiles = prioritize_cdn(rendered_profiles)
     from monitoring.cdn_flush import apply as apply_cdn_flush
     rendered_profiles = apply_cdn_flush(rendered_profiles)
+    from monitoring import finland_owner
+    rendered_profiles = finland_owner.apply(
+        rendered_profiles, finland_owner.load(key.telegram_id, getattr(key, "client_uuid", None)))
     return json.dumps(
         rendered_profiles,
         ensure_ascii=False,
@@ -2199,6 +2202,9 @@ def _prepare_subscription(
     visible_links = evacuate_lithuania_links(visible_links, load_royale(key.telegram_id))
     from monitoring.restored_peers import apply_links as apply_restored_links
     visible_links = apply_restored_links(visible_links)
+    from monitoring import finland_owner
+    visible_links = finland_owner.apply_links(
+        visible_links, finland_owner.load(key.telegram_id, getattr(key, "client_uuid", None)))
     plain_text_subscription = _build_plain_text_subscription(
         "\n".join([*visible_links, *exhausted_links]), routing_link, userinfo_header, announce_base64
     )
