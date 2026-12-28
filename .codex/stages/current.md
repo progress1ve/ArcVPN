@@ -69,3 +69,24 @@ Owner clarified approval for an INCY-only extra profile and requested LatencyLab
 | CDN · Тест 32768 | cdn-de.arccnet.space | existing, unchanged | same NL as live #7 | nginx → loopback 19368 / original 10015 | inherited #7 | private diagnostic prefix mapped to 32768 | 1 | none | original upstream on connect error or overload before headers, #7 stays selectable | remove owner gate, restore site, drain, stop service |
 
 Check unchanged original 15 profiles, absence for other clients and no entitlement, one new trial, actual tunnel, bounded provider comparison, service health. Existing operator monitor and user quotas remain unchanged. No general rollout.
+
+Owner superseded pilot scope with explicit production release, both balancers and 12 s observer, accepting earlier LTE use. Before enabling for everyone validate isolated nginx fallback, monitor comparison and real Xray.
+
+| Profile | Destination / resource / origin | Active / backup | Host / SNI / inbound | Multiplier and URLs | Failure / rollback |
+| --- | --- | --- | --- | --- | --- |
+| New manual CDN for existing #7 entitlements | same live #7 CDN and NL, no DNS edits | relay / direct loopback | inherited cdn-de.arccnet.space → new path to 10015 | 1, same URL | remove gate, then drain |
+| Auto with LTE | same NL first, concurrent 12 s observer, then existing CDN plus new path | leastPing, existing 4096 reserve and safe 24000 fallback | unchanged plus same new path | 1, same URL | revert observer, disable new path |
+| Best with LTE | existing pool plus new path | same leastPing and reserve | as above | 1, same URL | disable new path |
+
+Pre-release MSK run22: equal membership failed Best 2/3 download completions. Live Best uses leastLoad, Auto uses leastPing. Proposed ordered alternative below uses the same origin, port, identity, quota, hostname, subscription links and manual entries as the preceding approved table.
+
+| Profile | Primary | On failure | Rollback |
+| --- | --- | --- | --- |
+| Auto with LTE | NL (12 s observer) → stream 32768 | original pair 32768/24000 → 4096 → original safe default | disable stream gate |
+| Best | stream 32768 | original leastLoad pair → 4096 → original safe default | disable stream gate |
+
+If stream lacks measurements, preserve the original fallback pool. No additional origin or DNS changes.
+
+NL deployment, compared backup hash ebf1dcc7 and new site 0f750a51. New public /api-lt-flush-32768/ only, nginx map GET to 19368, backup 10015. Only this route adds a relay. Old path retained. Tested intentional stop before exposure: two Telegram DCs reached via backup, one GET stalled on legacy tail; after restart 2/2 and 8192/8192 bytes. Binary checksum 5622b81522b33d500da4a81c61d912665fc63825498e4b756dd3d2c651b01519. Unit memory limit 160 MiB, CPU 50%, 256 active requests. No remnanode restart.
+
+LatencyLab Orel via project operator account, observed quota 97→92. Final public path reported successful checks T-Mobile 513 ms, MegaFon 1323, MTS 479, T2 531. Beeline omitted from operator results including standalone check. No Kazan inference. MSK Xray run23 on ordered copy passed 34/34 across Auto, Best and new manual. run24 forced failures on copies, all 15 MTProto handshakes successful. Automatic rollout scope is JSON full profiles with existing 32768 entitlement. Keep old paths for cached clients.

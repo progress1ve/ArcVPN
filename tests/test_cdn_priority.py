@@ -32,7 +32,8 @@ def test_pair_then_observed_4096_then_original_default():
     assert after[0]['routing']['balancers'][0] == before[0]['routing']['balancers'][0]
     for old, new in zip(before[:2], after[:2]):
         assert old['outbounds'] == new['outbounds'][:-1]
-        assert old['burstObservatory'] == new['burstObservatory']
+        observer = new.get('observatory') or new['burstObservatory']
+        assert old['burstObservatory']['subjectSelector'] == observer['subjectSelector']
         assert old['routing']['rules'] == new['routing']['rules'][1:]
         strategy, reserve = new['routing']['balancers'][-2:]
         assert strategy['strategy'] == old['routing']['balancers'][-1]['strategy']
@@ -77,3 +78,34 @@ def test_selects_by_size_even_if_tags_or_position_change():
     result = apply([auto, best])
     assert result[0]['routing']['balancers'][-1]['selector'] == ['auto-cdn-1']
     assert result[1]['routing']['balancers'][-1]['selector'] == ['cdn-fast']
+
+
+def test_only_regular_nl_auto_uses_parallel_checks():
+    original = profiles()
+    snapshot = deepcopy(original)
+    auto, best, manual = apply(original)
+    assert original == snapshot
+    assert apply([auto, best, manual]) == [auto, best, manual]
+    assert auto['observatory'] == {
+        'subjectSelector': original[0]['burstObservatory']['subjectSelector'],
+        'probeURL': 'https://sub.arccnet.space:18443/generate_204',
+        'probeInterval': '12s', 'enableConcurrency': True}
+    assert 'burstObservatory' not in auto
+    assert best['burstObservatory'] == original[1]['burstObservatory']
+    assert manual == original[2]
+
+
+def test_do_not_replace_custom_probes_or_strategies():
+    for field, value in [('selector', ['another']), ('strategy', {'type': 'leastLoad'}),
+                         ('fallbackTag', 'another')]:
+        auto = profiles()[0]
+        auto['routing']['balancers'][0][field] = value
+        assert apply([auto])[0]['burstObservatory'] == auto['burstObservatory']
+    for field, value in [('destination', 'https://other.invalid'), ('connectivity', 'nonempty'),
+                         ('interval', '30s'), ('timeout', '7s'), ('sampling', 3), ('httpMethod', 'HEAD')]:
+        auto = profiles()[0]
+        auto['burstObservatory']['pingConfig'][field] = value
+        assert apply([auto])[0]['burstObservatory'] == auto['burstObservatory']
+    auto = profiles()[0]
+    auto['observatory'] = {'subjectSelector': ['custom']}
+    assert apply([auto])[0]['observatory'] == auto['observatory']

@@ -33,6 +33,8 @@ def select_routes(profiles, flat=False):
     by_tag = {o["tag"]: o for o in auto["outbounds"]}
     routes = {}
     tags = list(groups["auto-cdn-ping"])
+    if "original-cdn-pool" in groups:
+        tags.extend(groups["original-cdn-pool"])
     if "reserve-small-ping" in groups:
         # Also measure the emergency path independently of current observations.
         tags.extend(groups["reserve-small-ping"])
@@ -49,6 +51,8 @@ def select_routes(profiles, flat=False):
                 or target["port"] != 443 or (stream["network"], stream["security"]) != expected):
             raise ValueError("unexpected transport")
         label = "nl" if primary else "cdn-" + str(int(stream["xhttpSettings"]["extra"]["scMaxEachPostBytes"]))
+        if label == "cdn-32768" and stream["xhttpSettings"].get("path") == "/api-lt-flush-32768/":
+            label = "cdn-32768-stream"
         if label in routes:
             raise ValueError("ambiguous path")
         if flat:

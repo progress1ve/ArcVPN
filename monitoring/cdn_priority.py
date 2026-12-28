@@ -1,6 +1,8 @@
 """Keep the small-upload CDN path available after the preferred pair fails."""
 from copy import deepcopy
 
+from monitoring.cdn_connections import HTTPS_PROBE_URL
+
 
 _STAGE = 'reserve-small-stage'
 _INBOUND = 'reserve-small-in'
@@ -12,6 +14,32 @@ def _size(outbound):
     stream = outbound.get('streamSettings', {})
     if outbound.get('protocol') == 'vless' and stream.get('network') == 'xhttp':
         return stream.get('xhttpSettings', {}).get('extra', {}).get('scMaxEachPostBytes')
+
+
+def _refresh_auto_health(profile):
+    """Use the last completed probe on each path for the all-leastPing NL Auto."""
+    groups = profile['routing']['balancers']
+    primary = next((b for b in groups if b.get('tag') == 'lt-first'), {})
+    if ('Автовыбор' not in profile.get('remarks', '') or 'observatory' in profile
+            or primary.get('selector') != ['nl-primary']
+            or primary.get('fallbackTag') != 'auto-cdn-stage'
+            or len(groups) != 3
+            or any(b.get('strategy', {}).get('type') != 'leastPing' for b in groups)):
+        return
+
+    burst = profile['burstObservatory']
+    ping = burst.get('pingConfig', {})
+    subjects = burst['subjectSelector']
+    if (len(subjects) != 4 or 'nl-primary' not in subjects
+            or ping.get('destination') != HTTPS_PROBE_URL or ping.get('httpMethod') != 'GET'
+            or ping.get('timeout') != '5s' or ping.get('interval') != '20s'
+            or ping.get('sampling') != 2 or ping.get('connectivity')):
+        return
+
+    # Concurrent probes avoid waiting for all other paths between checks of NL.
+    del profile['burstObservatory']
+    profile['observatory'] = {'subjectSelector': subjects, 'probeURL': HTTPS_PROBE_URL,
+                              'probeInterval': '12s', 'enableConcurrency': True}
 
 
 def _prioritize(profile):
@@ -49,6 +77,8 @@ def _prioritize(profile):
     # Keep observing 4096. Without measurements retain the existing pinned edge.
     routing['balancers'].append({'tag': _RESERVE, 'selector': [by_size[4096]],
                                  'strategy': {'type': 'leastPing'}, 'fallbackTag': 'cdn-safe'})
+    if parent['tag'] == 'auto-cdn-ping':
+        _refresh_auto_health(result)
     return result
 
 

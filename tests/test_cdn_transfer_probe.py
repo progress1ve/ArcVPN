@@ -121,3 +121,17 @@ class TestTransfer(unittest.TestCase):
         self.assertEqual(verdict(ok(), {}, ok()), "inconclusive_client")
         self.assertEqual(verdict(ok(), ok(), ok()), "complete")
         self.assertFalse(parse_result("control", 0, "200|.1|.2|0|")["ok"])
+
+
+def test_distinguish_stream_and_legacy_32768():
+    from copy import deepcopy
+    p = sample()[0]
+    p["routing"]["balancers"][1]["selector"] = ["stream"]
+    p["routing"]["balancers"].append({"tag": "original-cdn-pool", "selector": ["auto-cdn-1"]})
+    old = p["outbounds"][1]
+    old["streamSettings"]["xhttpSettings"]["extra"]["scMaxEachPostBytes"] = 32768
+    new = deepcopy(old)
+    new["tag"] = "stream"
+    new["streamSettings"]["xhttpSettings"]["path"] = "/api-lt-flush-32768/"
+    p["outbounds"].append(new)
+    assert set(select_routes([p])) == {"nl", "cdn-32768", "cdn-32768-stream"}
