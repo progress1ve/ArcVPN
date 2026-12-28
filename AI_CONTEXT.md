@@ -2210,3 +2210,7 @@ The React admin uses the effective permissions from /api/admin/access. The API i
 Use a distinct dashboard glyph on the shared circular gradient for the ArcVPN admin browser tab. Keep the Arc mark for customers and partners.
 
 The landing handset is a separate baked image. Refresh its shortcut art from the cabinet via scripts/render_handset_cards.py before building when gift/support artwork changes. Use --check to detect a stale texture.
+
+2026-12-28 · Full JSON subscriptions with matching LTE access include the new CDN · Поток 32768 route. Existing URLs, quota rules, manual routes, NL-first Auto and observed small reserve remain. Owner approved concurrent 12 s checks on eligible NL Auto, accepting earlier LTE use. CDN relay is separate from remnanode. Preserve its nginx location while cached client profiles exist. See scripts/ops/cdnflush/README.md.
+
+Owner approved and confirmed working mobile service after enabling stream priority. Retain NL first in Auto. Stream 32768 is first among CDN choices in Auto and Best, followed by the original pair and reserve.
