@@ -1,4 +1,4 @@
-"""Manual Finland and optional direct balancing for the authorized owner identity."""
+"""Manual Finland and optional direct balancing for explicitly enrolled keys."""
 import copy
 import json
 import re
@@ -18,16 +18,33 @@ FI_TAG = "fi-primary"
 
 
 def load(telegram_id, client_uuid, *, sync=False):
-    if telegram_id != OWNER or not client_uuid:
+    if type(telegram_id) is not int or telegram_id <= 0 or not client_uuid:
         return None
     try:
+        identity = str(client_uuid)
+        if telegram_id != OWNER:
+            path = STATE.with_name("fi-turtle-pilot.json")
+            pilot = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(pilot, dict) or not isinstance(pilot.get("members"), dict):
+                return None
+            if pilot["members"].get(str(telegram_id)) != identity:
+                return None
         state = json.loads(STATE.read_text(encoding="utf-8"))
         if not isinstance(state, dict) or state.get("authorized") is not True:
             return None
-        if state.get("client_uuid") != str(client_uuid) or not UUID(str(client_uuid)).int:
+        if not UUID(identity).int or not UUID(str(state["squad_uuid"])).int:
             return None
-        if not UUID(str(state["squad_uuid"])).int:
-            return None
+        if telegram_id == OWNER:
+            if state.get("client_uuid") != identity:
+                return None
+        else:
+            if UUID(identity) == UUID(str(state["client_uuid"])):
+                return None
+            # Stage squad membership before publishing. Never inherit owner UI flags.
+            state = dict(client_uuid=identity, squad_uuid=state["squad_uuid"],
+                         public_key=state.get("public_key"), short_id=state.get("short_id"),
+                         enabled=pilot.get("enabled") is True,
+                         balance_direct=pilot.get("balance_direct") is True)
         if sync:
             return state
         if (state.get("enabled") is True

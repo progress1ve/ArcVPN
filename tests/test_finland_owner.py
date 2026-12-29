@@ -118,7 +118,53 @@ def test_unknown_topology_or_different_identity_stays_untouched(trial):
     assert fi.apply(src, dict(trial, balance_direct=True)) == fi.apply(src, trial)
 
 
-def test_timer_keeps_only_owner_authorized(monkeypatch, trial, tmp_path):
+def test_pilot_membership_and_independent_rollback(trial):
+    a, b = str(uuid4()), str(uuid4())
+    owner = dict(trial, balance_direct=True, hide_manual_stream=True)
+    fi.STATE.write_text(json.dumps(owner))
+    path = fi.STATE.with_name("fi-turtle-pilot.json")
+    pilot = dict(members={"101": a, "102": b}, enabled=False, balance_direct=False)
+    path.write_text(json.dumps(pilot))
+    assert fi.load(101, a) is None
+    assert fi.load(101, a, sync=True)["squad_uuid"] == trial["squad_uuid"]
+    for who, identity in [(101, b), (102, a), (103, a), (fi.OWNER, a), ("101", a)]:
+        assert fi.load(who, identity) is fi.load(who, identity, sync=True) is None
+    pilot["enabled"] = True
+    path.write_text(json.dumps(pilot))
+    src = _catalog(dict(trial, client_uuid=a))
+    manual = fi.apply(src, fi.load(101, a))
+    assert len(manual) == len(src) + 1 and manual[1]["remarks"] == fi.NAME
+    assert manual[2:] == src[1:]
+    link = f"vless://{a}@{fi.NL}:443?type=tcp&security=reality#{quote(fi.PUBLIC_NAME)}"
+    assert len(fi.apply_links([link], fi.load(101, a))) == 2
+    assert fi.apply_links([link], fi.load(102, b)) == [link]
+    pilot["balance_direct"] = True
+    path.write_text(json.dumps(pilot))
+    balanced = fi.apply(src, fi.load(101, a))
+    assert {p["remarks"] for p, q in zip(balanced, manual) if p != q} == fi.NUMBERED | {fi.AUTO}
+    assert balanced[-1]["remarks"] == fi.STREAM_NAME
+    del pilot["members"]["101"]
+    path.write_text(json.dumps(pilot))
+    assert fi.load(101, a) is fi.load(101, a, sync=True) is None
+    assert fi.load(102, b)["client_uuid"] == b
+    assert fi.load(fi.OWNER, trial["client_uuid"]) == owner
+
+
+def test_pilot_rejects_bad_state_and_owner_key(trial):
+    path = fi.STATE.with_name("fi-turtle-pilot.json")
+    identity = trial["client_uuid"]
+    for raw in ["{", "null", "[]", '{"members":[]}', json.dumps(
+            dict(enabled=True, members={"101": identity}))]:
+        path.write_text(raw)
+        assert fi.load(101, identity) is fi.load(101, identity, sync=True) is None
+        assert fi.load(fi.OWNER, identity) == trial
+    a = str(uuid4())
+    path.write_text(json.dumps(dict(enabled=True, members={"101": a})))
+    fi.STATE.write_text(json.dumps(dict(trial, authorized=False)))
+    assert fi.load(101, a) is fi.load(101, a, sync=True) is None
+
+
+def test_timer_keeps_only_authorized_pairs(monkeypatch, trial, tmp_path):
     for suffix in ("PANEL_URL", "API_TOKEN", "SQUAD_UUID"):
         monkeypatch.setenv("REMNAWAVE_" + suffix, "fixture")
     monkeypatch.delenv("REMNAWAVE_SQUAD_INBOUND_UUIDS", raising=False)
@@ -133,5 +179,13 @@ def test_timer_keeps_only_owner_authorized(monkeypatch, trial, tmp_path):
     monkeypatch.setattr("monitoring.royale_owner.load", lambda _: None)
     for who, expected in [(fi.OWNER, ["fixture", trial["squad_uuid"]]), (101, ["fixture"])]:
         key["telegram_id"] = who
+        assert asyncio.run(sync.synchronize(True, tmp_path))["verified"] == 1
+        assert panel._request.await_args.kwargs["json"]["activeInternalSquads"] == expected
+    key["client_uuid"] = str(uuid4())
+    panel.get_user.return_value["vlessUuid"] = key["client_uuid"]
+    path = fi.STATE.with_name("fi-turtle-pilot.json")
+    for members, expected in [({"101": key["client_uuid"]}, ["fixture", trial["squad_uuid"]]),
+                              ({}, ["fixture"])]:
+        path.write_text(json.dumps(dict(members=members, enabled=False)))
         assert asyncio.run(sync.synchronize(True, tmp_path))["verified"] == 1
         assert panel._request.await_args.kwargs["json"]["activeInternalSquads"] == expected
