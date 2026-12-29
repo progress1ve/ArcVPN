@@ -2,7 +2,7 @@
 
 ## 2026-12-29 Finland closed pilot
 
-The current Finland pilot uses fi-turtle at fi.arccnet.space for both address and SNI, direct Reality TCP 443, multiplier 1. The owner and three enrolled keys have manual Finland and least-ping selection with NL in Auto and direct pools 2, 5 and 8. CDN fallback, YouTube and LTE are unchanged. Earlier Finland bridge and origin notes describe retired deployments. See .codex/stages/current.md for the approved paths and rollback.
+The current Finland pilot uses fi-turtle at fi.arccnet.space for both address and SNI, direct Reality TCP 443, multiplier 1. The owner and six enrolled keys have manual Finland and least-ping selection with NL in Auto and direct pools 2, 5 and 8. CDN fallback, YouTube and LTE are unchanged. Earlier Finland bridge and origin notes describe retired deployments. See .codex/stages/current.md for the approved paths and rollback.
 
 ## 2026-12-20 CDN subscription route
 
