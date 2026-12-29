@@ -2,13 +2,13 @@ version = 1
 
 [[servers]]
 alias = "fi-turtle"
-role = "owner-only-vpn-trial"
+role = "private-vpn-pilot"
 location = "Finland/Helsinki"
 host = "217.60.134.95"
 public_domain = "fi.arccnet.space"
 ssh_user = "root"
 credential_alias = "fi-turtle"
-status = "2026-12-28 verified after reboot and sync. Manual owner only. Public membership, balancing and LTE not approved. Agent TCP22600 restricted to pl-control. No public UDP."
+status = "2026-12-29 private pilot for owner and three enrolled keys. Direct Reality TCP443, manual and four direct pools with NL. No general rollout or LTE change. Agent TCP22600 restricted to pl-control. No public UDP."
 
 [[servers]]
 alias = "se-hostup"

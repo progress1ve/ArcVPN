@@ -1,5 +1,9 @@
 # ArcVPN node and CDN topology
 
+## 2026-12-29 Finland closed pilot
+
+The current Finland pilot uses fi-turtle at fi.arccnet.space for both address and SNI, direct Reality TCP 443, multiplier 1. The owner and three enrolled keys have manual Finland and least-ping selection with NL in Auto and direct pools 2, 5 and 8. CDN fallback, YouTube and LTE are unchanged. Earlier Finland bridge and origin notes describe retired deployments. See .codex/stages/current.md for the approved paths and rollback.
+
 ## 2026-12-20 CDN subscription route
 
 The Yandex Cloud console shows cdn-de.arccnet.space active with a single primary origin 89.248.65.242 in ee-origin, HTTP with Host origin.arccnet.space. A synthetic request to the subscription path confirmed query and header forwarding from the client network. Direct checks from pl-control reached the origin but timed out before TLS at the public edge over both IP families. No CDN settings were changed. The customer cabinet and bot publish one direct sub.arccnet.space link. Previously issued links continue to resolve through their existing routes. Older origin snapshots below are historical.
