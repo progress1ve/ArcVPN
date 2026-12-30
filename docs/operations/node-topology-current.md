@@ -1,5 +1,9 @@
 # ArcVPN node and CDN topology
 
+## 2026-12-30 Streaming reserves
+
+The NL origin serves /api-lt-flush-4096/ and /api-lt-flush-24000/ alongside /api-lt-flush-32768/. The same local relay handles GET for all three. Every path has a separate upstream backup to its matching original inbound. Edge addresses, Host and SNI, weights and direct routes are unchanged. Auto and Best still prefer streaming 32768 on CDN. Paths 2, 5 and 8 use the new reserves. Paths 3 and 4 use streaming 24000. Paths 6 and 7 keep the original transports. See [operations and rollback](../../scripts/ops/cdnflush/README.md) and [test results](../research/arcvpn-cdn-fi-20261230.md).
+
 ## 2026-12-30 Finland production release
 
 Verified primary keys use fi-turtle at fi.arccnet.space for address and SNI, direct Reality TCP 443, multiplier 1. Manual Finland is available alongside NL. Auto with LTE and direct pools 2, 5 and 8 use both exits by latency. JSON profiles route Gemini to FI and YouTube to NL on direct paths. Mixed profiles retain their CDN fallback, including the original weights and loopback rules. CDN-only profiles are unchanged. Single share links cannot carry these domain rules. Earlier Finland bridge and origin notes describe retired deployments. See .codex/stages/current.md for verification and rollback.
