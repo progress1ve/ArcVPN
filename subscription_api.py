@@ -6202,7 +6202,7 @@ def api_admin_lte_availability():
     if not _admin_authorized("nodes.diagnose"):
         return _api_error("admin_forbidden", 403)
     from monitoring.cdn_origin import LITHUANIA, ROYALE, active_origin, origin_host
-    from monitoring.lte_operator_worker import MONITORED_TARGET
+    from monitoring.lte_operator_worker import monitored_target
     host = _clean_text(request.args.get("host", active_origin()), 255).strip().lower()
     if not host or not re.fullmatch(r"[a-z0-9.:-]+", host):
         return _api_error("invalid_lte_host", 400)
@@ -6219,7 +6219,7 @@ def api_admin_lte_availability():
                 WHERE node_host=? AND target_path=? AND provider='latencylab' AND test_kind='client_tunnel'
                       AND checked_at >= datetime('now','-30 days')
                 ORDER BY batch_id DESC, checked_at DESC, operator, target_path LIMIT 1000
-            """, (host, MONITORED_TARGET)).fetchall()
+            """, (host, monitored_target())).fetchall()
         return _api_no_store(jsonify({"ok": True, "host": host,
             "operators": ["t2", "t_mobile", "megafon", "beeline", "mts"],
             "results": [dict(row) for row in rows]}))

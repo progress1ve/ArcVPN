@@ -1,0 +1,45 @@
+# Inside http {}, outside server {}.
+upstream arcflush_stream_4096 {
+    server 127.0.0.1:19368 max_fails=1 fail_timeout=3s;
+    server 127.0.0.1:10012 backup;
+}
+map $request_method $arcflush_backend_4096 {
+    GET arcflush_stream_4096;
+    default 127.0.0.1:10012;
+}
+upstream arcflush_stream_24000 {
+    server 127.0.0.1:19368 max_fails=1 fail_timeout=3s;
+    server 127.0.0.1:10013 backup;
+}
+map $request_method $arcflush_backend_24000 {
+    GET arcflush_stream_24000;
+    default 127.0.0.1:10013;
+}
+
+# Inside the existing origin server {}.
+ location ^~ /api-lt-flush-4096/ {
+        proxy_buffer_size 1536; postpone_output 0;
+        rewrite ^/api-lt-flush-4096/(.*)$ /api-lt-test-4096/$1 break;
+        proxy_next_upstream error http_503;
+        proxy_next_upstream_tries 2;
+        proxy_connect_timeout 2s;
+        proxy_pass http://$arcflush_backend_4096;
+        proxy_http_version 1.1; proxy_set_header Host cdn-de.arccnet.space;
+        proxy_set_header Connection ""; proxy_buffering off; proxy_request_buffering off;
+        proxy_cache off; proxy_read_timeout 3600s; proxy_send_timeout 3600s;
+        client_max_body_size 0; add_header Cache-Control "no-store, no-transform" always;
+        access_log off;
+ }
+ location ^~ /api-lt-flush-24000/ {
+        proxy_buffer_size 1536; postpone_output 0;
+        rewrite ^/api-lt-flush-24000/(.*)$ /api-lt-test-24000/$1 break;
+        proxy_next_upstream error http_503;
+        proxy_next_upstream_tries 2;
+        proxy_connect_timeout 2s;
+        proxy_pass http://$arcflush_backend_24000;
+        proxy_http_version 1.1; proxy_set_header Host cdn-de.arccnet.space;
+        proxy_set_header Connection ""; proxy_buffering off; proxy_request_buffering off;
+        proxy_cache off; proxy_read_timeout 3600s; proxy_send_timeout 3600s;
+        client_max_body_size 0; add_header Cache-Control "no-store, no-transform" always;
+        access_log off;
+ }

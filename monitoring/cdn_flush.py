@@ -7,6 +7,51 @@ PREFERRED = ENABLED.with_name("cdn-flush.preferred")
 NAME = "🇪🇺 CDN · Поток 32768"
 PATH = "/api-lt-flush-32768/"
 TAG = "stream-cdn-32768"
+HOST = "cdn-de.arccnet.space"
+ROUTES = {
+    (4096, HOST): "4096",
+    (24000, "188.72.112.1"): "24000-edge1",
+    (24000, "188.72.112.2"): "24000-edge2",
+}
+
+
+def enabled_routes():
+    if not ENABLED.is_file():
+        return set()
+    return {key for key, name in ROUTES.items()
+            if ENABLED.with_name(f"cdn-flush-{name}.enabled").is_file()}
+
+
+def stream_path(size):
+    return f"/api-lt-flush-{size}/"
+
+
+def upgrade_reserves(profiles, routes):
+    """Keep the original edges, tags, weights, XHTTP settings and credentials."""
+    if not routes:
+        return profiles
+    result = profiles
+    for i, p in enumerate(profiles):
+        for j, out in enumerate(p.get("outbounds", [])):
+            stream = out.get("streamSettings", {})
+            x = stream.get("xhttpSettings", {})
+            size = x.get("extra", {}).get("scMaxEachPostBytes")
+            peers = out.get("settings", {}).get("vnext", [])
+            if (size not in (4096, 24000) or len(peers) != 1 or peers[0].get("port") != 443
+                    or (size, peers[0].get("address")) not in routes
+                    or out.get("protocol") != "vless" or stream.get("network") != "xhttp"
+                    or stream.get("security") != "tls" or stream.get("tlsSettings", {}).get("serverName") != HOST
+                    or x.get("mode") != "packet-up" or x.get("host") != HOST
+                    or x.get("path") != f"/api-lt-test-{size}"):
+                continue
+            if result is profiles:
+                result = list(profiles)
+            if result[i] is p:
+                result[i] = dict(p, outbounds=list(p["outbounds"]))
+            replacement = deepcopy(out)
+            replacement["streamSettings"]["xhttpSettings"]["path"] = stream_path(size)
+            result[i]["outbounds"][j] = replacement
+    return result
 
 
 def _matches(out):
@@ -59,6 +104,7 @@ def _with_stream(profile, ordered):
 
 
 def apply(profiles):
+    profiles = upgrade_reserves(profiles, enabled_routes())
     if not ENABLED.is_file() or any(p.get("remarks") == NAME for p in profiles):
         return profiles
     ordered = PREFERRED.is_file()

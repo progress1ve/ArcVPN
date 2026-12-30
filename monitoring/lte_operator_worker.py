@@ -18,7 +18,12 @@ from monitoring.lte_operator_alerts import Attempt, record_batch
 LOG = logging.getLogger(__name__)
 KEY_FILE = Path("/etc/arcvpn/latencylab.key")
 LOCK_FILE = Path("/run/lock/arcvpn-lte-monitor.lock")
-MONITORED_TARGET = f"/api-lt-test-24000@{LTE_SAFE_EDGE}"
+
+
+def monitored_target():
+    from monitoring.cdn_flush import enabled_routes, stream_path
+    path = stream_path(24000) if (24000, LTE_SAFE_EDGE) in enabled_routes() else "/api-lt-test-24000"
+    return f"{path}@{LTE_SAFE_EDGE}"
 
 def variant_links(profiles):
     """Serialize distinct CDN outbounds from the effective customer renderer."""
@@ -60,9 +65,10 @@ async def owner_links() -> dict[str, str]:
     import subscription_api as api
     profiles = await asyncio.to_thread(api._effective_customer_profiles)
     links = variant_links(profiles)
-    if MONITORED_TARGET not in links:
+    target = monitored_target()
+    if target not in links:
         raise RuntimeError("managed_links_unavailable")
-    return {MONITORED_TARGET: links[MONITORED_TARGET]}
+    return {target: links[target]}
 
 
 def rows_by_operator(result: dict) -> dict[str, dict]:
