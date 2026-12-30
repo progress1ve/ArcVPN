@@ -2,13 +2,13 @@ version = 1
 
 [[servers]]
 alias = "fi-turtle"
-role = "private-vpn-pilot"
+role = "production-vpn-exit"
 location = "Finland/Helsinki"
 host = "217.60.134.95"
 public_domain = "fi.arccnet.space"
 ssh_user = "root"
 credential_alias = "fi-turtle"
-status = "2026-12-29 private pilot for owner and six enrolled keys. Direct Reality TCP443, manual and four direct pools with NL. No general rollout or LTE change. Agent TCP22600 restricted to pl-control. No public UDP."
+status = "2026-12-30 released for verified primary keys. Reality TCP443, manual and four direct pools with NL. JSON Gemini via FI, YouTube via NL, existing CDN unchanged. Agent TCP22600 restricted to pl-control. No public UDP."
 
 [[servers]]
 alias = "se-hostup"

@@ -1,8 +1,8 @@
 # ArcVPN node and CDN topology
 
-## 2026-12-29 Finland closed pilot
+## 2026-12-30 Finland production release
 
-The current Finland pilot uses fi-turtle at fi.arccnet.space for both address and SNI, direct Reality TCP 443, multiplier 1. The owner and six enrolled keys have manual Finland and least-ping selection with NL in Auto and direct pools 2, 5 and 8. CDN fallback, YouTube and LTE are unchanged. Earlier Finland bridge and origin notes describe retired deployments. See .codex/stages/current.md for the approved paths and rollback.
+Verified primary keys use fi-turtle at fi.arccnet.space for address and SNI, direct Reality TCP 443, multiplier 1. Manual Finland is available alongside NL. Auto with LTE and direct pools 2, 5 and 8 use both exits by latency. JSON profiles route Gemini to FI and YouTube to NL on direct paths. Mixed profiles retain their CDN fallback, including the original weights and loopback rules. CDN-only profiles are unchanged. Single share links cannot carry these domain rules. Earlier Finland bridge and origin notes describe retired deployments. See .codex/stages/current.md for verification and rollback.
 
 ## 2026-12-20 CDN subscription route
 
