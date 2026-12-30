@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT))
 
 from bot.services.panels.remnawave import RemnawaveClient
 from monitoring.lithuania_canary import load as load_lt_canary
+from monitoring import finland_owner as fi
 
 
 def load_env(path: Path) -> None:
@@ -117,6 +118,9 @@ async def synchronize(apply: bool, db_path: Path) -> dict:
                     "error": str(exc),
                 })
 
+        release_fi = apply and fi.release().get("authorize_all") is True
+        confirmed_fi = {}
+        fi_group = None
         for key in active_keys(db_path):
             result["selected"] += 1
             username = client._username(key["panel_email"])
@@ -145,8 +149,7 @@ async def synchronize(apply: bool, db_path: Path) -> dict:
                 royale = load_royale_owner(key['telegram_id'])
                 if royale and royale.get('client_uuid') == str(key['client_uuid']):
                     payload['activeInternalSquads'].append(royale['squad_uuid'])
-                from monitoring.finland_owner import load as load_finland_owner
-                finland = load_finland_owner(key["telegram_id"], key["client_uuid"], sync=True)
+                finland = fi.load(key["telegram_id"], key["client_uuid"], sync=True)
                 if finland and finland["squad_uuid"] not in payload["activeInternalSquads"]:
                     payload["activeInternalSquads"].append(finland["squad_uuid"])
                 if apply:
@@ -165,9 +168,20 @@ async def synchronize(apply: bool, db_path: Path) -> dict:
                         iso_expiry(verified["expireAt"]) != payload["expireAt"]
                     ):
                         raise RuntimeError("Subscription expiry or status verification failed")
+                    if release_fi and finland:
+                        groups = {g.get("uuid") if isinstance(g, dict) else g
+                                  for g in verified.get("activeInternalSquads") or []}
+                        if (not set(payload["activeInternalSquads"]).issubset(groups)
+                                or str(verified.get("telegramId")) != str(key["telegram_id"])
+                                or fi_group not in (None, finland["squad_uuid"])):
+                            raise RuntimeError("Finland membership verification failed")
+                        fi_group = finland["squad_uuid"]
+                        confirmed_fi[payload["vlessUuid"]] = payload["telegramId"]
                     result["verified"] += 1
             except Exception as exc:  # continue so one legacy record cannot block all users
                 result["errors"].append({"key_id": key["id"], "error": str(exc)})
+        if release_fi and fi_group and not result["errors"]:
+            fi.publish_verified(fi_group, confirmed_fi)
     finally:
         await client.close()
     return result

@@ -189,3 +189,68 @@ def test_timer_keeps_only_authorized_pairs(monkeypatch, trial, tmp_path):
         path.write_text(json.dumps(dict(members=members, enabled=False)))
         assert asyncio.run(sync.synchronize(True, tmp_path))["verified"] == 1
         assert panel._request.await_args.kwargs["json"]["activeInternalSquads"] == expected
+
+    switch = fi.STATE.with_name("fi-turtle-release.json")
+    switch.write_text(json.dumps(dict(authorize_all=True, enabled=False)))
+    assert asyncio.run(sync.synchronize(True, tmp_path))["errors"]
+    assert fi.load(101, key["client_uuid"]) is None
+    panel.get_user.return_value.update(telegramId=101, activeInternalSquads=[
+        {"uuid": "fixture"}, {"uuid": trial["squad_uuid"]}])
+    assert not asyncio.run(sync.synchronize(True, tmp_path))["errors"]
+    assert fi.load(101, key["client_uuid"]) is None
+    switch.write_text(json.dumps(dict(authorize_all=True, enabled=True)))
+    assert fi.load(101, key["client_uuid"])["service_routes"]
+    assert fi.load(102, key["client_uuid"]) is None
+    assert fi.load(101, str(uuid4())) is None
+    assert fi.load(101, trial["client_uuid"]) is None
+    assert fi.load(fi.OWNER, trial["client_uuid"]) is None
+    switch.unlink()
+    assert fi.load(101, key["client_uuid"]) is None
+
+
+def test_split_routes_and_cdn_reentry(trial):
+    from monitoring.service_routes import GEMINI, YOUTUBE
+    src = _catalog(trial)
+    youtube = dict(type="field", domain=["domain:youtube.com"], outboundTag="proxy")
+    src[0]["routing"] = {"rules": [youtube]}
+    for p in src[:5]:
+        p["outbounds"][0]["streamSettings"]["realitySettings"]["serverName"] = fi.NL
+    src[1]["routing"]["rules"] = [dict(inboundTag=["auto-cdn-reserve"], balancerTag="cdn"), youtube]
+    for p in src[2:5]:
+        p["routing"]["rules"] = [
+            dict(inboundTag=["cdn-stage"], balancerTag="cdn"),
+            dict(inboundTag=["weighted-preferred-0"], balancerTag="weighted-preferred-0"),
+            dict(youtube, balancerTag="balancer_main")]
+    for p in src[5:8]:
+        p["outbounds"][0] = copy.deepcopy(p["outbounds"][0])
+        p["outbounds"][0]["settings"]["vnext"][0]["address"] = "cdn.invalid"
+        p["routing"]["rules"] = [youtube]
+    before = copy.deepcopy(src)
+    enabled = dict(trial, service_routes=True, balance_direct=True)
+    result = fi.apply(src, enabled)
+    assert src == before and fi.apply(result, enabled) == result
+    assert result[6:] == before[5:]
+    for profile in result[:2]:
+        by_tag = {o["tag"]: o["settings"]["vnext"][0]["address"] for o in profile["outbounds"]}
+        a, b = profile["routing"]["rules"]
+        assert by_tag[a["outboundTag"]] == fi.DOMAIN and a["domain"] == list(GEMINI)
+        assert by_tag[b["outboundTag"]] == fi.NL and b["domain"] == list(YOUTUBE)
+    for i, p in enumerate(result[2:6]):
+        rules = p["routing"]["rules"]
+        assert rules[0] == before[i+1]["routing"]["rules"][0]
+        assert [r["balancerTag"] for r in rules[1:3]] == ["gemini-fi", "youtube-nl"]
+        groups = p["routing"]["balancers"]
+        assert [g["selector"] for g in groups[-2:]] == [[fi.FI_TAG], [groups[0]["selector"][0]]]
+        assert all(g["fallbackTag"] == groups[0]["fallbackTag"] for g in groups[-2:])
+        if i:
+            assert all(r["inboundTag"] == ["weighted-preferred-0"] for r in rules[1:3])
+            assert rules[-1]["balancerTag"] == "balancer_main"
+            assert rules[-1]["domain"] == [*GEMINI, *YOUTUBE]
+    assert not set(GEMINI + YOUTUBE).intersection({"domain:google.com", "domain:googleapis.com"})
+    assert "domain:youtubei.googleapis.com" in YOUTUBE
+    assert "domain:generativelanguage.googleapis.com" in GEMINI
+    no_lte = dict(src[0], remarks=fi.AUTO)
+    auto = fi.apply([no_lte, src[0]], enabled)[0]
+    assert auto["routing"]["rules"][0]["outboundTag"] == "service-fi"
+    assert "balancers" not in auto["routing"]
+    assert auto["outbounds"][0] == no_lte["outbounds"][0]

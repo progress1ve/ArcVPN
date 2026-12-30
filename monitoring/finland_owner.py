@@ -1,7 +1,9 @@
-"""Manual Finland and optional direct balancing for explicitly enrolled keys."""
+"""Finland delivery for the pilot and panel-verified primary subscriptions."""
 import copy
 import json
+import os
 import re
+import tempfile
 from pathlib import Path
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
 from uuid import UUID
@@ -17,34 +19,68 @@ NUMBERED = {f"🇪🇺 Обход глушилок #{n}" for n in (2, 5, 8)}
 FI_TAG = "fi-primary"
 
 
+def _read(name):
+    try:
+        value = json.loads(STATE.with_name(name).read_text(encoding="utf-8"))
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def release():
+    return _read("fi-turtle-release.json")
+
+
+def publish_verified(squad, identities):
+    """Only the sync worker writes this private snapshot, after panel readback."""
+    path = STATE.with_name("fi-turtle-ready.json")
+    data = {"squad": squad, "verified": identities}
+    if _read(path.name) == data:
+        return
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as f:
+        try:
+            json.dump(data, f)
+            f.close()
+            os.replace(f.name, path)
+        finally:
+            Path(f.name).unlink(missing_ok=True)
+
+
 def load(telegram_id, client_uuid, *, sync=False):
     if type(telegram_id) is not int or telegram_id <= 0 or not client_uuid:
         return None
     try:
         identity = str(client_uuid)
-        if telegram_id != OWNER:
-            path = STATE.with_name("fi-turtle-pilot.json")
-            pilot = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(pilot, dict) or not isinstance(pilot.get("members"), dict):
-                return None
-            if pilot["members"].get(str(telegram_id)) != identity:
-                return None
         state = json.loads(STATE.read_text(encoding="utf-8"))
         if not isinstance(state, dict) or state.get("authorized") is not True:
             return None
         if not UUID(identity).int or not UUID(str(state["squad_uuid"])).int:
             return None
-        if telegram_id == OWNER:
-            if state.get("client_uuid") != identity:
-                return None
+        rollout = release()
+        authorized = rollout.get("authorize_all") is True
+        public = False
+        if authorized and not sync and rollout.get("enabled") is True:
+            snapshot = _read("fi-turtle-ready.json")
+            verified = snapshot.get("verified")
+            public = (snapshot.get("squad") == state["squad_uuid"]
+                      and isinstance(verified, dict) and verified.get(identity) == telegram_id)
+        if telegram_id == OWNER and state.get("client_uuid") == identity:
+            if public:
+                state.update(service_routes=True, balance_direct=True)
         else:
             if UUID(identity) == UUID(str(state["client_uuid"])):
                 return None
-            # Stage squad membership before publishing. Never inherit owner UI flags.
+            pilot = _read("fi-turtle-pilot.json")
+            members = pilot.get("members")
+            enrolled = isinstance(members, dict) and members.get(str(telegram_id)) == identity
+            if not (public or (authorized and sync) or enrolled):
+                return None
+            # Never inherit the owner's hidden stream preference.
             state = dict(client_uuid=identity, squad_uuid=state["squad_uuid"],
                          public_key=state.get("public_key"), short_id=state.get("short_id"),
-                         enabled=pilot.get("enabled") is True,
-                         balance_direct=pilot.get("balance_direct") is True)
+                         enabled=public or pilot.get("enabled") is True,
+                         balance_direct=public or pilot.get("balance_direct") is True,
+                         service_routes=public)
         if sync:
             return state
         if (state.get("enabled") is True
@@ -120,6 +156,10 @@ def apply(profiles, state):
         result = profiles[:i+1] + [trial] + profiles[i+1:]
         if state.get("balance_direct") is True:
             result = [_balance(p, proxy) for p in result]
+        if state.get("service_routes") is True:
+            from monitoring.service_routes import route_services
+            nl = next(o for o in p["outbounds"] if o.get("tag") == "proxy")
+            result = [route_services(item, nl, proxy) for item in result]
         if state.get("hide_manual_stream") is True:
             result = [p for p in result if p.get("remarks") != STREAM_NAME]
         return result
