@@ -62,7 +62,7 @@ def test_trial_rating_is_sent_once_after_24_hours(monkeypatch):
     asyncio.run(_send_lifecycle_batch(bot))
 
     assert [item[0] for item in bot.sent] == [1001]
-    assert "работает уже день" in bot.sent[0][1]
+    assert "Как работает ArcVPN?" in bot.sent[0][1]
     assert bot.sent[0][3] is None
     assert bot.sent[0][4].endswith("arc-feedback-v5.png")
     buttons = [button.callback_data for row in bot.sent[0][2].inline_keyboard for button in row]
@@ -97,6 +97,7 @@ def test_connected_expired_trial_gets_one_offer_not_generic_winback(monkeypatch)
     assert offers[0][4].endswith("arc-winback-v4.png")
     assert "скидкой 20%" in offers[0][1]
     button = offers[0][2].inline_keyboard[0][0]
+    assert button.style == "primary"
     assert button.web_app and "offer=trial_winback" in button.web_app.url
     assert button.url is None
     assert conn.execute("SELECT sent_at FROM trial_winback_offers WHERE user_id=4").fetchone()[0]
@@ -113,13 +114,13 @@ def test_winback_caption_has_bold_entities_without_html_and_sends_once(monkeypat
     bot = _Bot()
     asyncio.run(_send_lifecycle_batch(bot))
     asyncio.run(_send_lifecycle_batch(bot))
-    sent = [item for item in bot.sent if 'сразу подарим' in item[1]]
+    sent = [item for item in bot.sent if 'За ответ добавим' in item[1]]
     assert len(sent) == 1 and sent[0][3] is None
     assert sent[0][4].endswith("arc-winback-v4.png")
     payload = lifecycle.WINBACK_MESSAGE.as_caption_kwargs()
     caption = payload['caption'].encode('utf-16-le')
     bold = [caption[2 * e.offset:2 * (e.offset + e.length)].decode('utf-16-le') for e in payload['caption_entities']]
-    assert bold == ['Ваша подписка закончилась', '3 дня ArcVPN']
+    assert bold == ['Подписка закончилась', '3 дня ArcVPN']
     assert payload['parse_mode'] is None and '<b>' not in payload['caption']
 
 
@@ -162,10 +163,10 @@ def test_tariff_keyboard_opens_custom_builder_before_back(monkeypatch):
         {"product_code": "family"},
     ], key_id=42)
     custom = markup.inline_keyboard[-3][0]
-    assert custom.text == "⚙️ Создать свой тариф"
+    assert custom.text == "Собрать свой тариф"
     assert custom.web_app.url == "https://arccnet.space/app?screen=custom-tariff"
     addons = markup.inline_keyboard[-2]
-    assert [button.text for button in addons] == ["➕ Докупить устройства", "📡 Докупить обход"]
+    assert [button.text for button in addons] == ["Добавить места", "Пополнить LTE"]
     assert "addon=devices" in addons[0].web_app.url
     assert "addon=traffic" in addons[1].web_app.url
     assert markup.inline_keyboard[-1][0].callback_data == "start"
@@ -186,10 +187,12 @@ def test_subscription_screen_renders_after_renewal_back(monkeypatch):
     asyncio.run(keys_handler.show_my_keys(123, object()))
 
     assert "Подписка ещё не оформлена" in rendered["text"]
-    assert rendered["markup"].inline_keyboard[0][0].web_app.url == "https://arccnet.space/app"
+    rows = rendered["markup"].inline_keyboard
+    assert rows[0][0].callback_data == "buy_key" and rows[0][0].style == "primary"
+    assert rows[1][0].web_app.url == "https://arccnet.space/app/"
 
 
-def test_active_subscription_screen_renders_link_after_renewal_back(monkeypatch):
+def test_active_subscription_screen_after_renewal_hides_private_link(monkeypatch):
     import database.requests as requests
     import bot.handlers.user.keys as keys_handler
 
@@ -205,19 +208,28 @@ def test_active_subscription_screen_renders_link_after_renewal_back(monkeypatch)
         "expires_at": "2027-07-08T12:00:00+00:00",
         "traffic_used": 0,
         "traffic_limit": 0,
+        "lte_used_bytes": 13 * 1024**3,
+        "lte_quota_gb": 45,
         "sub_id": "stable-test-id",
     })
-    monkeypatch.setattr(requests, "get_user_entitlements", lambda telegram_id: {"device_limit": 3})
-    monkeypatch.setattr(requests, "get_user_devices", lambda telegram_id: [])
+    monkeypatch.setattr("database.db_webapp.get_device_usage", lambda telegram_id: (1, 3))
+    monkeypatch.setattr("database.db_webapp.refresh_lte_cycle", lambda _: {
+        "lte_used_bytes": 13 * 1024**3, "lte_quota_gb": 45,
+    })
     monkeypatch.setattr(requests, "is_traffic_exhausted", lambda primary: False)
     monkeypatch.setattr(keys_handler, "safe_edit_or_send", capture)
     asyncio.run(keys_handler.show_my_keys(123, object()))
 
-    assert "stable-test-id" in rendered["text"]
-    assert any(
-        button.callback_data == "key_renew:185"
-        for row in rendered["markup"].inline_keyboard for button in row
-    )
+    text = rendered["text"]
+    assert "stable-test-id" not in text
+    assert "8 июля" in text and "1 из 3" in text
+    assert "32 из 45 ГБ" in text and "без ограничений" in text
+    buttons = [button for row in rendered["markup"].inline_keyboard for button in row]
+    assert [b.callback_data for b in buttons if b.style == "primary"] == ["key_renew:185"]
+    assert {"bot_connect", "bot_sections", "start"} <= {b.callback_data for b in buttons}
+    assert {b.web_app.url for b in buttons if b.web_app} == {
+        "https://arccnet.space/app/?screen=devices", "https://arccnet.space/app/?screen=addons",
+    }
 
 
 def test_blocked_user_is_suppressed_across_batches_and_network_error_retried(monkeypatch):

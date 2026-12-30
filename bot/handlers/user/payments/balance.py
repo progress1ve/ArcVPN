@@ -5,6 +5,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiogram.filters import Command, CommandObject
 from aiogram.fsm.context import FSMContext
 from bot.utils.text import escape_html, safe_edit_or_send
+from bot.utils.payment_flow_ui import order_summary, rubles
 from config import ADMIN_IDS
 from bot.handlers.user.payments.base import _format_price_compact, _is_cards_via_yookassa_direct
 
@@ -16,7 +17,7 @@ async def _show_balance_payment_screen(callback: CallbackQuery, state: FSMContex
     """
     Показать экран оплаты с учётом баланса по ТЗ.
     
-    Вызывается по кнопке «💎 Использовать баланс».
+    Вызывается по кнопке «Использовать баланс».
     
     Расчёт:
         balance_to_deduct = min(balance, price)
@@ -32,7 +33,7 @@ async def _show_balance_payment_screen(callback: CallbackQuery, state: FSMContex
     
     tariff = get_tariff_by_id(tariff_id)
     if not tariff:
-        await callback.answer('❌ Тариф не найден', show_alert=True)
+        await callback.answer('Тариф не найден', show_alert=True)
         return
     
     # Базовая цена тарифа
@@ -50,7 +51,7 @@ async def _show_balance_payment_screen(callback: CallbackQuery, state: FSMContex
     final_price_cents = max(0, tariff_price_cents - (discount_rub * 100))
     
     if tariff_price_cents <= 0 and final_price_cents <= 0:
-        await callback.answer('❌ Ошибка: цена тарифа не задана', show_alert=True)
+        await callback.answer('Тариф пока недоступен', show_alert=True)
         return
     
     balance_cents = get_user_balance(user_internal_id)
@@ -70,17 +71,17 @@ async def _show_balance_payment_screen(callback: CallbackQuery, state: FSMContex
     deduct_str = _format_price_compact(balance_to_deduct)
     remaining_str = _format_price_compact(remaining_cents)
     
-    text = f"💳 <b>Оплата тарифа «{escape_html(tariff['name'])}»</b>\n\n"
+    text = f"<b>Оплата тарифа «{escape_html(tariff['name'])}»</b>\n\n"
     
     if discount_rub > 0:
-        text += f"💰 Цена: <s>{price_str}</s> → {_format_price_compact(final_price_cents)}\n"
-        text += f"🎟️ Скидка по промокоду: {discount_rub} ₽\n"
+        text += f"Цена: <s>{price_str}</s> → {_format_price_compact(final_price_cents)}\n"
+        text += f"Скидка по промокоду: {discount_rub} ₽\n"
     else:
-        text += f"💰 Сумма: {price_str}\n"
+        text += f"Сумма: {price_str}\n"
     
-    text += f"💎 Ваш баланс: {balance_str}\n\n"
-    text += f"✅ С баланса будет списано: {deduct_str}\n"
-    text += f"💳 К оплате: {remaining_str}"
+    text += f"Ваш баланс: {balance_str}\n\n"
+    text += f"Спишем с баланса {deduct_str}\n"
+    text += f"<b>К доплате {remaining_str}</b>"
     
     cards_enabled = is_cards_enabled()
     yookassa_qr_enabled = is_yookassa_qr_configured()
@@ -94,7 +95,7 @@ async def _show_balance_payment_screen(callback: CallbackQuery, state: FSMContex
         elif remaining_cents >= 10000:
             available_methods.append('card')
     if remaining_cents > 0 and (not available_methods):
-        text += '\n\n💡 <b>Для доплаты этой суммы нет подходящего способа оплаты.</b>\nПоднакопите ещё немного на реферальном балансе\nили оплатите тариф без использования баланса.'
+        text += '\n\nДля этой суммы доплата недоступна. Выберите оплату без баланса.'
     
     await safe_edit_or_send(callback.message, text, reply_markup=balance_payment_kb(
         tariff_id=tariff_id, 
@@ -120,19 +121,19 @@ async def pay_use_balance_buy_handler(callback: CallbackQuery, state: FSMContext
     telegram_id = callback.from_user.id
     user_id = get_user_internal_id(telegram_id)
     if not is_referral_enabled() or get_referral_reward_type() != 'balance':
-        await callback.answer('❌ Оплата с баланса недоступна', show_alert=True)
+        await callback.answer('Оплата с баланса недоступна', show_alert=True)
         return
     balance_cents = get_user_balance(user_id) if user_id else 0
     if balance_cents <= 0:
-        await callback.answer('❌ Недостаточно средств на балансе', show_alert=True)
+        await callback.answer('Недостаточно средств на балансе', show_alert=True)
         return
     tariffs = get_all_tariffs(include_hidden=False)
     rub_tariffs = [t for t in tariffs if t.get('price_rub') and t['price_rub'] > 0]
     if not rub_tariffs:
-        await safe_edit_or_send(callback.message, '💎 <b>Оплата с баланса</b>\n\n😔 Нет доступных тарифов с ценой в рублях.', reply_markup=home_only_kb())
+        await safe_edit_or_send(callback.message, '<b>Оплата с баланса</b>\n\nНет доступных тарифов с ценой в рублях.', reply_markup=home_only_kb())
         await callback.answer()
         return
-    await safe_edit_or_send(callback.message, f'💎 <b>Оплата с баланса</b>\n\nВаш баланс: <b>{_format_price_compact(balance_cents)}</b>\n\nВыберите тариф:', reply_markup=tariff_select_kb(rub_tariffs, back_callback='buy_key', is_balance=True))
+    await safe_edit_or_send(callback.message, f'<b>Оплата с баланса</b>\n\nВаш баланс: <b>{_format_price_compact(balance_cents)}</b>\n\nВыберите тариф:', reply_markup=tariff_select_kb(rub_tariffs, back_callback='buy_key', is_balance=True))
     await callback.answer()
 
 @router.callback_query(F.data.startswith('pay_use_balance:'))
@@ -149,23 +150,23 @@ async def pay_use_balance_renew_handler(callback: CallbackQuery, state: FSMConte
     user_id = get_user_internal_id(telegram_id)
     key = get_key_details_for_user(key_id, telegram_id)
     if not key:
-        await callback.answer('❌ Ключ не найден', show_alert=True)
+        await callback.answer('Подписка не найдена', show_alert=True)
         return
     if not is_referral_enabled() or get_referral_reward_type() != 'balance':
-        await callback.answer('❌ Оплата с баланса недоступна', show_alert=True)
+        await callback.answer('Оплата с баланса недоступна', show_alert=True)
         return
     balance_cents = get_user_balance(user_id) if user_id else 0
     if balance_cents <= 0:
-        await callback.answer('❌ Недостаточно средств на балансе', show_alert=True)
+        await callback.answer('Недостаточно средств на балансе', show_alert=True)
         return
     from bot.utils.groups import get_tariffs_for_renewal
     tariffs = get_tariffs_for_renewal(key.get('tariff_id', 0))
     rub_tariffs = [t for t in tariffs if t.get('price_rub') and t['price_rub'] > 0]
     if not rub_tariffs:
-        await safe_edit_or_send(callback.message, '💎 <b>Оплата с баланса</b>\n\n😔 Нет доступных тарифов с ценой в рублях.', reply_markup=home_only_kb())
+        await safe_edit_or_send(callback.message, '<b>Оплата с баланса</b>\n\nНет доступных тарифов с ценой в рублях.', reply_markup=home_only_kb())
         await callback.answer()
         return
-    await safe_edit_or_send(callback.message, f"💎 <b>Оплата с баланса</b>\n\n🔑 Ключ: <b>{escape_html(key['display_name'])}</b>\nВаш баланс: <b>{_format_price_compact(balance_cents)}</b>\n\nВыберите тариф:", reply_markup=renew_tariff_select_kb(rub_tariffs, key_id, is_balance=True))
+    await safe_edit_or_send(callback.message, f"<b>Оплата с баланса</b>\n\nПодписка <b>{escape_html(key['display_name'])}</b>\nВаш баланс: <b>{_format_price_compact(balance_cents)}</b>\n\nВыберите тариф:", reply_markup=renew_tariff_select_kb(rub_tariffs, key_id, is_balance=True))
     await callback.answer()
 
 @router.callback_query(F.data.startswith('balance_pay:'))
@@ -183,11 +184,11 @@ async def balance_pay_handler(callback: CallbackQuery, state: FSMContext):
     user_id = get_user_internal_id(callback.from_user.id)
     logger.info(f"balance_pay_handler: tariff_id={tariff_id}, key_id={key_id}, order_id={order_id}, user_id={user_id}")
     if not user_id:
-        await callback.answer('❌ Ошибка пользователя', show_alert=True)
+        await callback.answer('Не удалось найти ваш профиль. Откройте /start.', show_alert=True)
         return
     tariff = get_tariff_by_id(tariff_id)
     if not tariff:
-        await callback.answer('❌ Тариф не найден', show_alert=True)
+        await callback.answer('Тариф не найден', show_alert=True)
         return
     await _show_balance_payment_screen(callback, state, tariff_id, user_id, key_id=key_id, order_id=order_id)
 
@@ -204,11 +205,11 @@ async def pay_balance_tariff_handler(callback: CallbackQuery, state: FSMContext)
     user_id = get_user_internal_id(callback.from_user.id)
     logger.info(f"pay_balance_tariff_handler: tariff_id={tariff_id}, user_id={user_id}")
     if not user_id:
-        await callback.answer('❌ Ошибка пользователя', show_alert=True)
+        await callback.answer('Не удалось найти ваш профиль. Откройте /start.', show_alert=True)
         return
     tariff = get_tariff_by_id(tariff_id)
     if not tariff:
-        await callback.answer('❌ Тариф не найден', show_alert=True)
+        await callback.answer('Тариф не найден', show_alert=True)
         return
     await _show_balance_payment_screen(callback, state, tariff_id, user_id, key_id=None)
 
@@ -244,7 +245,7 @@ async def pay_with_balance_handler(callback: CallbackQuery, state: FSMContext):
     if not key_id:
         key_id = int(parts[2]) if len(parts) > 2 and parts[2] else None
     if not tariff_id:
-        await callback.answer('❌ Ошибка: тариф не определён', show_alert=True)
+        await callback.answer('Выберите тариф заново', show_alert=True)
         return
     
     telegram_id = callback.from_user.id
@@ -253,7 +254,7 @@ async def pay_with_balance_handler(callback: CallbackQuery, state: FSMContext):
     
     tariff = get_tariff_by_id(tariff_id)
     if not tariff:
-        await callback.answer('❌ Тариф не найден', show_alert=True)
+        await callback.answer('Тариф не найден', show_alert=True)
         return
     
     days = tariff['duration_days']
@@ -273,7 +274,7 @@ async def pay_with_balance_handler(callback: CallbackQuery, state: FSMContext):
     async with user_locks[user_internal_id]:
         current_balance = get_user_balance(user_internal_id)
         if current_balance < tariff_price_cents:
-            await callback.answer('❌ Недостаточно средств на балансе', show_alert=True)
+            await callback.answer('Недостаточно средств на балансе', show_alert=True)
             return
         actual_deduct = min(current_balance, tariff_price_cents)
         deduct_from_balance(user_internal_id, actual_deduct)
@@ -302,23 +303,18 @@ async def pay_with_balance_handler(callback: CallbackQuery, state: FSMContext):
     
     await state.update_data(balance_to_deduct=0)
 
-    def format_price_compact(cents: int) -> str:
-        if cents >= 10000:
-            return f'{cents // 100} ₽'
-        else:
-            return f'{cents / 100:.2f} ₽'.replace('.', ',')
-    price_str = format_price_compact(actual_deduct)
-    
+    price_str = _format_price_compact(actual_deduct)
+
     if key_id:
         # Продление — ключ уже на сервере, просто сообщаем
-        await safe_edit_or_send(callback.message, f'✅ <b>Оплата успешно завершена!</b>\n\nС вашего баланса списано {price_str}\nКлюч продлён на {days} дн.', reply_markup=InlineKeyboardBuilder().row(InlineKeyboardButton(text='🈴 На главную', callback_data='start')).as_markup())
+        await safe_edit_or_send(callback.message, f'<b>Оплата подтверждена</b>\n\nС вашего баланса списано {price_str}\nПодписка продлена на {days} дн.', reply_markup=InlineKeyboardBuilder().row(InlineKeyboardButton(text='На главную', callback_data='start')).as_markup())
     else:
         # Новый ключ — нужно настроить (выбор сервера/inbound)
         from bot.handlers.user.payments.base import finalize_payment_ui
         update_payment_key_id(order_id, new_key_id)
         order = find_order_by_order_id(order_id) or {'order_id': order_id, 'vpn_key_id': new_key_id, 'tariff_id': tariff_id}
         order['vpn_key_id'] = new_key_id
-        await finalize_payment_ui(callback.message, state, f'✅ <b>Оплата успешно завершена!</b>\n\nС вашего баланса списано {price_str}', order, user_id=telegram_id)
+        await finalize_payment_ui(callback.message, state, f'<b>Оплата подтверждена</b>\n\nС вашего баланса списано {price_str}', order, user_id=telegram_id)
     await callback.answer()
 
 @router.callback_query(F.data.startswith('pay_card_balance:'))
@@ -351,22 +347,22 @@ async def pay_card_balance_handler(callback: CallbackQuery, state: FSMContext):
         key_id = int(parts[2]) if len(parts) > 2 and parts[2] != '0' else None
     
     if not tariff_id:
-        await callback.answer('❌ Ошибка: тариф не определён', show_alert=True)
+        await callback.answer('Выберите тариф заново', show_alert=True)
         return
     
     tariff = get_tariff_by_id(tariff_id)
     if not tariff:
-        await callback.answer('❌ Тариф не найден', show_alert=True)
+        await callback.answer('Тариф не найден', show_alert=True)
         return
     
     provider_token = get_setting('cards_provider_token', '')
     if not provider_token:
-        await callback.answer('❌ Провайдер платежей не настроен', show_alert=True)
+        await callback.answer('Оплата картой временно недоступна', show_alert=True)
         return
     
     user_id = get_user_internal_id(callback.from_user.id)
     if not user_id:
-        await callback.answer('❌ Ошибка пользователя', show_alert=True)
+        await callback.answer('Не удалось найти ваш профиль. Откройте /start.', show_alert=True)
         return
     
     # Проверяем есть ли промокод в существующем заказе
@@ -426,15 +422,15 @@ async def pay_card_balance_handler(callback: CallbackQuery, state: FSMContext):
             currency='RUB',
             prices=[LabeledPrice(label=f"Тариф {tariff['name']}", amount=price_kopecks)],
             reply_markup=InlineKeyboardBuilder().row(
-                InlineKeyboardButton(text=f'💳 Оплатить {price_rub:.2f} ₽', pay=True)
+                InlineKeyboardButton(text=f'Оплатить {price_rub:.2f} ₽', pay=True)
             ).row(
-                InlineKeyboardButton(text='❌ Отмена', callback_data=back_cb)
+                InlineKeyboardButton(text='Отмена', callback_data=back_cb)
             ).as_markup()
         )
     except TelegramBadRequest as e:
         if 'CURRENCY_TOTAL_AMOUNT_INVALID' in str(e):
             logger.warning(f"Ошибка платежа (CARDS): Неправильная сумма. Тариф: ID {tariff['id']}")
-            await callback.answer('❌ Ошибка платежной системы. Сумма тарифа меньше допустимого лимита.', show_alert=True)
+            await callback.answer('Сумма меньше минимальной для оплаты картой.', show_alert=True)
             return
         logger.exception('Ошибка при отправке инвойса картой.')
         raise e
@@ -474,17 +470,17 @@ async def pay_qr_balance_handler(callback: CallbackQuery, state: FSMContext):
     existing_order_id = data.get('order_id') or (parts[3] if len(parts) > 3 and parts[3] != '0' else None)
     
     if not tariff_id:
-        await callback.answer('❌ Ошибка: тариф не определён', show_alert=True)
+        await callback.answer('Выберите тариф заново', show_alert=True)
         return
     
     tariff = get_tariff_by_id(tariff_id)
     if not tariff:
-        await callback.answer('❌ Тариф не найден', show_alert=True)
+        await callback.answer('Тариф не найден', show_alert=True)
         return
     
     user_id = get_user_internal_id(callback.from_user.id)
     if not user_id:
-        await callback.answer('❌ Пользователь не найден', show_alert=True)
+        await callback.answer('Пользователь не найден', show_alert=True)
         return
     
     if not tariff_price_cents:
@@ -528,7 +524,7 @@ async def pay_qr_balance_handler(callback: CallbackQuery, state: FSMContext):
     if existing_order_id:
         logger.info(f"Используем существующий заказ {order_id} с промокодом")
     
-    await safe_edit_or_send(callback.message, '⏳ Создаём оплату...')
+    await safe_edit_or_send(callback.message, 'Готовим счёт…')
     
     try:
         bot_info = await callback.bot.get_me()
@@ -549,26 +545,18 @@ async def pay_qr_balance_handler(callback: CallbackQuery, state: FSMContext):
         if not qr_url:
             await safe_edit_or_send(
                 callback.message,
-                '❌ ЮКасса не вернула данные для оплаты. Попробуйте позже.',
+                'Не удалось открыть оплату. Попробуйте позже.',
                 reply_markup=home_only_kb()
             )
             return
         
         text = (
-            f"💳 <b>Оплата подписки</b>\n\n"
-            f"<b>{escape_html(tariff['name'])}</b> · {remaining_rub:.2f} ₽\n"
-            f"Срок: {tariff['duration_days']} дней\n\n"
-            "Нажмите кнопку ниже и подтвердите оплату в приложении банка.\n\n"
-            "<i>Подписка обновится автоматически сразу после оплаты.</i>"
+            f"<b>Доплата через СБП</b>\n\n"
+            f"С баланса спишется {rubles(balance_to_deduct / 100)}\n"
+            f"{order_summary(tariff, rubles(remaining_rub), discount_rub)}\n\n"
+            "Подтвердите оплату в приложении банка."
         )
-        
-        if discount_rub > 0:
-            text = text.replace(
-                f"<b>{escape_html(tariff['name'])}</b> · {remaining_rub:.2f} ₽",
-                f"💰 <b>Цена:</b> <s>{tariff['price_rub']:.2f} ₽</s> → {remaining_rub:.2f} ₽\n"
-                f"🎟️ <b>Скидка по промокоду:</b> {discount_rub} ₽"
-            )
-        
+
         back_cb = f'key_renew:{key_id}' if key_id else 'buy_key'
         
         await safe_edit_or_send(
@@ -583,7 +571,7 @@ async def pay_qr_balance_handler(callback: CallbackQuery, state: FSMContext):
         logger.exception(f'Ошибка создания QR ЮКасса: {e}')
         await safe_edit_or_send(
             callback.message,
-            f'❌ <b>Не удалось создать оплату</b>\n\n<i>{escape_html(str(e))}</i>\n\nПопробуйте ещё раз.',
+            'Не удалось создать счёт. Попробуйте позже.',
             reply_markup=home_only_kb()
         )
     

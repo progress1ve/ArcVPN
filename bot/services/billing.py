@@ -1313,7 +1313,7 @@ async def _notify_referral_bonus(referrer_id: int, friend_id: int, days: int, ki
     """
     Уведомляет о начислении реферальных бонус-дней.
 
-    kind='trial'    — рефереру: друг запустил бота (+N дней рефереру).
+    kind='trial'    — рефереру за первое подключение друга.
     kind='purchase' — рефереру: друг купил подписку (+N), и самому другу (+N).
     """
     try:
@@ -1328,25 +1328,18 @@ async def _notify_referral_bonus(referrer_id: int, friend_id: int, days: int, ki
             return
 
         from bot.utils.text import escape_html
-        friend_name = escape_html(f"@{friend['username']}") if (friend and friend.get('username')) else "ваш друг"
+        friend_name = escape_html(f"@{friend['username']}") if (friend and friend.get('username')) else "Ваш друг"
         word = _days_word(days)
 
         builder = InlineKeyboardBuilder()
-        builder.row(InlineKeyboardButton(text="👥 Партнёрская программа", callback_data="referral_system"))
-        builder.row(InlineKeyboardButton(text="🏠 На главную", callback_data="start"))
+        builder.row(InlineKeyboardButton(text="Мои приглашения", callback_data="referral_system"))
+        builder.row(InlineKeyboardButton(text="На главную", callback_data="start"))
 
-        if kind == 'trial':
-            ref_text = (
-                f"🎁 <b>+{days} {word} подписки!</b>\n\n"
-                f"По вашей ссылке пришёл новый друг ({friend_name}) и активировал VPN.\n"
-                f"Мы продлили вашу подписку на {days} {word}. Приглашайте ещё!"
-            )
-        else:
-            ref_text = (
-                f"🎉 <b>+{days} {word} подписки!</b>\n\n"
-                f"Ваш друг {friend_name} оформил подписку.\n"
-                f"Продлили вашу подписку на {days} {word} — спасибо, что приглашаете!"
-            )
+        event = "впервые подключил VPN" if kind == "trial" else "впервые оплатил подписку"
+        ref_text = (
+            f"<b>+{days} {word} к подписке</b>\n\n"
+            f"{friend_name} {event} по вашему приглашению."
+        )
 
         from bot.middlewares.parse_mode_fallback import SafeParseSession
         bot = Bot(token=BOT_TOKEN, session=SafeParseSession())
@@ -1360,8 +1353,8 @@ async def _notify_referral_bonus(referrer_id: int, friend_id: int, days: int, ki
                 await bot.send_message(
                     chat_id=friend['telegram_id'],
                     text=(
-                        f"🎁 <b>+{days} {word} в подарок!</b>\n\n"
-                        f"Вы оформили подписку по приглашению — добавили {days} {word} к вашему сроку."
+                        f"<b>+{days} {word} к подписке</b>\n\n"
+                        "Бонус за первую оплату по приглашению друга."
                     ),
                     parse_mode="HTML",
                 )
@@ -1468,4 +1461,4 @@ async def complete_payment_flow(
             await message.answer(str(e), reply_markup=support_kb(support_link), parse_mode='HTML')
         else:
             logger.exception(f'Ошибка обработки {payment_type} платежа: {e}')
-            await message.answer('❌ Произошла ошибка при обработке платежа.', parse_mode='HTML')
+            await message.answer('Не удалось проверить платёж. Если деньги списались, напишите в поддержку. Повторно платить не нужно.', parse_mode='HTML')

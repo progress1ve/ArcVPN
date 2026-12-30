@@ -154,7 +154,10 @@ def test_early_sequence_default_off_and_migration_82(monkeypatch, tmp_path):
     _, tariffs, trial_tid, _ = _setup_db(monkeypatch, tmp_path, "early_off.sqlite3")
     import subscription_api as api
 
-    assert LATEST_VERSION == 82
+    from database.migrations import MIGRATIONS, migration_82
+    # The offer must still be installed at migration 82 on later schemas.
+    assert MIGRATIONS[82] is migration_82
+    assert get_current_version() == LATEST_VERSION >= 82
     assert discount_pilot.is_early_sequence_enabled() is False
     assert discount_pilot.is_discount_enabled() is False
     with db_conn.get_db() as conn:

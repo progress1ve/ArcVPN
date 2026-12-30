@@ -1,4 +1,4 @@
-from aiogram.types import Message, InputMediaPhoto, InputMediaVideo, InputMediaDocument, InputMediaAnimation, LinkPreviewOptions
+from aiogram.types import Message, InputMediaPhoto, LinkPreviewOptions
 from aiogram.exceptions import TelegramBadRequest
 from typing import Literal, Optional, Union
 import logging
@@ -61,9 +61,8 @@ async def safe_edit_or_send(
     выбирая оптимальную стратегию:
     
     - текст → текст: edit_text
-    - медиа → текст: удалить + answer (текст)
-    - текст → медиа: удалить + answer_photo
-    - медиа → медиа: edit_media + edit_caption
+    - медиа → текст: отправить текст, затем убрать старое медиа
+    - текст или медиа → фото: edit_media с подписью
     
     Обрабатывает ошибки Telegram API:
     - 'there is no text in the message to edit'
@@ -81,79 +80,45 @@ async def safe_edit_or_send(
     # Отключаем превью ссылок по умолчанию. Включаем только если show_web_page_preview=True
     link_preview = LinkPreviewOptions(is_disabled=not show_web_page_preview)
     
-    # Если requested force_new, просто отправляем новое сообщение без удаления старого
-    if force_new:
+    async def send_new():
         if want_media:
             return await message.answer_photo(
-                photo=photo, caption=text,
-                reply_markup=reply_markup, parse_mode='HTML'
+                photo=photo, caption=text, reply_markup=reply_markup, parse_mode="HTML",
             )
-        else:
-            return await message.answer(
-                text=text, reply_markup=reply_markup, parse_mode='HTML',
-                link_preview_options=link_preview
-            )
-            
-    try:
-        if want_media and is_current_media:
-            # Медиа → Медиа: редактируем media + caption
-            input_media = InputMediaPhoto(media=photo, caption=text, parse_mode='HTML')
-            result = await message.edit_media(media=input_media, reply_markup=reply_markup)
-            return result
-            
-        elif want_media and not is_current_media:
-            # Текст → Медиа: удаляем текст, отправляем фото
-            try:
-                await message.delete()
-            except Exception:
-                pass
-            return await message.answer_photo(
-                photo=photo, caption=text,
-                reply_markup=reply_markup, parse_mode='HTML'
-            )
-            
-        elif not want_media and not is_current_media:
-            # Текст → Текст: обычное редактирование
-            return await message.edit_text(
-                text=text, reply_markup=reply_markup, parse_mode='HTML',
-                link_preview_options=link_preview
-            )
-            
-        else:
-            # Медиа → Текст: удаляем медиа, отправляем текст
-            try:
-                await message.delete()
-            except Exception:
-                pass
-            return await message.answer(
-                text=text, reply_markup=reply_markup, parse_mode='HTML',
-                link_preview_options=link_preview
-            )
-            
-    except TelegramBadRequest as e:
-        error_msg = str(e).lower()
-        
-        if 'message is not modified' in error_msg:
-            # Содержимое не изменилось — игнорируем
-            logger.debug('Сообщение не изменено, пропускаем')
-            return message
-            
-        if 'there is no text in the message' in error_msg or \
-           'message can\'t be edited' in error_msg or \
-           'there is no media in the message' in error_msg:
-            # Фоллбэк: удаляем и отправляем заново
-            try:
-                await message.delete()
-            except Exception:
-                pass
+        return await message.answer(
+            text=text, reply_markup=reply_markup, parse_mode="HTML",
+            link_preview_options=link_preview,
+        )
+
+    if force_new or getattr(getattr(message, "from_user", None), "is_bot", None) is False:
+        return await send_new()
+
+    if want_media or not is_current_media:
+        try:
             if want_media:
-                return await message.answer_photo(
-                    photo=photo, caption=text,
-                    reply_markup=reply_markup, parse_mode='HTML'
+                return await message.edit_media(
+                    media=InputMediaPhoto(media=photo, caption=text, parse_mode="HTML"),
+                    reply_markup=reply_markup,
                 )
-            else:
-                return await message.answer(
-                    text=text, reply_markup=reply_markup, parse_mode='HTML',
-                    link_preview_options=link_preview
-                )
-        raise
+            return await message.edit_text(
+                text=text, reply_markup=reply_markup, parse_mode="HTML",
+                link_preview_options=link_preview,
+            )
+        except TelegramBadRequest as exc:
+            detail = str(exc).lower()
+            if "message is not modified" in detail:
+                return message
+            if not any(reason in detail for reason in (
+                "there is no text in the message", "message can't be edited",
+                "there is no media in the message", "message to edit not found",
+                "type of message content cannot be changed",
+            )):
+                raise
+
+    # Оставляем старые действия доступными, пока Telegram не подтвердит отправку.
+    result = await send_new()
+    try:
+        await message.delete()
+    except Exception:
+        logger.debug("Could not remove the previous bot screen")
+    return result

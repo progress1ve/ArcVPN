@@ -1,19 +1,7 @@
-import logging
-import uuid
-import asyncio
-from datetime import datetime
 from aiogram import Router, F
-from aiogram.types import Message, CallbackQuery
-from aiogram.filters import Command, CommandObject, StateFilter
-from aiogram.fsm.context import FSMContext
-from aiogram.exceptions import TelegramForbiddenError
-from config import ADMIN_IDS
-from database.requests import get_or_create_user, is_user_banned, get_all_servers, get_setting, is_referral_enabled, get_user_by_referral_code, set_user_referrer
-from bot.keyboards.user import main_menu_kb
-from bot.states.user_states import RenameKey, ReplaceKey
-from bot.utils.text import safe_edit_or_send
+from aiogram.types import CallbackQuery
 
-logger = logging.getLogger(__name__)
+from bot.utils.text import escape_html, safe_edit_or_send
 
 router = Router()
 
@@ -21,7 +9,7 @@ router = Router()
 async def buy_key_handler(callback: CallbackQuery):
     """Показывает список тарифов для покупки."""
     from database.requests import get_all_tariffs, get_user_primary_key
-    from bot.utils.payment_flow_ui import tariff_product_keyboard, build_tariff_catalog_text, payment_cover
+    from bot.utils.payment_flow_ui import tariff_product_keyboard, build_tariff_catalog_text
     from bot.keyboards.admin import home_only_kb
 
     telegram_id = callback.from_user.id
@@ -31,7 +19,7 @@ async def buy_key_handler(callback: CallbackQuery):
     primary = get_user_primary_key(telegram_id)
     if primary:
         from bot.utils.payment_flow_ui import show_tariff_selection_screen
-        await callback.answer('У вас уже есть подписка — оформляем продление.')
+        await callback.answer('У вас уже есть подписка. Выберите срок продления.')
         await show_tariff_selection_screen(callback.message, telegram_id, key_id=primary['id'])
         return
 
@@ -41,9 +29,7 @@ async def buy_key_handler(callback: CallbackQuery):
     if not tariffs:
         await safe_edit_or_send(
             callback.message,
-            '💳 <b>Купить подписку</b>\n\n'
-            '😔 К сожалению, сейчас нет доступных тарифов.\n\n'
-            'Попробуйте позже или обратитесь в поддержку.',
+            'Сейчас нет доступных тарифов. Попробуйте позже.',
             reply_markup=home_only_kb()
         )
         await callback.answer()
@@ -54,7 +40,6 @@ async def buy_key_handler(callback: CallbackQuery):
     await safe_edit_or_send(
         callback.message,
         text,
-        photo=payment_cover(text),
         reply_markup=tariff_product_keyboard(tariffs)
     )
     await callback.answer()
@@ -72,14 +57,15 @@ async def select_product_handler(callback: CallbackQuery):
         await callback.answer('Тариф временно недоступен', show_alert=True)
         return
     key_id = int(target) if target.isdigit() else None
+    from bot.utils.payment_flow_ui import PRODUCT_NAMES, plan_limits
+
     selected = tariffs[0]
-    traffic = 'основной трафик безлимитный'
-    text = (
-        f"<b>{selected.get('name', '').split('·')[0].strip()}</b>\n"
-        f"{traffic} · LTE {selected.get('lte_quota_gb', 0)} ГБ · "
-        f"{selected.get('device_limit', 2)} устройств\n\n"
-        "Выберите период. Чем длиннее срок, тем ниже цена за месяц."
-    )
+    name = PRODUCT_NAMES.get(product_code) or str(selected.get("name") or "Тариф").split("·")[0].strip()
+    limits = plan_limits(selected)
+    if any(plan_limits(plan) != limits for plan in tariffs):
+        limits = ""
+    text = f"<b>{escape_html(name)}</b>" + (f"\n{limits}" if limits else "")
+    text += "\n\nВыберите срок. Цена указана за весь период."
     markup = tariff_select_kb(
         tariffs,
         back_callback='buy_key' if key_id is None else f'key_renew:{key_id}',
@@ -104,7 +90,7 @@ async def select_tariff_handler(callback: CallbackQuery):
     # Гард модели «одна подписка»: если ключ уже есть — это должно быть продление.
     primary = get_user_primary_key(telegram_id)
     if primary:
-        await callback.answer('У вас уже есть подписка — оформляем продление.')
+        await callback.answer('У вас уже есть подписка. Выберите срок продления.')
         await show_tariff_selection_screen(callback.message, telegram_id, key_id=primary['id'])
         return
 

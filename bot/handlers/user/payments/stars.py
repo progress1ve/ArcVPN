@@ -22,14 +22,14 @@ async def renew_stars_select_tariff(callback: CallbackQuery):
     telegram_id = callback.from_user.id
     key = get_key_details_for_user(key_id, telegram_id)
     if not key:
-        await callback.answer('❌ Ключ не найден', show_alert=True)
+        await callback.answer('Подписка не найдена', show_alert=True)
         return
     from bot.utils.groups import get_tariffs_for_renewal
     tariffs = get_tariffs_for_renewal(key.get('tariff_id', 0))
     if not tariffs:
         await callback.answer('Нет доступных тарифов', show_alert=True)
         return
-    await safe_edit_or_send(callback.message, f"⭐ <b>Оплата звёздами</b>\n\n🔑 Ключ: <b>{escape_html(key['display_name'])}</b>\n\nВыберите тариф для продления:", reply_markup=renew_tariff_select_kb(tariffs, key_id, order_id=order_id))
+    await safe_edit_or_send(callback.message, f"<b>Оплата звёздами</b>\n\nПодписка <b>{escape_html(key['display_name'])}</b>\n\nВыберите тариф для продления:", reply_markup=renew_tariff_select_kb(tariffs, key_id, order_id=order_id))
     await callback.answer()
 
 @router.callback_query(F.data.startswith('renew_pay_stars:'))
@@ -66,7 +66,7 @@ async def renew_stars_invoice(callback: CallbackQuery):
         price_stars = base_price_stars
     bot_info = await callback.bot.get_me()
     bot_name = bot_info.first_name
-    await callback.message.answer_invoice(title=bot_name, description=f"Продление ключа «{key['display_name']}»: {tariff['name']}.", payload=f'renew:{order_id}', currency='XTR', prices=[LabeledPrice(label=f"Тариф {tariff['name']}", amount=price_stars)], reply_markup=InlineKeyboardBuilder().row(InlineKeyboardButton(text=f"⭐️ Оплатить {price_stars} XTR", pay=True)).row(InlineKeyboardButton(text='⬅️ Назад', callback_data=f'renew_invoice_cancel:{key_id}:{tariff_id}:{order_id}')).as_markup())
+    await callback.message.answer_invoice(title=bot_name, description=f"Продление ключа «{key['display_name']}»: {tariff['name']}.", payload=f'renew:{order_id}', currency='XTR', prices=[LabeledPrice(label=f"Тариф {tariff['name']}", amount=price_stars)], reply_markup=InlineKeyboardBuilder().row(InlineKeyboardButton(text=f"Оплатить {price_stars} XTR", pay=True)).row(InlineKeyboardButton(text='Назад', callback_data=f'renew_invoice_cancel:{key_id}:{tariff_id}:{order_id}')).as_markup())
     await callback.message.delete()
     await callback.answer()
 
@@ -90,14 +90,14 @@ async def pay_stars_handler(callback: CallbackQuery):
         
         tariff = get_tariff_by_id(tariff_id)
         if not tariff:
-            await callback.answer('❌ Тариф не найден', show_alert=True)
+            await callback.answer('Тариф не найден', show_alert=True)
             return
         
         days = tariff['duration_days']
         
         user_id = get_user_internal_id(callback.from_user.id)
         if not user_id:
-            await callback.answer('❌ Ошибка пользователя', show_alert=True)
+            await callback.answer('Не удалось найти ваш профиль. Откройте /start.', show_alert=True)
             return
         
         prepared_order = prepare_payment_order(
@@ -112,7 +112,7 @@ async def pay_stars_handler(callback: CallbackQuery):
         base_price_stars = tariff.get('price_stars', 0)
         
         if not base_price_stars or base_price_stars <= 0:
-            await callback.answer('❌ Цена в Stars не задана для этого тарифа', show_alert=True)
+            await callback.answer('Оплата звёздами недоступна для этого тарифа', show_alert=True)
             return
         
         # Применяем скидку от промокода если есть
@@ -140,9 +140,9 @@ async def pay_stars_handler(callback: CallbackQuery):
                 currency='XTR',
                 prices=[LabeledPrice(label=f"Тариф {tariff['name']}", amount=price_stars)],
                 reply_markup=InlineKeyboardBuilder().row(
-                    InlineKeyboardButton(text=f'⭐ Оплатить {price_stars} звёзд', pay=True)
+                    InlineKeyboardButton(text=f'Оплатить {price_stars} звёзд', pay=True)
                 ).row(
-                    InlineKeyboardButton(text='❌ Отмена', callback_data=f'pay_stars:{order_id}')
+                    InlineKeyboardButton(text='Отмена', callback_data=f'pay_stars:{order_id}')
                 ).as_markup()
             )
             
@@ -151,7 +151,7 @@ async def pay_stars_handler(callback: CallbackQuery):
             
         except Exception as e:
             logger.exception('Ошибка при отправке инвойса Stars.')
-            await callback.answer('❌ Ошибка создания инвойса', show_alert=True)
+            await callback.answer('Не удалось создать счёт', show_alert=True)
     
     else:
         # Старая логика - показываем выбор тарифа
@@ -161,7 +161,7 @@ async def pay_stars_handler(callback: CallbackQuery):
         if not tariffs:
             await safe_edit_or_send(
                 callback.message,
-                '⭐ <b>Оплата звёздами</b>\n\n😔 Нет доступных тарифов.\n\nПопробуйте позже.',
+                '<b>Оплата звёздами</b>\n\nНет доступных тарифов.\n\nПопробуйте позже.',
                 reply_markup=home_only_kb()
             )
             await callback.answer()
@@ -169,7 +169,7 @@ async def pay_stars_handler(callback: CallbackQuery):
         
         await safe_edit_or_send(
             callback.message,
-            '⭐ <b>Оплата звёздами</b>\n\nВыберите тариф:',
+            '<b>Оплата звёздами</b>\n\nВыберите тариф:',
             reply_markup=tariff_select_kb(tariffs, order_id=order_id)
         )
         await callback.answer()
@@ -184,12 +184,12 @@ async def pay_stars_invoice(callback: CallbackQuery):
     order_id = parts[2] if len(parts) > 2 else None
     tariff = get_tariff_by_id(tariff_id)
     if not tariff:
-        await callback.answer('❌ Тариф не найден', show_alert=True)
+        await callback.answer('Тариф не найден', show_alert=True)
         return
     days = tariff['duration_days']
     user_id = get_user_internal_id(callback.from_user.id)
     if not user_id:
-        await callback.answer('❌ Ошибка пользователя', show_alert=True)
+        await callback.answer('Не удалось найти ваш профиль. Откройте /start.', show_alert=True)
         return
     prepared_order = prepare_payment_order(
         user_id=user_id,
@@ -206,11 +206,11 @@ async def pay_stars_invoice(callback: CallbackQuery):
     try:
         bot_info = await callback.bot.get_me()
         bot_name = bot_info.first_name
-        await callback.message.answer_invoice(title=bot_name, description=f"Оплата тарифа «{tariff['name']}» ({days} дн.).", payload=order_id, currency='XTR', prices=[LabeledPrice(label=f"Тариф {tariff['name']}", amount=price_stars)], reply_markup=InlineKeyboardBuilder().row(InlineKeyboardButton(text=f'⭐️ Оплатить {price_stars} XTR', pay=True)).row(InlineKeyboardButton(text='❌ Отмена', callback_data=f'pay_stars:{order_id}')).as_markup())
+        await callback.message.answer_invoice(title=bot_name, description=f"Оплата тарифа «{tariff['name']}» ({days} дн.).", payload=order_id, currency='XTR', prices=[LabeledPrice(label=f"Тариф {tariff['name']}", amount=price_stars)], reply_markup=InlineKeyboardBuilder().row(InlineKeyboardButton(text=f'Оплатить {price_stars} XTR', pay=True)).row(InlineKeyboardButton(text='Отмена', callback_data=f'pay_stars:{order_id}')).as_markup())
     except Exception as e:
         import logging
         logging.getLogger(__name__).error(f'Ошибка при выставлении счета Stars: {e}')
-        await callback.answer('❌ Произошла ошибка при создании счета', show_alert=True)
+        await callback.answer('Не удалось создать счёт', show_alert=True)
         return
     await callback.message.delete()
     await callback.answer()

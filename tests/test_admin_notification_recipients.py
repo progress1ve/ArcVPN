@@ -69,6 +69,11 @@ def test_lte_incidents_only_reach_selected_owner(audience, monkeypatch):
     bot = SimpleNamespace(send_message=AsyncMock(), session=SimpleNamespace(close=AsyncMock()))
     monkeypatch.setattr(aiogram, "Bot", lambda **_: bot)
     host, path = worker.active_origin(), "/api-lt-test-24000"
-    asyncio.run(worker.notify([{"node_host":host,"target_path":path,"operator":"mts","type":"recovery"}]))
+    event = {"node_host": host, "target_path": path, "operator": "mts",
+             "incident_started_at": "2026-12-30 10:00:00"}
+    # Recovery silently rearms alerts. Only an incident should notify the owner.
+    asyncio.run(worker.notify([{**event, "type": "recovery"}]))
+    bot.send_message.assert_not_awaited()
+    asyncio.run(worker.notify([{**event, "type": "alert"}]))
     bot.send_message.assert_awaited_once()
     assert bot.send_message.call_args.args[0] == 11

@@ -8,18 +8,15 @@ from aiogram.fsm.context import FSMContext
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiogram.types import InlineKeyboardButton
 
-from database.db_promocodes import is_promocode_valid, use_promocode
-from database.requests import get_user_internal_id, get_tariff_by_id
+from database.db_promocodes import is_promocode_valid
+from database.requests import get_user_internal_id
 from bot.utils.text import safe_edit_or_send, escape_html, get_message_text_for_storage
 from bot.states.user_states import UserStates
 
 logger = logging.getLogger(__name__)
 
 router = Router()
-PROMOCODE_INPUT_TEXT = (
-    "🎟️ <b>Использование промокода</b>\n\n"
-    "Введите код промокода для получения скидки:"
-)
+PROMOCODE_INPUT_TEXT = "<b>Промокод</b>\n\nПришлите код одним сообщением."
 
 
 @router.callback_query(F.data.startswith('use_promocode:'))
@@ -39,7 +36,7 @@ async def start_promocode_input(callback: CallbackQuery, state: FSMContext):
     
     builder = InlineKeyboardBuilder()
     builder.row(
-        InlineKeyboardButton(text="◀️ Назад", callback_data="buy_key")
+        InlineKeyboardButton(text="К тарифам", callback_data="buy_key")
     )
     
     await safe_edit_or_send(
@@ -69,7 +66,7 @@ async def start_promocode_input_renew(callback: CallbackQuery, state: FSMContext
     
     builder = InlineKeyboardBuilder()
     builder.row(
-        InlineKeyboardButton(text="◀️ Назад", callback_data=f"key_renew:{key_id}")
+        InlineKeyboardButton(text="К тарифам", callback_data=f"key_renew:{key_id}")
     )
     
     await safe_edit_or_send(
@@ -88,7 +85,7 @@ async def process_promocode_input(message: Message, state: FSMContext):
     # Получаем ID пользователя
     user_internal_id = get_user_internal_id(message.from_user.id)
     if not user_internal_id:
-        await message.answer("❌ Ошибка: пользователь не найден")
+        await message.answer("Не удалось найти ваш профиль. Откройте /start.")
         await state.clear()
         return
     
@@ -96,7 +93,7 @@ async def process_promocode_input(message: Message, state: FSMContext):
     is_valid, error_message, promocode = is_promocode_valid(code, user_internal_id)
     
     if not is_valid:
-        await message.answer(error_message)
+        await message.answer(error_message.removeprefix("❌ ").strip())
         return
     
     # Получаем данные из state
@@ -106,10 +103,10 @@ async def process_promocode_input(message: Message, state: FSMContext):
     old_order_id = data.get('promocode_order_id')
     
     # Получаем тариф
-    from database.requests import get_tariff_by_id, prepare_payment_order, get_setting
+    from database.requests import get_tariff_by_id, prepare_payment_order
     tariff = get_tariff_by_id(tariff_id)
     if not tariff:
-        await message.answer("❌ Ошибка: тариф не найден")
+        await message.answer("Тариф недоступен. Выберите другой через /start.")
         await state.clear()
         return
     
@@ -134,71 +131,55 @@ async def process_promocode_input(message: Message, state: FSMContext):
     )
     new_order_id = prepared_order['order_id']
     
-    # Формируем сообщение об успехе
-    if promocode.get('discount_type') == 'percent':
-        discount_str = f"{promocode.get('discount_percent', 0)}% (−{discount} ₽)"
-    else:
-        discount_str = f"{discount} ₽"
-    text = (
-        f"✅ <b>Промокод применен!</b>\n\n"
-        f"🎟️ Промокод: <code>{escape_html(code)}</code>\n"
-        f"💰 Скидка: {discount_str}\n\n"
-        f"Цена без скидки: <s>{original_price} ₽</s>\n"
-        f"<b>Цена со скидкой: {final_price} ₽</b>\n\n"
-    )
-    
     if final_price == 0:
-        text += "🎉 Подписка бесплатна! Нажмите кнопку ниже для активации."
+        from bot.utils.payment_flow_ui import order_summary, rubles
+
+        text = (
+            f"<b>Промокод {escape_html(code)}</b>\n\n"
+            f"{order_summary(tariff, rubles(final_price), discount)}\n\n"
+            "Бот пока не может применить скидку 100% автоматически. "
+            "Передайте промокод поддержке для проверки."
+        )
         builder = InlineKeyboardBuilder()
         
         if action == 'renew':
             key_id = data.get('promocode_key_id')
             builder.row(
                 InlineKeyboardButton(
-                    text="✅ Активировать продление",
+                    text="Помощь с активацией",
                     callback_data=f"activate_free_renew:{key_id}:{tariff_id}:{promocode['id']}"
                 )
             )
         else:
             builder.row(
                 InlineKeyboardButton(
-                    text="✅ Активировать подписку",
+                    text="Помощь с активацией",
                     callback_data=f"activate_free_sub:{tariff_id}:{new_order_id}:{promocode['id']}"
                 )
             )
         
-        builder.row(InlineKeyboardButton(text="🏠 На главную", callback_data="start"))
+        builder.row(InlineKeyboardButton(text="На главную", callback_data="start"))
 
-        await message.answer(text, parse_mode='HTML', reply_markup=builder)
+        await message.answer(text, parse_mode='HTML', reply_markup=builder.as_markup())
 
         # Удаляем сообщение пользователя
         try:
             await message.delete()
-        except:
+        except Exception:
             pass
 
         await state.clear()
         return
 
     # final_price > 0: возвращаемся к единому экрану способов оплаты со скидкой.
-    # Полный прайс-блок (strike-through + строка скидки) рисует общий хелпер,
-    # сюда передаём только краткое подтверждение применения промокода.
     from bot.utils.payment_flow_ui import show_payment_method_selection_screen
 
-    helper_key_id = data.get('promocode_key_id') if action == 'renew' else None
-    if promocode.get('discount_type') == 'percent':
-        discount_label = f"{promocode.get('discount_percent', 0)}% (−{discount} ₽)"
-    else:
-        discount_label = f"{discount} ₽"
-    intro = (
-        f"✅ <b>Промокод применён!</b>\n\n"
-        f"🎟️ <code>{escape_html(code)}</code> — скидка {discount_label}"
-    )
+    intro = f"Промокод <code>{escape_html(code)}</code> применён."
     await show_payment_method_selection_screen(
         message,
         message.from_user.id,
         tariff_id,
-        key_id=helper_key_id,
+        key_id=key_id,
         order_id=new_order_id,
         intro_text=intro,
         has_promocode=True,
@@ -215,37 +196,17 @@ async def process_promocode_input(message: Message, state: FSMContext):
 
 @router.callback_query(F.data.startswith('activate_free_sub:'))
 async def activate_free_subscription(callback: CallbackQuery):
-    """Активирует бесплатную подписку (100% скидка по промокоду)."""
-    parts = callback.data.split(':')
-    tariff_id = int(parts[1])
-    order_id = parts[2]
-    promocode_id = int(parts[3])
-    
-    # Здесь нужно создать ключ без оплаты
-    # Это будет обрабатываться в billing.py
-    
-    await callback.answer("🎉 Подписка активирована!", show_alert=True)
-    
-    # TODO: Реализовать создание ключа
-    text = "✅ <b>Подписка активирована!</b>\n\nВаш ключ создается..."
-    
-    await safe_edit_or_send(callback.message, text)
+    await _show_activation_help(callback)
 
 
 @router.callback_query(F.data.startswith('activate_free_renew:'))
 async def activate_free_renewal(callback: CallbackQuery):
-    """Активирует бесплатное продление (100% скидка по промокоду)."""
-    parts = callback.data.split(':')
-    key_id = int(parts[1])
-    tariff_id = int(parts[2])
-    promocode_id = int(parts[3])
-    
-    # Здесь нужно продлить ключ без оплаты
-    # Это будет обрабатываться в billing.py
-    
-    await callback.answer("🎉 Продление активировано!", show_alert=True)
-    
-    # TODO: Реализовать продление ключа
-    text = "✅ <b>Продление активировано!</b>\n\nВаш ключ продлевается..."
-    
-    await safe_edit_or_send(callback.message, text)
+    await _show_activation_help(callback)
+
+
+async def _show_activation_help(callback: CallbackQuery):
+    """These legacy callbacks never fulfilled an order. Keep the route honest."""
+    from bot.handlers.user.start import show_fallback_help
+
+    await callback.answer("Передайте промокод поддержке для проверки.")
+    await show_fallback_help(callback.message)

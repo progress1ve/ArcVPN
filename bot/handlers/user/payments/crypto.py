@@ -17,15 +17,16 @@ from bot.services.crypto_payments import (
     create_heleket_payment,
     get_crypto_payment_details,
 )
-from bot.utils.text import escape_html, safe_edit_or_send
+from bot.utils.text import safe_edit_or_send
+from bot.utils.payment_flow_ui import order_summary, rubles
 
 logger = logging.getLogger(__name__)
 
 router = Router()
 
 _GATEWAY_TITLES = {
-    "heleket": "🪙 <b>Оплата криптовалютой</b>",
-    "cryptobot": "💠 <b>Оплата через CryptoBot</b>",
+    "heleket": "<b>Оплата криптовалютой</b>",
+    "cryptobot": "<b>Оплата через CryptoBot</b>",
 }
 
 
@@ -40,10 +41,10 @@ def _back_or_home_kb(key_id: Optional[int], tariff_id: Optional[int], order_id: 
     if tariff_id:
         builder = InlineKeyboardBuilder()
         builder.row(InlineKeyboardButton(
-            text="← К способам оплаты",
+            text="К способам оплаты",
             callback_data=f"payment_return:{key_id or 0}:{tariff_id}:{order_id or ''}",
         ))
-        builder.row(InlineKeyboardButton(text="🏠 На главную", callback_data="start"))
+        builder.row(InlineKeyboardButton(text="На главную", callback_data="start"))
         return builder.as_markup()
     return home_only_kb()
 
@@ -70,29 +71,29 @@ async def _create_bot_crypto_payment(
 
     is_enabled = is_heleket_configured() if gateway == "heleket" else is_cryptobot_configured()
     if not is_enabled:
-        await callback.answer("❌ Этот способ оплаты временно недоступен", show_alert=True)
+        await callback.answer("Этот способ оплаты временно недоступен", show_alert=True)
         return
 
     tariff = get_tariff_by_id(tariff_id)
     if not tariff:
-        await callback.answer("❌ Тариф не найден", show_alert=True)
+        await callback.answer("Тариф не найден", show_alert=True)
         return
 
     base_price_rub = float(tariff.get("price_rub") or 0)
     if base_price_rub <= 0:
-        await callback.answer("❌ Цена в рублях не задана для этого тарифа", show_alert=True)
+        await callback.answer("Для этого тарифа недоступна оплата в рублях.", show_alert=True)
         return
 
     user_id = get_user_internal_id(callback.from_user.id)
     if not user_id:
-        await callback.answer("❌ Пользователь не найден", show_alert=True)
+        await callback.answer("Пользователь не найден", show_alert=True)
         return
 
     key = None
     if key_id is not None:
         key = get_key_details_for_user(key_id, callback.from_user.id)
         if not key:
-            await callback.answer("❌ Подписка не найдена", show_alert=True)
+            await callback.answer("Подписка не найдена", show_alert=True)
             return
 
     reuse_order_id = None
@@ -131,11 +132,11 @@ async def _create_bot_crypto_payment(
     discount_rub = int(prepared_order.get("discount_rub") or 0)
     amount_cents = int(prepared_order.get("amount_cents") or 0)
     if amount_cents <= 0:
-        await callback.answer("❌ Некорректная сумма к оплате", show_alert=True)
+        await callback.answer("Некорректная сумма к оплате", show_alert=True)
         return
     final_price_rub = amount_cents / 100.0
 
-    await safe_edit_or_send(callback.message, "⏳ Создаём счёт...")
+    await safe_edit_or_send(callback.message, "Готовим счёт…")
     try:
         base_url = config.SUBSCRIPTION_URL.rstrip("/")
         bot_info = await callback.bot.get_me()
@@ -167,43 +168,22 @@ async def _create_bot_crypto_payment(
         if not payment_url:
             await safe_edit_or_send(
                 callback.message,
-                "❌ Платёжный шлюз не вернул ссылку для оплаты. Попробуйте ещё раз.",
+                "Не удалось открыть счёт. Попробуйте позже.",
                 reply_markup=_back_or_home_kb(key_id, tariff_id, order_id),
             )
             await callback.answer()
             return
 
-        duration_line = (
-            f"Продление на {tariff['duration_days']} дней"
-            if key
-            else f"Срок: {tariff['duration_days']} дней"
+        instructions = (
+            "Откройте счёт в CryptoBot."
+            if gateway == "cryptobot"
+            else "Выберите валюту и сеть в Heleket."
         )
-        action_verb = "продлится" if key else "активируется"
-        if gateway == "cryptobot":
-            instructions = (
-                "Нажмите кнопку ниже, чтобы оплатить счёт в CryptoBot.\n\n"
-                f"<i>Подписка {action_verb} автоматически сразу после оплаты.</i>"
-            )
-        else:
-            instructions = (
-                "Нажмите кнопку ниже, выберите монету (USDT, TON, BTC и др.) и сеть для перевода.\n\n"
-                f"<i>Подписка {action_verb} автоматически после подтверждения транзакции.</i>"
-            )
-
-        if discount_rub > 0:
-            price_block = (
-                f"<b>{escape_html(tariff['name'])}</b>\n"
-                f"💵 Цена: <s>{base_price_rub:g} ₽</s> → <b>{final_price_rub:g} ₽</b>\n"
-                f"🎟️ Скидка по промокоду: <b>{discount_rub} ₽</b>"
-            )
-        else:
-            price_block = f"<b>{escape_html(tariff['name'])}</b> · {final_price_rub:g} ₽"
-
+        action = "Продление" if key else "Подписка"
         text = (
             f"{_GATEWAY_TITLES[gateway]}\n\n"
-            f"{price_block}\n"
-            f"{duration_line}\n\n"
-            f"{instructions}"
+            f"{action} · {order_summary(tariff, rubles(final_price_rub), discount_rub)}\n\n"
+            f"{instructions} После перевода нажмите «Проверить оплату»."
         )
 
         await safe_edit_or_send(
@@ -221,7 +201,7 @@ async def _create_bot_crypto_payment(
         logger.exception("Ошибка создания криптоплатежа (%s) order=%s: %s", gateway, order_id, exc)
         await safe_edit_or_send(
             callback.message,
-            "❌ <b>Не удалось создать счёт</b>\n\n"
+            "<b>Не удалось создать счёт</b>\n\n"
             "Платёжный сервис временно недоступен. Попробуйте ещё раз или выберите другой способ оплаты.",
             reply_markup=_back_or_home_kb(key_id, tariff_id, order_id),
         )
@@ -232,7 +212,7 @@ async def _create_bot_crypto_payment(
 async def pay_heleket_handler(callback: CallbackQuery):
     parts = callback.data.split(":")
     if len(parts) < 2 or not parts[1].isdigit():
-        await callback.answer("❌ Неверные параметры оплаты", show_alert=True)
+        await callback.answer("Неверные параметры оплаты", show_alert=True)
         return
     tariff_id = int(parts[1])
     order_id = parts[2] if len(parts) > 2 else None
@@ -248,7 +228,7 @@ async def pay_heleket_handler(callback: CallbackQuery):
 async def renew_heleket_handler(callback: CallbackQuery):
     parts = callback.data.split(":")
     if len(parts) < 3 or not parts[1].isdigit() or not parts[2].isdigit():
-        await callback.answer("❌ Неверные параметры продления", show_alert=True)
+        await callback.answer("Неверные параметры продления", show_alert=True)
         return
     key_id = int(parts[1])
     tariff_id = int(parts[2])
@@ -266,7 +246,7 @@ async def renew_heleket_handler(callback: CallbackQuery):
 async def pay_cryptobot_handler(callback: CallbackQuery):
     parts = callback.data.split(":")
     if len(parts) < 2 or not parts[1].isdigit():
-        await callback.answer("❌ Неверные параметры оплаты", show_alert=True)
+        await callback.answer("Неверные параметры оплаты", show_alert=True)
         return
     tariff_id = int(parts[1])
     order_id = parts[2] if len(parts) > 2 else None
@@ -282,7 +262,7 @@ async def pay_cryptobot_handler(callback: CallbackQuery):
 async def renew_cryptobot_handler(callback: CallbackQuery):
     parts = callback.data.split(":")
     if len(parts) < 3 or not parts[1].isdigit() or not parts[2].isdigit():
-        await callback.answer("❌ Неверные параметры продления", show_alert=True)
+        await callback.answer("Неверные параметры продления", show_alert=True)
         return
     key_id = int(parts[1])
     tariff_id = int(parts[2])
@@ -311,14 +291,14 @@ async def check_crypto_payment(callback: CallbackQuery, state: FSMContext):
     user_id = get_user_internal_id(callback.from_user.id)
     order = find_order_by_order_id(order_id)
     if not order or not user_id or int(order.get("user_id") or 0) != int(user_id):
-        await callback.answer("❌ Ордер не найден", show_alert=True)
+        await callback.answer("Заказ не найден", show_alert=True)
         return
 
     if is_order_already_paid(order_id) and order.get("fulfillment_status") == "applied":
         await finalize_payment_ui(
             callback.message,
             state,
-            "✅ Оплата уже подтверждена.",
+            "Оплата уже подтверждена.",
             order,
             user_id=callback.from_user.id,
         )
@@ -328,7 +308,7 @@ async def check_crypto_payment(callback: CallbackQuery, state: FSMContext):
     payment_type = str(order.get("payment_type") or "").strip().lower()
     provider_payment_id = str(order.get("provider_payment_id") or "").strip()
     if payment_type not in {"heleket", "cryptobot"} or not provider_payment_id:
-        await callback.answer("⚠️ Нет данных о счёте. Создайте оплату заново.", show_alert=True)
+        await callback.answer("Статус платежа пока неизвестен. Если деньги списались, не платите повторно.", show_alert=True)
         return
 
     try:
@@ -340,7 +320,7 @@ async def check_crypto_payment(callback: CallbackQuery, state: FSMContext):
         )
     except Exception as exc:
         logger.warning("Ошибка проверки статуса %s order=%s: %s", payment_type, order_id, exc)
-        await callback.answer("❌ Не удалось проверить оплату. Попробуйте чуть позже.", show_alert=True)
+        await callback.answer("Не удалось проверить оплату. Попробуйте чуть позже.", show_alert=True)
         return
 
     status = str(details.get("status") or "pending")
@@ -352,7 +332,7 @@ async def check_crypto_payment(callback: CallbackQuery, state: FSMContext):
                 order_id,
                 provider_order_id,
             )
-            await callback.answer("⚠️ Не удалось сверить счёт. Обратитесь в поддержку.", show_alert=True)
+            await callback.answer("Не удалось сверить счёт. Обратитесь в поддержку.", show_alert=True)
             return
 
         expected_cents = int(order.get("amount_cents") or 0)
@@ -366,7 +346,7 @@ async def check_crypto_payment(callback: CallbackQuery, state: FSMContext):
                 paid_cents,
             )
             await callback.answer(
-                "⚠️ Оплаченная сумма меньше суммы заказа. Напишите в поддержку.",
+                "Оплаченная сумма меньше суммы заказа. Напишите в поддержку.",
                 show_alert=True,
             )
             return
@@ -374,7 +354,7 @@ async def check_crypto_payment(callback: CallbackQuery, state: FSMContext):
         if paid_cents:
             record_provider_rub_amount(order_id, int(paid_cents), currency=currency)
 
-        await callback.answer("✅ Оплата подтверждена!")
+        await callback.answer("Оплата подтверждена!")
         await complete_payment_flow(
             order_id=order_id,
             message=callback.message,
@@ -387,7 +367,7 @@ async def check_crypto_payment(callback: CallbackQuery, state: FSMContext):
 
     if status == "waiting_for_capture":
         await callback.answer(
-            "⏳ Транзакция получена и ждёт подтверждения в сети. Подписка активируется автоматически.",
+            "Ждём подтверждения сети. Повторно платить не нужно.",
             show_alert=True,
         )
         return
@@ -401,8 +381,8 @@ async def check_crypto_payment(callback: CallbackQuery, state: FSMContext):
             logger.exception("Failed to release discount claim for order=%s", order_id)
         await safe_edit_or_send(
             callback.message,
-            "❌ <b>Счёт истёк или отменён</b>\n\n"
-            "Выберите способ оплаты заново, чтобы создать новый счёт.",
+            "<b>Срок счёта истёк или счёт отменён</b>\n\n"
+            "Если деньги не списались, выберите способ оплаты заново.",
             reply_markup=_back_or_home_kb(
                 order.get("vpn_key_id"),
                 order.get("tariff_id"),
@@ -413,6 +393,6 @@ async def check_crypto_payment(callback: CallbackQuery, state: FSMContext):
         return
 
     await callback.answer(
-        "⏳ Оплата ещё не поступила. Если вы только что перевели — подождите пару секунд и нажмите снова.",
+        "Перевод пока не подтверждён. Если уже оплатили, проверьте статус чуть позже.",
         show_alert=True,
     )

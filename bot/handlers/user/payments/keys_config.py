@@ -32,24 +32,18 @@ async def start_new_key_config(message: Message, state: FSMContext, order_id: st
         # (обрабатывается в trial.py)
         return
     
-    # Для обычной покупки показываем сообщение об успешной оплате
     success_message = (
-        "🎉 <b>Оплата прошла успешно!</b>\n\n"
-        "✅ Ваша подписка активирована\n\n"
-        "📱 <b>Что дальше?</b>\n"
-        "1. Нажмите кнопку ниже для просмотра вашей подписки\n"
-        "2. Скопируйте ссылку или отсканируйте QR-код\n"
-        "3. Импортируйте в VPN-клиент (Hiddify, v2rayNG)\n\n"
-        "💡 <i>Подписка автоматически обновляется при продлении</i>"
+        "<b>Подключение VPN</b>\n\n"
+        "Откройте подписку для подключения или выберите инструкцию для своего устройства."
     )
-    
+
     # Создаем клавиатуру
     builder = InlineKeyboardBuilder()
-    builder.row(InlineKeyboardButton(text="📥 Показать подписку", callback_data="show_subscription"))
-    builder.row(InlineKeyboardButton(text="📄 Инструкция", callback_data="device_instructions"))
+    builder.row(InlineKeyboardButton(text="Подключить VPN", callback_data="bot_connect", style="primary"))
+    builder.row(InlineKeyboardButton(text="Инструкция", callback_data="device_instructions"))
     builder.row(
         InlineKeyboardButton(text="Моя подписка", callback_data="my_keys"),
-        InlineKeyboardButton(text="🏠 На главную", callback_data="start")
+        InlineKeyboardButton(text="На главную", callback_data="start")
     )
     
     await safe_edit_or_send(
@@ -76,15 +70,16 @@ async def process_new_key_server_selection(callback: CallbackQuery, state: FSMCo
         client = await get_client(server_id)
         inbounds = await client.get_inbounds()
         if not inbounds:
-            await callback.answer('❌ На сервере нет доступных протоколов', show_alert=True)
+            await callback.answer('На сервере нет доступных протоколов', show_alert=True)
             return
         if len(inbounds) == 1:
             await process_new_key_final(callback, state, server_id, inbounds[0]['id'])
             return
         await state.set_state(NewKeyConfig.waiting_for_inbound)
-        await safe_edit_or_send(callback.message, f"🖥️ <b>Сервер:</b> {escape_html(server['name'])}\n\nВыберите протокол:", reply_markup=new_key_inbound_list_kb(inbounds))
-    except VPNAPIError as e:
-        await callback.answer(f'❌ Ошибка подключения: {e}', show_alert=True)
+        await safe_edit_or_send(callback.message, f"<b>Сервер:</b> {escape_html(server['name'])}\n\nВыберите протокол:", reply_markup=new_key_inbound_list_kb(inbounds))
+    except VPNAPIError:
+        await callback.answer('Не удалось подключиться к серверу. Попробуйте позже.', show_alert=True)
+        return
     await callback.answer()
 
 @router.callback_query(F.data.startswith('new_key_inbound:'))
@@ -106,12 +101,12 @@ async def process_new_key_final(callback: CallbackQuery, state: FSMContext, serv
     order_id = data.get('new_key_order_id')
     key_id = data.get('new_key_id')
     if not order_id:
-        await safe_edit_or_send(callback.message, '❌ Ошибка: потерян номер заказа.')
+        await safe_edit_or_send(callback.message, 'Не удалось найти заказ. Напишите в поддержку.')
         await state.clear()
         return
     order = find_order_by_order_id(order_id)
     if not order:
-        await safe_edit_or_send(callback.message, '❌ Ошибка: заказ не найден.')
+        await safe_edit_or_send(callback.message, 'Заказ не найден. Напишите в поддержку.')
         await state.clear()
         return
     if not key_id:
@@ -124,7 +119,7 @@ async def process_new_key_final(callback: CallbackQuery, state: FSMContext, serv
             traffic_limit_bytes = (_tariff.get('traffic_limit_gb', 0) or 0) * 1024 ** 3 if _tariff else 0
             key_id = create_initial_vpn_key(order['user_id'], order['tariff_id'], days, traffic_limit=traffic_limit_bytes)
             update_payment_key_id(order_id, key_id)
-    await safe_edit_or_send(callback.message, '⏳ Настраиваем ваш ключ...')
+    await safe_edit_or_send(callback.message, 'Готовим подключение…')
     try:
         user_id = order['user_id']
         telegram_id = callback.from_user.id
@@ -147,10 +142,14 @@ async def process_new_key_final(callback: CallbackQuery, state: FSMContext, serv
         # Показываем subscription ссылку вместо отдельного ключа
         from bot.utils.key_sender import send_subscription_link
         from bot.keyboards.user import back_and_home_kb
-        await send_subscription_link(callback, telegram_id, back_and_home_kb(back_callback="my_keys"))
+        if (callback.message.chat.type != "private"
+                or not get_key_details_for_user(key_id, telegram_id)):
+            await callback.answer("Проверьте подписку в личном кабинете.", show_alert=True)
+            return
+        await send_subscription_link(callback, key_id, back_and_home_kb(back_callback="my_keys"))
     except Exception as e:
         logger.error(f'Ошибка настройки ключа (id={key_id}): {e}')
-        await safe_edit_or_send(callback.message, f'❌ Ошибка настройки ключа: {escape_html(str(e))}\nОбратитесь в поддержку, указав Order ID: ' + str(order_id))
+        await safe_edit_or_send(callback.message, 'Не удалось завершить настройку. Напишите в поддержку. Повторно платить не нужно.')
 
 @router.callback_query(F.data == 'back_to_server_select')
 async def back_to_server_select(callback: CallbackQuery, state: FSMContext):
@@ -167,4 +166,4 @@ async def back_to_server_select(callback: CallbackQuery, state: FSMContext):
         tariff_id = order.get('tariff_id') if order else None
     servers = get_servers_for_key(tariff_id) if tariff_id else get_active_servers()
     await state.set_state(NewKeyConfig.waiting_for_server)
-    await safe_edit_or_send(callback.message, '🔑 Выберите сервер для вашего нового ключа.', reply_markup=new_key_server_list_kb(servers))
+    await safe_edit_or_send(callback.message, 'Выберите сервер.', reply_markup=new_key_server_list_kb(servers))

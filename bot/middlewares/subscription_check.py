@@ -3,7 +3,7 @@ import logging
 import re
 from typing import Callable, Dict, Any, Awaitable
 from aiogram import BaseMiddleware
-from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.types import Message, CallbackQuery, InlineKeyboardMarkup, InlineKeyboardButton, LinkPreviewOptions
 logger = logging.getLogger(__name__)
 
 REQUIRED_CHANNEL_LINK = "https://t.me/arcvpn1"
@@ -94,22 +94,21 @@ class SubscriptionCheckMiddleware(BaseMiddleware):
         from config import SUBSCRIPTION_URL
         agreement_url = f"{SUBSCRIPTION_URL.rstrip('/')}/legal/user-agreement"
         text = (
-            "👋 <b>Добро пожаловать в ArcVPN!</b>\n\n"
-            "Чтобы продолжить, ознакомьтесь и примите "
-            f'<a href="{agreement_url}">Пользовательское соглашение и Политику конфиденциальности</a>.\n\n'
-            f'Подпишитесь на <a href="{REQUIRED_CHANNEL_LINK}">наш канал</a>, '
-            "чтобы не пропускать важные новости, бонусы и статус сервиса. "
-            "Подписка добровольная."
+            "<b>Подключение к ArcVPN</b>\n\n"
+            "Одна подписка для телефона и компьютера.\n\n"
+            "Перед началом прочитайте "
+            f'<a href="{agreement_url}">Пользовательское соглашение и Политику конфиденциальности</a>. '
+            "Нажимая кнопку, вы принимаете оба документа."
         )
-        
+
         keyboard = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(
-                text="✅ Принять и продолжить",
+                text="Принять и продолжить", style="primary",
                 callback_data=f"{LEGAL_CALLBACK_PREFIX}{payload}" if payload else "accept_legal"
             )]
         ])
         
         try:
-            await message.answer(text, reply_markup=keyboard, parse_mode='HTML')
+            await message.answer(text, reply_markup=keyboard, parse_mode='HTML', link_preview_options=LinkPreviewOptions(is_disabled=True))
         except Exception as e:
             logger.error(f"Ошибка отправки сообщения о подписке: {e}")

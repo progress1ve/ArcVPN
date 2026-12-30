@@ -8,47 +8,13 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 
 def main_menu_kb(is_admin: bool = False, show_trial: bool = False, show_referral: bool = False) -> InlineKeyboardMarkup:
-    """
-    Главное меню пользователя.
-    
-    Args:
-        is_admin: Показывать ли кнопку админ-панели
-        show_trial: Показывать ли кнопку «Пробная подписка»
-        show_referral: Показывать ли кнопку «Реферальная система»
-    """
-    builder = InlineKeyboardBuilder()
-    
-    # Первая строка: Мои подписки
-    builder.row(
-        InlineKeyboardButton(text="Моя подписка", callback_data="my_keys")
-    )
-    
-    # Вторая строка: Купить подписку
-    builder.row(
-        InlineKeyboardButton(text="💳 Купить подписку", callback_data="buy_key")
-    )
-    
-    # Третья строка: Партнерская программа (если включена)
-    if show_referral:
-        builder.row(
-            InlineKeyboardButton(text="🤝 Партнерская программа", callback_data="referral_system")
-        )
-    
-    # Четвертая строка: О сервисе
-    builder.row(
-        InlineKeyboardButton(text="ℹ️ О сервисе", callback_data="help")
-    )
-    
-    # Пробная подписка - УДАЛЕНО (теперь показывается в стартовом сообщении)
-    
-    # Админ-панель (если админ)
-    if is_admin:
-        builder.row(
-            InlineKeyboardButton(text="⚙️ Админ-панель", callback_data="admin_panel")
-        )
-    
-    return builder.as_markup()
+    """Совместимость со старыми вызовами без данных о сроке подписки."""
+    from bot.utils.user_ui import button, keyboard
 
+    return keyboard(
+        [button("Моя подписка", "my_keys", primary=True)],
+        [button("Выбрать тариф", "buy_key"), button("Все разделы", "bot_sections")],
+    )
 
 
 def help_kb(
@@ -84,7 +50,7 @@ def help_kb(
     
     # На главную
     builder.row(
-        InlineKeyboardButton(text="🏠 На главную", callback_data="start")
+        InlineKeyboardButton(text="На главную", callback_data="start")
     )
     
     return builder.as_markup()
@@ -100,11 +66,11 @@ def support_kb(support_link: str) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     
     builder.row(
-        InlineKeyboardButton(text="💬 Support", url=support_link)
+        InlineKeyboardButton(text="Написать в поддержку", url=support_link)
     )
     
     builder.row(
-        InlineKeyboardButton(text="🏠 На главную", callback_data="start")
+        InlineKeyboardButton(text="На главную", callback_data="start")
     )
     
     return builder.as_markup()
@@ -143,35 +109,35 @@ def buy_key_kb(
     if crypto_configured:
         if crypto_mode == 'simple':
             cb_data = f"pay_crypto:{order_id}" if order_id else "pay_crypto"
-            builder.row(InlineKeyboardButton(text="🪙 Оплатить USDT", callback_data=cb_data))
+            builder.row(InlineKeyboardButton(text="Оплатить USDT", callback_data=cb_data))
         elif crypto_url:
-            builder.row(InlineKeyboardButton(text="🪙 Оплатить USDT", url=crypto_url))
+            builder.row(InlineKeyboardButton(text="Оплатить USDT", url=crypto_url))
 
     # Stars — переход к выбору тарифа
     if stars_enabled:
         cb_data = f"pay_stars:{order_id}" if order_id else "pay_stars"
         builder.row(
-            InlineKeyboardButton(text="⭐ Оплатить звёздами", callback_data=cb_data)
+            InlineKeyboardButton(text="Оплатить звёздами", callback_data=cb_data)
         )
 
     # Карты (Telegram Payments) — переход к выбору тарифа
     if cards_enabled:
         cb_data = f"pay_cards:{order_id}" if order_id else "pay_cards"
         builder.row(
-            InlineKeyboardButton(text="💳 Оплатить картой", callback_data=cb_data)
+            InlineKeyboardButton(text="Оплатить картой", callback_data=cb_data)
         )
 
     # QR ЮКасса — переход к выбору тарифа
     if yookassa_qr_enabled:
         builder.row(
-            InlineKeyboardButton(text="📱 QR-оплата (Карта/СБП)", callback_data="pay_qr")
+            InlineKeyboardButton(text="СБП", callback_data="pay_qr")
         )
 
     # Демо оплата (РФ) — переход к выбору тарифа
     if demo_enabled:
         cb_data = f"demo_tariffs:{order_id}" if order_id else "demo_tariffs"
         builder.row(
-            InlineKeyboardButton(text="🏦 Демо оплата (РФ карта)", callback_data=cb_data)
+            InlineKeyboardButton(text="Тестовая оплата картой", callback_data=cb_data)
         )
 
     # Кнопка «Использовать баланс» — только при выполнении всех трёх условий
@@ -179,12 +145,12 @@ def buy_key_kb(
     # На этом экране больше ничего про баланс не показывать
     if show_balance_button:
         builder.row(
-            InlineKeyboardButton(text="💎 Использовать баланс", callback_data="pay_use_balance")
+            InlineKeyboardButton(text="Использовать баланс", callback_data="pay_use_balance")
         )
 
     # Кнопка «На главную» — последний ряд
     builder.row(
-        InlineKeyboardButton(text="🏠 На главную", callback_data="start")
+        InlineKeyboardButton(text="На главную", callback_data="start")
     )
 
     return builder.as_markup()
@@ -228,28 +194,28 @@ def payment_method_kb(
     # Единый порядок с WebApp: СБП → карта → криптовалюта.
     if yookassa_qr_enabled:
         builder.row(InlineKeyboardButton(
-            text="⚡ СБП",
+            text="СБП",
             callback_data=f"sc:0:{tariff_id}:{order_id}",
             style="primary",
         ))
 
     if cards_enabled:
         builder.row(InlineKeyboardButton(
-            text="💳 Картой",
+            text="Банковская карта",
             callback_data=f"pay_cards_tariff:{tariff_id}:{order_id}",
         ))
 
     if heleket_enabled:
         cb = f"pay_heleket:{tariff_id}:{order_id}" if order_id else f"pay_heleket:{tariff_id}"
         builder.row(InlineKeyboardButton(
-            text="🪙 Crypto · USDT и др.",
+            text="Криптовалюта · Heleket",
             callback_data=cb,
         ))
 
     if cryptobot_enabled:
         cb = f"pay_cbot:{tariff_id}:{order_id}" if order_id else f"pay_cbot:{tariff_id}"
         builder.row(InlineKeyboardButton(
-            text="💠 CryptoBot",
+            text="CryptoBot",
             callback_data=cb,
         ))
 
@@ -257,20 +223,20 @@ def payment_method_kb(
         if crypto_mode == 'simple':
             builder.row(
                 InlineKeyboardButton(
-                    text="₿ Криптовалютой",
+                    text="Криптовалюта",
                     callback_data=f"pay_crypto_tariff:{tariff_id}:{order_id}"
                 )
             )
         elif crypto_url:
             builder.row(
-                InlineKeyboardButton(text="₿ Криптовалютой", url=crypto_url)
+                InlineKeyboardButton(text="Криптовалюта", url=crypto_url)
             )
 
     # Stars
     if stars_enabled:
         builder.row(
             InlineKeyboardButton(
-                text="⭐ Оплатить звёздами",
+                text="Оплатить звёздами",
                 callback_data=f"pay_stars_tariff:{tariff_id}:{order_id}"
             )
         )
@@ -279,7 +245,7 @@ def payment_method_kb(
     if demo_enabled:
         builder.row(
             InlineKeyboardButton(
-                text="🏦 Демо оплата (РФ карта)", 
+                text="Тестовая оплата картой",
                 callback_data=f"demo_pay_tariff:{tariff_id}:{order_id}"
             )
         )
@@ -291,7 +257,7 @@ def payment_method_kb(
             balance_callback = f"balance_pay:{tariff_id}:0:{order_id}"
         builder.row(
             InlineKeyboardButton(
-                text="💎 Использовать баланс", 
+                text="Использовать баланс",
                 callback_data=balance_callback
             )
         )
@@ -300,19 +266,19 @@ def payment_method_kb(
     if not has_promocode:
         builder.row(
             InlineKeyboardButton(
-                text="🎟️ Использовать промокод",
+                text="Ввести промокод",
                 callback_data=f"use_promocode:{tariff_id}:{order_id}"
             )
         )
 
     # Назад к списку тарифов
     builder.row(
-        InlineKeyboardButton(text="◀️ Назад", callback_data="buy_key")
+        InlineKeyboardButton(text="К тарифам", callback_data="buy_key")
     )
     
     # На главную
     builder.row(
-        InlineKeyboardButton(text="🏠 На главную", callback_data="start")
+        InlineKeyboardButton(text="На главную", callback_data="start")
     )
 
     return builder.as_markup()
@@ -363,7 +329,7 @@ def balance_payment_kb(
         suffix = f":{tariff_id}:{key_id}" if key_id else f":{tariff_id}"
         builder.row(
             InlineKeyboardButton(
-                text="💎 Оплатить балансом",
+                text="Оплатить балансом",
                 callback_data=f"pay_with_balance{suffix}"
             )
         )
@@ -382,7 +348,7 @@ def balance_payment_kb(
         if 'card' in available_methods:
             builder.row(
                 InlineKeyboardButton(
-                    text="💳 Доплатить картой",
+                    text="Доплатить картой",
                     callback_data=f"pay_card_balance:{tariff_id}:{key_id if key_id else '0'}"
                 )
             )
@@ -390,14 +356,14 @@ def balance_payment_kb(
         if 'qr' in available_methods:
             builder.row(
                 InlineKeyboardButton(
-                    text="📱 Доплатить по QR (СБП)",
+                    text="Доплатить через СБП",
                     callback_data=f"pay_qr_balance:{tariff_id}:{key_id if key_id else '0'}:{order_id if order_id else '0'}"
                 )
             )
     
     back_cb = f"key_renew:{key_id}" if key_id else "buy_key"
     builder.row(
-        InlineKeyboardButton(text="⬅️ Назад", callback_data=back_cb)
+        InlineKeyboardButton(text="Назад", callback_data=back_cb)
     )
     
     return builder.as_markup()
@@ -432,22 +398,14 @@ def tariff_select_kb(tariffs: list, back_callback: str = "buy_key", order_id: st
         for tariff in tariff_list:
             # Если is_select_only - показываем все тарифы с callback select_tariff
             if is_select_only:
-                # Определяем цену для отображения
-                price_rub = tariff.get('price_rub', 0)
-                if price_rub and price_rub > 0:
-                    price_display = f"{price_rub} ₽"
+                from bot.utils.payment_flow_ui import period_label, rubles
+
+                if tariff.get("price_rub") and tariff["price_rub"] > 0:
+                    price_display = rubles(tariff["price_rub"])
                 else:
-                    price_usd = tariff['price_cents'] / 100
-                    price_str = f"{price_usd:g}".replace('.', ',')
-                    price_display = f"${price_str}"
-                
-                duration_days = int(tariff.get("duration_days") or 0)
-                months = max(1, round(duration_days / 30))
-                icon = {1: "🔹", 3: "⭐", 6: "💎", 12: "👑"}.get(months, "✨")
-                monthly = ""
-                if price_rub and price_rub > 0 and months > 1:
-                    monthly = f" · {round(price_rub / months)} ₽/мес"
-                text = f"{icon} {months} мес. · {price_display}{monthly}"
+                    price_display = "$" + f"{tariff['price_cents'] / 100:g}".replace(".", ",")
+                period = period_label(tariff) or tariff.get("name", "")
+                text = " · ".join(filter(None, (period, price_display)))
                 cb_data = f"{select_callback_prefix}{select_callback_suffix}:{tariff['id']}"
                 
                 builder.row(
@@ -461,45 +419,39 @@ def tariff_select_kb(tariffs: list, back_callback: str = "buy_key", order_id: st
                 price_str = f"{price_usd:g}".replace('.', ',')
                 price_display = f"${price_str}"
                 prefix = "crypto_pay"
-                emoji = '🪙'
             elif is_cards:
                 price_rub = tariff.get('price_rub')
                 if price_rub is None or price_rub <= 1:
                     continue
                 price_display = f"{price_rub} ₽"
                 prefix = "cards_pay"
-                emoji = '💳'
             elif is_demo:
                 price_rub = tariff.get('price_rub')
                 if price_rub is None or price_rub <= 1:
                     continue
                 price_display = f"{price_rub} ₽"
                 prefix = "demo_pay_tariff"
-                emoji = '🏦'
             elif is_qr:
                 price_rub = tariff.get('price_rub')
                 if price_rub is None or price_rub <= 0:
                     continue
                 price_display = f"{price_rub} ₽"
                 prefix = "qr_pay"
-                emoji = '📱'
             elif is_balance:
                 price_rub = tariff.get('price_rub')
                 if price_rub is None or price_rub <= 1:
                     continue
                 price_display = f"{price_rub} ₽"
                 prefix = "balance_pay"
-                emoji = '💎'
             else:
                 price_display = f"{tariff['price_stars']} звёзд"
                 prefix = "stars_pay"
-                emoji = '⭐'
                 
             cb_data = f"{prefix}:{tariff['id']}:{order_id}" if order_id else f"{prefix}:{tariff['id']}"
             
             builder.row(
                 InlineKeyboardButton(
-                    text=f"{emoji} {tariff['name']} — {price_display}",
+                    text=f"{tariff['name']} — {price_display}",
                     callback_data=cb_data
                 )
             )
@@ -516,7 +468,7 @@ def tariff_select_kb(tariffs: list, back_callback: str = "buy_key", order_id: st
             # Заголовок группы (кнопка-noop)
             builder.row(
                 InlineKeyboardButton(
-                    text=f"📂⬇ {group['name']}",
+                    text=f"{group['name']}",
                     callback_data="noop"
                 )
             )
@@ -526,8 +478,8 @@ def tariff_select_kb(tariffs: list, back_callback: str = "buy_key", order_id: st
         _add_tariff_buttons(tariffs)
     
     builder.row(
-        InlineKeyboardButton(text="← Назад", callback_data=back_callback),
-        InlineKeyboardButton(text="🏠 На главную", callback_data="start")
+        InlineKeyboardButton(text="Назад", callback_data=back_callback),
+        InlineKeyboardButton(text="На главную", callback_data="start")
     )
     
     return builder.as_markup()
@@ -537,7 +489,7 @@ def back_button_kb(back_callback: str = "start") -> InlineKeyboardMarkup:
     """Клавиатура с кнопкой 'На главную'."""
     builder = InlineKeyboardBuilder()
     builder.row(
-        InlineKeyboardButton(text="🏠 На главную", callback_data=back_callback)
+        InlineKeyboardButton(text="На главную", callback_data=back_callback)
     )
     return builder.as_markup()
 
@@ -551,8 +503,8 @@ def back_and_home_kb(back_callback: str) -> InlineKeyboardMarkup:
     """
     builder = InlineKeyboardBuilder()
     builder.row(
-        InlineKeyboardButton(text="⬅️ Назад", callback_data=back_callback),
-        InlineKeyboardButton(text="🏠 На главную", callback_data="start")
+        InlineKeyboardButton(text="Назад", callback_data=back_callback),
+        InlineKeyboardButton(text="На главную", callback_data="start")
     )
     return builder.as_markup()
 
@@ -566,7 +518,7 @@ def cancel_kb(cancel_callback: str) -> InlineKeyboardMarkup:
     """
     builder = InlineKeyboardBuilder()
     builder.row(
-        InlineKeyboardButton(text="❌ Отмена", callback_data=cancel_callback)
+        InlineKeyboardButton(text="Отмена", callback_data=cancel_callback)
     )
     return builder.as_markup()
 
@@ -581,12 +533,6 @@ def my_keys_list_kb(keys: list) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     
     for key in keys:
-        # Эмодзи статуса: 🟢 активен, 🔴 истёк, ⚪ выключен
-        if key['is_active']:
-            status_emoji = ""
-        else:
-            status_emoji = ""
-        
         builder.row(
             InlineKeyboardButton(
                 text=f"{key['display_name']}",
@@ -596,7 +542,7 @@ def my_keys_list_kb(keys: list) -> InlineKeyboardMarkup:
     
     # Кнопка «На главную» — последний ряд
     builder.row(
-        InlineKeyboardButton(text="🏠 На главную", callback_data="start")
+        InlineKeyboardButton(text="На главную", callback_data="start")
     )
     
     return builder.as_markup()
@@ -617,25 +563,25 @@ def key_manage_kb(key_id: int, is_unconfigured: bool = False, is_active: bool = 
     # Для активных подписок показываем кнопку "Показать подписку"
     if is_active and not is_unconfigured and not is_traffic_exhausted:
         builder.row(
-            InlineKeyboardButton(text="🔗 Показать подписку", callback_data=f"key:{key_id}")
+            InlineKeyboardButton(text="Показать подписку", callback_data=f"key:{key_id}")
         )
     
     # Для неактивных или с исчерпанным трафиком - кнопка продлить
     if not is_active or is_traffic_exhausted:
         builder.row(
-            InlineKeyboardButton(text="📈 Продлить", callback_data=f"key_renew:{key_id}")
+            InlineKeyboardButton(text="Продлить", callback_data=f"key_renew:{key_id}")
         )
     
     # Для ненастроенных - кнопка настроить
     if is_unconfigured:
         builder.row(
-            InlineKeyboardButton(text="⚙️ Настроить", callback_data=f"key_replace:{key_id}")
+            InlineKeyboardButton(text="Настроить", callback_data=f"key_replace:{key_id}")
         )
     
     # Последний ряд: Мои подписки и На главную
     builder.row(
         InlineKeyboardButton(text="Моя подписка", callback_data="my_keys"),
-        InlineKeyboardButton(text="🏠 На главную", callback_data="start")
+        InlineKeyboardButton(text="На главную", callback_data="start")
     )
     
     return builder.as_markup()
@@ -671,14 +617,14 @@ def key_renew_tariff_list_kb(tariffs: list, key_id: int) -> InlineKeyboardMarkup
         
         builder.row(
             InlineKeyboardButton(
-                text=f"📦 {tariff['name']} ({tariff['duration_days']} дн.) — {price_display}",
+                text=f"{tariff['name']} ({tariff['duration_days']} дн.) — {price_display}",
                 callback_data=f"key_renew_tariff:{key_id}:{tariff['id']}"
             )
         )
     
     builder.row(
-        InlineKeyboardButton(text="⬅️ Назад", callback_data=f"key:{key_id}"),
-        InlineKeyboardButton(text="🏠 На главную", callback_data="start")
+        InlineKeyboardButton(text="Назад", callback_data=f"key:{key_id}"),
+        InlineKeyboardButton(text="На главную", callback_data="start")
     )
     
     return builder.as_markup()
@@ -706,39 +652,33 @@ def renew_tariff_select_kb(tariffs: list, key_id: int, order_id: str = None, is_
             price_str = f"{price_usd:g}".replace('.', ',')
             price_display = f"${price_str}"
             prefix = "renew_pay_crypto"
-            emoji = '🪙'
         elif is_cards:
             price_rub = tariff.get('price_rub')
             if price_rub is None or price_rub <= 1:
                 continue
             price_display = f"{price_rub} ₽"
             prefix = "renew_pay_cards"
-            emoji = '💳'
         elif is_qr:
             price_rub = tariff.get('price_rub')
             if price_rub is None or price_rub <= 0:
                 continue
             price_display = f"{price_rub} ₽"
             prefix = "renew_pay_qr"
-            emoji = '📱'
         elif is_demo:
             price_rub = tariff.get('price_rub')
             if price_rub is None or price_rub <= 1:
                 continue
             price_display = f"{price_rub} ₽"
             prefix = "renew_demo_pay"
-            emoji = '🏦'
         elif is_balance:
             price_rub = tariff.get('price_rub')
             if price_rub is None or price_rub <= 1:
                 continue
             price_display = f"{price_rub} ₽"
             prefix = "balance_pay"
-            emoji = '💎'
         else:
             price_display = f"{tariff['price_stars']} звёзд"
             prefix = "renew_pay_stars"
-            emoji = '⭐'
             
         if is_balance:
             cb_data = f"{prefix}:{tariff['id']}:{key_id}"
@@ -749,14 +689,14 @@ def renew_tariff_select_kb(tariffs: list, key_id: int, order_id: str = None, is_
             
         builder.row(
             InlineKeyboardButton(
-                text=f"{emoji} {tariff['name']} — {price_display}",
+                text=f"{tariff['name']} — {price_display}",
                 callback_data=cb_data
             )
         )
     
     builder.row(
-        InlineKeyboardButton(text="⬅️ Назад", callback_data=f"key_renew:{key_id}"),
-        InlineKeyboardButton(text="🏠 На главную", callback_data="start")
+        InlineKeyboardButton(text="К тарифам", callback_data=f"key_renew:{key_id}"),
+        InlineKeyboardButton(text="На главную", callback_data="start")
     )
     
     return builder.as_markup()
@@ -802,39 +742,39 @@ def renew_payment_method_kb(
     # Единый порядок с WebApp: СБП → карта → криптовалюта.
     if yookassa_qr_enabled:
         callback_data = (f"sc:{key_id}:{tariff_id}:{order_id}" if order_id else f"renew_pay_qr:{key_id}:{tariff_id}") if tariff_id else f"renew_qr_tariff:{key_id}"
-        builder.row(InlineKeyboardButton(text="⚡ СБП", callback_data=callback_data, style="primary"))
+        builder.row(InlineKeyboardButton(text="СБП", callback_data=callback_data, style="primary"))
 
     if cards_enabled:
         callback_data = (f"renew_pay_cards:{key_id}:{tariff_id}:{order_id}" if order_id else f"renew_pay_cards:{key_id}:{tariff_id}") if tariff_id else f"renew_cards_tariff:{key_id}"
-        builder.row(InlineKeyboardButton(text="💳 Картой", callback_data=callback_data))
+        builder.row(InlineKeyboardButton(text="Банковская карта", callback_data=callback_data))
 
     if heleket_enabled:
         if tariff_id:
             cb = f"renew_heleket:{key_id}:{tariff_id}:{order_id}" if order_id else f"renew_heleket:{key_id}:{tariff_id}"
         else:
             cb = f"key_renew:{key_id}"
-        builder.row(InlineKeyboardButton(text="🪙 Crypto · USDT и др.", callback_data=cb))
+        builder.row(InlineKeyboardButton(text="Криптовалюта · Heleket", callback_data=cb))
 
     if cryptobot_enabled:
         if tariff_id:
             cb = f"renew_cbot:{key_id}:{tariff_id}:{order_id}" if order_id else f"renew_cbot:{key_id}:{tariff_id}"
         else:
             cb = f"key_renew:{key_id}"
-        builder.row(InlineKeyboardButton(text="💠 CryptoBot", callback_data=cb))
+        builder.row(InlineKeyboardButton(text="CryptoBot", callback_data=cb))
 
     if crypto_configured:
         if crypto_mode == 'simple':
             if tariff_id:
                 builder.row(
-                    InlineKeyboardButton(text="₿ Криптовалютой", callback_data=f"renew_pay_crypto:{key_id}:{tariff_id}:{order_id}" if order_id else f"renew_pay_crypto:{key_id}:{tariff_id}")
+                    InlineKeyboardButton(text="Криптовалютой", callback_data=f"renew_pay_crypto:{key_id}:{tariff_id}:{order_id}" if order_id else f"renew_pay_crypto:{key_id}:{tariff_id}")
                 )
             else:
                 builder.row(
-                    InlineKeyboardButton(text="₿ Криптовалютой", callback_data=f"renew_crypto_tariff:{key_id}")
+                    InlineKeyboardButton(text="Криптовалютой", callback_data=f"renew_crypto_tariff:{key_id}")
                 )
         elif crypto_url:
             builder.row(
-                InlineKeyboardButton(text="₿ Криптовалютой", url=crypto_url)
+                InlineKeyboardButton(text="Криптовалюта", url=crypto_url)
             )
 
     # Stars
@@ -842,14 +782,14 @@ def renew_payment_method_kb(
         if tariff_id:
             builder.row(
                 InlineKeyboardButton(
-                    text="⭐ Оплатить звёздами",
+                    text="Оплатить звёздами",
                     callback_data=f"renew_pay_stars:{key_id}:{tariff_id}:{order_id}" if order_id else f"renew_pay_stars:{key_id}:{tariff_id}"
                 )
             )
         else:
             builder.row(
                 InlineKeyboardButton(
-                    text="⭐ Оплатить звёздами",
+                    text="Оплатить звёздами",
                     callback_data=f"renew_stars_tariff:{key_id}"
                 )
             )
@@ -859,14 +799,14 @@ def renew_payment_method_kb(
         if tariff_id:
             builder.row(
                 InlineKeyboardButton(
-                    text="🏦 Демо оплата (РФ карта)",
+                    text="Тестовая оплата картой",
                     callback_data=f"renew_demo_pay:{key_id}:{tariff_id}:{order_id}" if order_id else f"renew_demo_pay:{key_id}:{tariff_id}"
                 )
             )
         else:
             builder.row(
                 InlineKeyboardButton(
-                    text="🏦 Демо оплата (РФ карта)",
+                    text="Тестовая оплата картой",
                     callback_data=f"renew_demo_tariffs:{key_id}"
                 )
             )
@@ -878,18 +818,18 @@ def renew_payment_method_kb(
             if order_id:
                 balance_callback = f"balance_pay:{tariff_id}:{key_id}:{order_id}"
             builder.row(
-                InlineKeyboardButton(text="💎 Использовать баланс", callback_data=balance_callback)
+                InlineKeyboardButton(text="Использовать баланс", callback_data=balance_callback)
             )
         else:
             builder.row(
-                InlineKeyboardButton(text="💎 Использовать баланс", callback_data=f"pay_use_balance:{key_id}")
+                InlineKeyboardButton(text="Использовать баланс", callback_data=f"pay_use_balance:{key_id}")
             )
     
     # Кнопка «Использовать промокод» (только если еще не применен)
     if tariff_id and not has_promocode:
         builder.row(
             InlineKeyboardButton(
-                text="🎟️ Использовать промокод",
+                text="Ввести промокод",
                 callback_data=f"use_promocode_renew:{key_id}:{tariff_id}:{order_id}" if order_id else f"use_promocode_renew:{key_id}:{tariff_id}"
             )
         )
@@ -898,14 +838,14 @@ def renew_payment_method_kb(
     if tariff_id:
         # Если тариф выбран - возвращаемся к выбору тарифа
         builder.row(
-            InlineKeyboardButton(text="⬅️ Назад", callback_data=f"key_renew:{key_id}"),
-            InlineKeyboardButton(text="🏠 На главную", callback_data="start")
+            InlineKeyboardButton(text="К тарифам", callback_data=f"key_renew:{key_id}"),
+            InlineKeyboardButton(text="На главную", callback_data="start")
         )
     else:
         # Если тариф не выбран - возвращаемся к ключу
         builder.row(
-            InlineKeyboardButton(text="⬅️ Назад", callback_data=f"key:{key_id}"),
-            InlineKeyboardButton(text="🏠 На главную", callback_data="start")
+            InlineKeyboardButton(text="Назад", callback_data=f"key:{key_id}"),
+            InlineKeyboardButton(text="На главную", callback_data="start")
         )
 
     return builder.as_markup()
@@ -927,8 +867,7 @@ def replace_server_list_kb(servers: list, key_id: int) -> InlineKeyboardMarkup:
     
     for server in servers:
         # Для пользователя не показываем сложные детали, только имя и статус
-        status_emoji = "" if server.get('is_active') else "🔴"
-        text = f"{server['name']}"
+        text = server["name"] if server.get("is_active") else f"{server['name']} · недоступен"
         
         builder.row(
             InlineKeyboardButton(
@@ -938,7 +877,7 @@ def replace_server_list_kb(servers: list, key_id: int) -> InlineKeyboardMarkup:
         )
     
     builder.row(
-        InlineKeyboardButton(text="❌ Отмена", callback_data=f"key:{key_id}")
+        InlineKeyboardButton(text="Отмена", callback_data=f"key:{key_id}")
     )
     
     return builder.as_markup()
@@ -967,7 +906,7 @@ def replace_inbound_list_kb(inbounds: list, key_id: int) -> InlineKeyboardMarkup
         )
     
     builder.row(
-        InlineKeyboardButton(text="⬅️ Назад", callback_data=f"key_replace:{key_id}")
+        InlineKeyboardButton(text="Назад", callback_data=f"key_replace:{key_id}")
     )
     
     return builder.as_markup()
@@ -984,13 +923,13 @@ def replace_confirm_kb(key_id: int) -> InlineKeyboardMarkup:
     
     builder.row(
         InlineKeyboardButton(
-            text="✅ Да, заменить",
+            text="Заменить ключ", style="danger",
             callback_data="replace_confirm"
         )
     )
     builder.row(
         InlineKeyboardButton(
-            text="❌ Отмена",
+            text="Отмена",
             callback_data=f"key:{key_id}"
         )
     )
@@ -1011,8 +950,7 @@ def new_key_server_list_kb(servers: list) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     
     for server in servers:
-        status_emoji = "" if server.get('is_active') else "🔴"
-        text = f"{server['name']}"
+        text = server["name"] if server.get("is_active") else f"{server['name']} · недоступен"
         
         builder.row(
             InlineKeyboardButton(
@@ -1025,7 +963,7 @@ def new_key_server_list_kb(servers: list) -> InlineKeyboardMarkup:
     # но логика бота пока этого не предусматривает -> pending order останется paid но без vpn_key_id.
     # TODO: Реализовать "досоздание" ключа позже.
     builder.row(
-        InlineKeyboardButton(text="🏠 На главную", callback_data="start")
+        InlineKeyboardButton(text="На главную", callback_data="start")
     )
     
     return builder.as_markup()
@@ -1053,7 +991,7 @@ def new_key_inbound_list_kb(inbounds: list) -> InlineKeyboardMarkup:
         )
     
     builder.row(
-        InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_server_select") # спец. callback для возврата
+        InlineKeyboardButton(text="Назад", callback_data="back_to_server_select") # спец. callback для возврата
     )
     
     return builder.as_markup()
@@ -1071,41 +1009,34 @@ def key_issued_kb() -> InlineKeyboardMarkup:
     
     # Первый ряд
     builder.row(
-        InlineKeyboardButton(text="📄 Инструкция", callback_data="device_instructions"),
+        InlineKeyboardButton(text="Инструкция", callback_data="device_instructions"),
         InlineKeyboardButton(text="Моя подписка", callback_data="my_keys")
     )
     
     # Второй ряд
     builder.row(
-        InlineKeyboardButton(text="🏠 На главную", callback_data="start")
+        InlineKeyboardButton(text="На главную", callback_data="start")
     )
     
     return builder.as_markup()
 
 
 def device_instructions_kb() -> InlineKeyboardMarkup:
-    """
-    Клавиатура выбора устройства для инструкции.
-    
-    Layout:
-    1. Apple
-    2. Android
-    3. Windows
-    4. Назад | На главную
-    """
+    """Выбор платформы для пошаговой инструкции в чате."""
     builder = InlineKeyboardBuilder()
     
     builder.row(
-        InlineKeyboardButton(text="Apple", callback_data="instruction_apple")
+        InlineKeyboardButton(text="iPhone, iPad или Mac", callback_data="instruction_apple")
     )
     builder.row(
-        InlineKeyboardButton(text="Android", callback_data="instruction_android")
+        InlineKeyboardButton(text="Android", callback_data="instruction_android"),
+        InlineKeyboardButton(text="Windows", callback_data="instruction_windows"),
     )
     builder.row(
-        InlineKeyboardButton(text="Windows", callback_data="instruction_windows")
+        InlineKeyboardButton(text="Linux", callback_data="instruction_linux")
     )
     builder.row(
-        InlineKeyboardButton(text="Назад", callback_data="my_keys"),
+        InlineKeyboardButton(text="Назад", callback_data="bot_connect"),
         InlineKeyboardButton(text="На главную", callback_data="start")
     )
     
@@ -1122,10 +1053,10 @@ def instruction_apple_kb() -> InlineKeyboardMarkup:
     
     # Кнопка скачивания Hiddify
     builder.row(
-        InlineKeyboardButton(text="📥 Скачать Hiddify", url="https://apps.apple.com/app/hiddify-proxy-vpn/id6596777532")
+        InlineKeyboardButton(text="Скачать Hiddify", url="https://apps.apple.com/app/hiddify-proxy-vpn/id6596777532")
     )
     builder.row(
-        InlineKeyboardButton(text="⬅️ Назад", callback_data="device_instructions")
+        InlineKeyboardButton(text="Назад", callback_data="device_instructions")
     )
     
     return builder.as_markup()
@@ -1141,10 +1072,10 @@ def instruction_android_kb() -> InlineKeyboardMarkup:
     
     # Кнопка скачивания Hiddify
     builder.row(
-        InlineKeyboardButton(text="📥 Скачать Hiddify", url="https://play.google.com/store/apps/details?id=app.hiddify.com")
+        InlineKeyboardButton(text="Скачать Hiddify", url="https://play.google.com/store/apps/details?id=app.hiddify.com")
     )
     builder.row(
-        InlineKeyboardButton(text="⬅️ Назад", callback_data="device_instructions")
+        InlineKeyboardButton(text="Назад", callback_data="device_instructions")
     )
     
     return builder.as_markup()
@@ -1152,16 +1083,16 @@ def instruction_android_kb() -> InlineKeyboardMarkup:
 
 def instruction_windows_kb() -> InlineKeyboardMarkup:
     """
-    Клавиатура для инструкции Windows с кнопкой скачивания НАРР.
+    Устаревшая клавиатура загрузки Hiddify для Windows.
     """
     builder = InlineKeyboardBuilder()
     
     # Кнопка скачивания НАРР
     builder.row(
-        InlineKeyboardButton(text="1️⃣Скачать НАРР", url="https://github.com/hiddify/hiddify-next/releases/latest")
+        InlineKeyboardButton(text="Скачать Hiddify", url="https://github.com/hiddify/hiddify-next/releases/latest")
     )
     builder.row(
-        InlineKeyboardButton(text="⬅️ Назад", callback_data="device_instructions")
+        InlineKeyboardButton(text="Назад", callback_data="device_instructions")
     )
     
     return builder.as_markup()
@@ -1177,10 +1108,10 @@ def trial_sub_kb() -> InlineKeyboardMarkup:
     """
     builder = InlineKeyboardBuilder()
     builder.row(
-        InlineKeyboardButton(text="✅ Активировать", callback_data="trial_activate")
+        InlineKeyboardButton(text="Активировать", style="primary", callback_data="trial_activate")
     )
     builder.row(
-        InlineKeyboardButton(text="🏠 На главную", callback_data="start")
+        InlineKeyboardButton(text="На главную", callback_data="start")
     )
     return builder.as_markup()
 
@@ -1203,15 +1134,17 @@ def yookassa_qr_kb(
         back_callback: Каллбэк для кнопки «Назад»
         qr_url: Ссылка на оплату (URL)
     """
+    from bot.utils.payment_flow_ui import rubles
+
     builder = InlineKeyboardBuilder()
     
     if qr_url:
-        amount_label = f" {amount_rub:g} ₽" if amount_rub is not None else ""
+        amount_label = f" {rubles(amount_rub)}" if amount_rub is not None else ""
         builder.row(
-            InlineKeyboardButton(text=f"💳 Оплатить{amount_label} через СБП", url=qr_url)
+            InlineKeyboardButton(text=f"Оплатить{amount_label} через СБП", url=qr_url, style="primary")
         )
     builder.row(
-        InlineKeyboardButton(text="✕ Отменить", callback_data=back_callback),
+        InlineKeyboardButton(text="К способам оплаты" if back_callback.startswith("payment_return:") else "Назад", callback_data=back_callback),
     )
     return builder.as_markup()
 
@@ -1224,16 +1157,18 @@ def crypto_payment_kb(
     amount_rub: float | None = None,
 ) -> InlineKeyboardMarkup:
     """Клавиатура счёта криптовалютой (Heleket или CryptoBot)."""
+    from bot.utils.payment_flow_ui import rubles
+
     builder = InlineKeyboardBuilder()
-    amount_label = f" {amount_rub:g} ₽" if amount_rub is not None else ""
+    amount_label = f" {rubles(amount_rub)}" if amount_rub is not None else ""
     if gateway == "cryptobot":
-        pay_label = f"💠 Оплатить{amount_label} в CryptoBot"
+        pay_label = f"Оплатить{amount_label} в CryptoBot"
     else:
-        pay_label = f"🪙 Оплатить{amount_label} криптой"
+        pay_label = f"Оплатить{amount_label} через Heleket"
     if payment_url:
         builder.row(InlineKeyboardButton(text=pay_label, url=payment_url, style="primary"))
-    builder.row(InlineKeyboardButton(text="✅ Проверить оплату", callback_data=f"check_crypto:{order_id}"))
-    builder.row(InlineKeyboardButton(text="✕ Отменить", callback_data=back_callback))
+    builder.row(InlineKeyboardButton(text="Проверить оплату", callback_data=f"check_crypto:{order_id}"))
+    builder.row(InlineKeyboardButton(text="К способам оплаты" if back_callback.startswith("payment_return:") else "Назад", callback_data=back_callback))
     return builder.as_markup()
 
 
@@ -1246,8 +1181,7 @@ def referral_menu_kb() -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     
     builder.row(
-        InlineKeyboardButton(text="⬅️ Назад", callback_data="start"),
-        InlineKeyboardButton(text="🏠 На главную", callback_data="start")
+        InlineKeyboardButton(text="На главную", callback_data="start")
     )
     return builder.as_markup()
 

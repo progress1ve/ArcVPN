@@ -2,7 +2,7 @@
 
 - Visual style, bot artwork, theme tokens and UI checklist: [ArcVPN design system](../DESIGN.md).
 
-- Bot runtime: `bot/`
+- Bot runtime: `bot/`. [Telegram navigation, messages and compatibility](../docs/design/telegram.md)
 - Customer cabinet and Telegram Mini App at `/app` use React + TypeScript. `webapp/src/main.js` selects the entry. `webapp/src/cabinet/index.tsx` mounts `Cabinet.tsx`. See `screens/`, `components/`, `hooks/`, `lib/` and `styles/` for the live cabinet. Shared transport and Telegram integration are in `webapp/src/lib/api.js` and `telegram.js`.
 - The public landing stays on Svelte in `webapp/src/Root.svelte` and `webapp/src/views/LandingPage.svelte`. `HomeFlowPreview.svelte` is the earlier cabinet. Vite builds `webapp_dist/` without removing previous hashed assets. Keep `assets/import-incy-v1.js` stable.
 - Customer test coverage lives in `webapp/tests/` and `tests/test_cabinet_checkout.py`. Check with `npm run typecheck`, `npm run build` and `npm test` from `webapp/`. Playwright exercises the built entry against intercepted API fixtures. `ARC_CABINET_CHROME=chrome` selects installed Chrome.

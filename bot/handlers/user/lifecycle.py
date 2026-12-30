@@ -11,28 +11,36 @@ from bot.services.vpn_api import extend_key_on_server
 router = Router()
 
 RATING_MESSAGE = Text(
-    "💙 ", Bold("Поможете сделать ArcVPN лучше?"), "\n\n",
-    "Пробная подписка работает уже день. Что нам важнее всего улучшить?\n\n"
-    "Выберите один вариант — так мы быстрее поймём, что действительно мешает."
+    Bold("Как работает ArcVPN?"), "\n\n",
+    "Выберите один ответ. Если проблем несколько, отметьте главную.",
 )
 RATING_CAPTION = RATING_MESSAGE.as_html()
-RATING_THANK_YOU = Text("💙 ", Bold("Спасибо за ответ!"), "\n\nМы сохранили его и используем при следующих улучшениях ArcVPN.")
+RATING_THANK_YOU = Text(Bold("Спасибо за отзыв"))
 WINBACK_MESSAGE = Text(
-    "👋 ", Bold("Ваша подписка закончилась"), "\n\n",
-    "Расскажите, почему не стали продлевать. За один ответ мы сразу подарим ",
-    Bold("3 дня ArcVPN"), ", чтобы вы могли проверить сервис ещё раз.",
+    Bold("Подписка закончилась"), "\n\n",
+    "Почему вы решили не продлевать подписку? За ответ добавим ",
+    Bold("3 дня ArcVPN"), ".",
 )
 RATING_CHOICES = {"great", "connection", "speed", "service", "setup", "other"}
 
 
 def rating_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="💙 Всё работает отлично", callback_data="lifecycle_rating:great")],
-        [InlineKeyboardButton(text="🔌 Не подключается или нестабильно", callback_data="lifecycle_rating:connection")],
-        [InlineKeyboardButton(text="🐢 Низкая скорость", callback_data="lifecycle_rating:speed")],
-        [InlineKeyboardButton(text="📱 Не работает нужный сервис", callback_data="lifecycle_rating:service")],
-        [InlineKeyboardButton(text="🧩 Сложно настроить", callback_data="lifecycle_rating:setup")],
-        [InlineKeyboardButton(text="💬 Другое", callback_data="lifecycle_rating:other")],
+        [InlineKeyboardButton(text="Всё работает", callback_data="lifecycle_rating:great")],
+        [InlineKeyboardButton(text="Проблемы с подключением", callback_data="lifecycle_rating:connection")],
+        [InlineKeyboardButton(text="Низкая скорость", callback_data="lifecycle_rating:speed")],
+        [InlineKeyboardButton(text="Не работает нужный сервис", callback_data="lifecycle_rating:service")],
+        [InlineKeyboardButton(text="Сложно настроить", callback_data="lifecycle_rating:setup")],
+        [InlineKeyboardButton(text="Другое", callback_data="lifecycle_rating:other")],
+    ])
+
+
+def winback_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="Дорого", callback_data="lifecycle_winback:expensive")],
+        [InlineKeyboardButton(text="VPN работал нестабильно", callback_data="lifecycle_winback:quality")],
+        [InlineKeyboardButton(text="Пользуюсь другим VPN", callback_data="lifecycle_winback:competitor")],
+        [InlineKeyboardButton(text="Другая причина", callback_data="lifecycle_winback:other")],
     ])
 
 
@@ -118,24 +126,24 @@ async def lifecycle_rating(callback: CallbackQuery):
             await callback.message.edit_caption(**RATING_MESSAGE.as_caption_kwargs(), reply_markup=rating_keyboard())
             await callback.answer("Выберите другой вариант")
         else:
-            await callback.answer("Ответ уже завершён")
+            await callback.answer("Этот опрос уже закрыт")
         return
     if answer in {"1", "3", "5"}:
         await callback.message.edit_caption(**RATING_MESSAGE.as_caption_kwargs(), reply_markup=rating_keyboard())
-        await callback.answer("Опрос обновлён — выберите вариант ниже")
+        await callback.answer("Выберите ответ в обновлённом опросе")
         return
     saved, _ = _record_rating_answer(callback.from_user.id, answer)
-    await callback.answer("Выберите вариант или вернитесь назад" if saved and answer in {"other", "service"}
-                          else "Спасибо! Ответ сохранён 💙" if saved else "Вы уже оценили ArcVPN")
+    await callback.answer(None if saved else "Этот опрос уже закрыт")
     if saved:
         if answer in {"other", "service"}:
             await callback.message.edit_caption(
-                **Text("💙 ", Bold("Расскажите подробнее"), "\n\nНапишите ответ на сообщение ниже или вернитесь к выбору.").as_caption_kwargs(),
+                **Text(Bold("Расскажите подробнее"), "\n\nОтветьте на вопрос ниже или выберите другой вариант.").as_caption_kwargs(),
                 reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-                    [InlineKeyboardButton(text="↩️ К выбору", callback_data="lifecycle_rating:back")],
+                    [InlineKeyboardButton(text="Изменить ответ", callback_data="lifecycle_rating:back")],
                 ]),
             )
-            prompt = ("Напишите, пожалуйста, что именно стоит улучшить."
+            # Keep the matching phrases below so replies to earlier prompts also work.
+            prompt = ("Напишите, что именно стоит улучшить."
                       if answer == "other" else "Напишите, какой сайт или приложение не работает.")
             await callback.message.answer(
                 prompt,
@@ -148,9 +156,9 @@ async def lifecycle_rating(callback: CallbackQuery):
 @router.message(F.reply_to_message.text.contains("что именно стоит улучшить") | F.reply_to_message.text.contains("какой сайт или приложение"))
 async def lifecycle_rating_details(message: Message):
     if _record_rating_detail(message.from_user.id, message.text or ""):
-        await message.answer("Записали подробности, спасибо 💙")
+        await message.answer("Спасибо за подробности.")
     else:
-        await message.answer("Этот ответ уже не ожидается. Выберите вариант в опросе.")
+        await message.answer("Ответить на этот вопрос уже нельзя. Вернитесь к опросу.")
 
 
 @router.callback_query(F.data.startswith("lifecycle_winback:"))
@@ -158,29 +166,31 @@ async def lifecycle_winback(callback: CallbackQuery):
     reason = callback.data.rsplit(":", 1)[-1]
     saved, user_id = _record_answer(callback.from_user.id, "expired_winback", reason)
     if not saved or user_id is None:
-        await callback.answer("Бонус уже был начислен", show_alert=True)
+        await callback.answer("Этот опрос уже закрыт", show_alert=True)
         return
     with get_db() as conn:
         key = conn.execute(
             "SELECT id FROM vpn_keys WHERE user_id = ? ORDER BY expires_at DESC LIMIT 1", (user_id,)
         ).fetchone()
+    extended = False
     if key:
         key_id = int(key["id"])
-        extend_vpn_key(key_id, 3)
+        extended = extend_vpn_key(key_id, 3)
         await extend_key_on_server(key_id, 3)
-    await callback.answer("Подарили 3 дня подписки 🎁", show_alert=True)
+    await callback.answer()
+    if extended:
+        result = Text(Bold("Подписку продлили на 3 дня"), "\n\nСпасибо за отзыв.")
+        action = InlineKeyboardButton(text="Моя подписка", callback_data="my_keys", style="primary")
+    else:
+        result = Text(Bold("Отзыв сохранён"), "\n\nНе удалось добавить 3 дня. Напишите в поддержку.")
+        action = InlineKeyboardButton(text="Помощь", callback_data="bot_help", style="primary")
     await callback.message.edit_caption(
-        **Text(
-            "🎁 ", Bold("3 дня уже добавлены"), "\n\n",
-            "Проверьте ArcVPN ещё раз. Если решите остаться — выгоднее всего тарифы "
-            "на 3–12 месяцев: от 80 ₽ в месяц."
-        ).as_caption_kwargs(),
-        reply_markup=None,
+        **result.as_caption_kwargs(),
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[action]]),
     )
     if reason == "competitor":
         await callback.message.answer(
-            "Спасибо за ответ — для нас это очень ценно ❤️\n\n"
-            "Напишите, пожалуйста, название VPN, которым вы пользуетесь, и почему решили выбрать его.",
+            "Если хотите, напишите название VPN и почему вы его выбрали.",
             reply_markup=ForceReply(input_field_placeholder="Название VPN и причина выбора"),
         )
 
@@ -188,14 +198,8 @@ async def lifecycle_winback(callback: CallbackQuery):
 @router.callback_query(F.data == "lifecycle_offer:reason")
 async def lifecycle_offer_reason(callback: CallbackQuery):
     """Open the existing reason survey from a trial conversion offer."""
-    kb = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="💸 Дорого", callback_data="lifecycle_winback:expensive")],
-        [InlineKeyboardButton(text="📉 Плохо работало", callback_data="lifecycle_winback:quality")],
-        [InlineKeyboardButton(text="🔄 Пользуюсь другим VPN", callback_data="lifecycle_winback:competitor")],
-        [InlineKeyboardButton(text="💬 Другое", callback_data="lifecycle_winback:other")],
-    ])
     await callback.answer()
-    await callback.message.edit_reply_markup(reply_markup=kb)
+    await callback.message.edit_caption(**WINBACK_MESSAGE.as_caption_kwargs(), reply_markup=winback_keyboard())
 
 
 @router.message(F.reply_to_message.text.contains("название VPN"))
@@ -209,4 +213,4 @@ async def lifecycle_competitor_details(message: Message):
             WHERE user_id=(SELECT id FROM users WHERE telegram_id=?)
               AND event_key='expired_winback' AND answer='competitor'
         """, (details, message.from_user.id))
-    await message.answer("Записали, спасибо! Это поможет нам стать лучше 💙")
+    await message.answer("Спасибо за подробности.")

@@ -130,7 +130,7 @@ def test_onboarding_opens_device_selection_after_trial_is_ready(monkeypatch):
     monkeypatch.setenv("WEBAPP_URL", "https://example.test/")
     markup = create_onboarding_kb(trial_ready=True)
     buttons = [button for row in markup.inline_keyboard for button in row]
-    assert [button.text for button in buttons] == ["🚀 Подключиться", "Меню бота", "Нужна помощь"]
+    assert [button.text for button in buttons] == ["Настроить устройство", "Главное меню", "Помощь"]
     assert buttons[0].web_app.url == "https://example.test/app/?screen=connect"
     assert buttons[2].callback_data == "bot_help"
 
@@ -140,7 +140,7 @@ def test_onboarding_opens_device_selection_after_trial_is_ready(monkeypatch):
 
     text = trial_welcome_text({"first_name": "Alex"}, {"trial_days": 25, "trial_traffic_gb": 5})
     assert "25 дней" in text
-    assert "Для специальных профилей — <b>5 ГБ</b>" in text
+    assert "Для режима обхода · <b>5 ГБ LTE</b>" in text
     assert "Серверов:" not in text
 
 
@@ -175,16 +175,16 @@ def test_trial_discount_button_opens_unrestricted_catalog(monkeypatch):
 
 def test_tariff_catalog_always_contains_structured_products():
     tariffs = [
-        {"product_code": "economy", "price_rub": 931, "period_months": 12},
-        {"product_code": "standard", "price_rub": 1469, "period_months": 12},
-        {"product_code": "family", "price_rub": 3389, "period_months": 12},
+        {"product_code": "economy", "device_limit": 2, "lte_quota_gb": 0, "price_rub": 931, "period_months": 12},
+        {"product_code": "standard", "device_limit": 3, "lte_quota_gb": 45, "price_rub": 1469, "period_months": 12},
+        {"product_code": "family", "device_limit": 8, "lte_quota_gb": 115, "price_rub": 3389, "period_months": 12},
     ]
     text = build_tariff_catalog_text(tariffs)
     assert all(name in text for name in ("Эконом", "Стандарт", "Семейный"))
     assert "78 ₽/мес" in text
     assert "122 ₽/мес" in text
     assert "45 ГБ LTE" in text
-    assert "115 ГБ обхода" in text
+    assert "115 ГБ LTE" in text
     assert "8 устройств" in text
 
 def test_start_devices_match_active_slots(monkeypatch):
@@ -210,22 +210,22 @@ def test_start_devices_match_active_slots(monkeypatch):
     assert db_webapp.get_device_usage(345) == (0, 3)
     assert db_webapp.get_device_usage(456) is None
     user = {"telegram_id": 123}
-    text = build_fallback_home_text(user, {"is_active": True, "lte_quota_gb": 5})
+    text = build_fallback_home_text(user, {"is_active": True, "lte_quota_gb": 5, "lte_used_bytes": 0})
     trial = trial_welcome_text(user, {"trial_days": 7, "trial_traffic_gb": 5})
     for content in [text, trial]:
-        assert "Подключено устройств: <b>2 из 8</b>" in content
+        assert "Устройства · <b>2 из 8</b>" in content
         assert "Основной трафик" not in content
-    assert "5.0 ГБ" in text
+    assert "5 из 5 ГБ" in text
     assert "5 ГБ" in trial
-    assert "Подключено устройств" not in build_fallback_home_text(user, None)
+    assert "Устройства" not in build_fallback_home_text(user, None)
     con.close()
-    assert "Подключено устройств: <b>—</b>" in build_fallback_home_text(user, {"is_active": True})
+    assert "Устройства · <b>—</b>" in build_fallback_home_text(user, {"is_active": True})
 
 
 def test_telegram_covers_keep_long_messages_readable():
     from bot.handlers.user.start import _cabinet_banner
     from bot.utils.payment_flow_ui import payment_cover
 
-    assert _cabinet_banner().path.name == "arc-cabinet-v10.png"
+    assert _cabinet_banner().path.name == "arc-home-v1.jpg"
     assert payment_cover("Оплата").path.name == "arc-payment-v5.png"
     assert payment_cover("а" * 1025) is None

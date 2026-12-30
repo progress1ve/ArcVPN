@@ -1,7 +1,5 @@
 import logging
-import uuid
-import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Any, Dict, Optional
 from aiogram import Router, F
@@ -11,10 +9,9 @@ from aiogram.fsm.context import FSMContext
 from aiogram.exceptions import TelegramForbiddenError
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from config import ADMIN_IDS
-from database.requests import get_or_create_user, is_user_banned, get_all_servers, get_setting, is_referral_enabled, get_user_by_referral_code, set_user_referrer
-from bot.keyboards.user import main_menu_kb
-from bot.states.user_states import RenameKey, ReplaceKey
-from bot.utils.text import escape_html, safe_edit_or_send
+from database.requests import get_or_create_user, is_user_banned, get_setting, is_referral_enabled, get_user_by_referral_code, set_user_referrer
+from bot.utils.user_ui import app_button, button, keyboard, lte_line, show_menu, with_lte_balance
+from bot.utils.text import safe_edit_or_send
 
 logger = logging.getLogger(__name__)
 
@@ -57,9 +54,9 @@ def _format_bytes(value: int) -> str:
     if gb >= 100:
         return f"{gb:.0f} ГБ"
     if gb >= 10:
-        return f"{gb:.1f} ГБ".replace(".0 ", " ")
+        return f"{gb:.1f} ГБ".replace(".0 ", " ").replace(".", ",")
     if gb >= 1:
-        return f"{gb:.1f} ГБ"
+        return f"{gb:.1f} ГБ".replace(".0 ", " ").replace(".", ",")
     return f"{value / (1024 ** 2):.0f} МБ"
 
 
@@ -78,17 +75,38 @@ def _plural_days(value: int) -> str:
     return f"{value} {word}"
 
 
-def _days_left(expires_at: Any) -> int:
+def _expiry(expires_at: Any) -> Optional[datetime]:
     if not expires_at:
-        return 0
+        return None
     try:
-        expires = datetime.fromisoformat(str(expires_at).replace("Z", "+00:00"))
-        if expires.tzinfo is None:
-            expires = expires.replace(tzinfo=timezone.utc)
-        seconds = (expires - datetime.now(timezone.utc)).total_seconds()
-        return max(0, int((seconds + 86399) // 86400))
+        dt = datetime.fromisoformat(str(expires_at).replace("Z", "+00:00"))
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
     except (TypeError, ValueError):
+        return None
+
+
+def _days_left(expires_at: Any) -> int:
+    expires = _expiry(expires_at)
+    if not expires:
         return 0
+    import math
+    return max(0, math.ceil((expires - datetime.now(timezone.utc)).total_seconds() / 86400))
+
+
+def _expiry_label(expires_at: Any) -> str:
+    expires = _expiry(expires_at)
+    if not expires:
+        return ""
+    msk = timezone(timedelta(hours=3))
+    dt = expires.astimezone(msk)
+    months = ("января", "февраля", "марта", "апреля", "мая", "июня",
+              "июля", "августа", "сентября", "октября", "ноября", "декабря")
+    date = f"{dt.day} {months[dt.month - 1]}"
+    if dt.year != datetime.now(msk).year:
+        date += f" {dt.year}"
+    if _days_left(expires_at) <= 1:
+        date += f", {dt:%H:%M} МСК"
+    return date
 
 
 def _device_line(user: dict) -> str:
@@ -100,167 +118,68 @@ def _device_line(user: dict) -> str:
         logger.warning("Device summary unavailable for the start menu")
         usage = None
     if usage is None:
-        return "Подключено устройств: <b>—</b>"
+        return "Устройства · <b>—</b>"
     used, limit = usage
-    return f"Подключено устройств: <b>{used} из {limit}</b>"
+    return f"Устройства · <b>{used} из {limit}</b>"
 
 
 def _cabinet_banner() -> Optional[FSInputFile]:
-    cover = Path(__file__).resolve().parents[2] / "assets" / "arc-cabinet-v10.png"
+    cover = Path(__file__).resolve().parents[2] / "assets" / "arc-home-v1.jpg"
     return FSInputFile(cover) if cover.is_file() else None
 
 
-def build_fallback_home_text(user: dict, primary_key: Optional[Dict[str, Any]]) -> str:
-    """Компактный резервный кабинет без внутренних технических деталей."""
-    first_name = escape_html(user.get("first_name") or "друг")
+def build_fallback_home_text(user: dict, primary_key: Optional[Dict[str, Any]], *,
+                             recurring: bool = False) -> str:
+    from database.requests import is_traffic_exhausted
+
     if not primary_key:
-        return (
-            f"<b>ArcVPN</b>\n\n"
-            f"{first_name}, подписка ещё не оформлена.\n"
-            "Выберите тариф — после оплаты доступ появится автоматически.\n\n"
-            "<blockquote>Основное управление доступно в приложении ArcVPN.</blockquote>"
-        )
-
-    active = bool(primary_key.get("is_active"))
-    days = _days_left(primary_key.get("expires_at"))
-    status = "Подписка активна" if active else "Подписка закончилась"
-    status_icon = "●" if active else "○"
-    lte_quota = max(0, int(primary_key.get("lte_quota_gb") or 0)) * 1024**3
-    lte_used = max(0, int(primary_key.get("lte_used_bytes") or 0))
-    lte_line = (
-        f"Обход глушилок: <b>{_format_bytes(max(0, lte_quota - lte_used))}</b> из "
-        f"<b>{_format_bytes(lte_quota)}</b>"
-        if lte_quota else "Обход глушилок: <b>не входит в тариф</b>"
-    )
-
-    if active:
-        access_line = f"Осталось: <b>{_plural_days(days)}</b>"
-        hint = "Откройте ArcVPN или выберите нужное действие ниже."
-    else:
-        access_line = "Доступ приостановлен"
-        hint = "Продлите подписку — доступ восстановится автоматически."
-
-    return (
-        f"<b>ArcVPN</b>\n\n"
-        f"{status_icon} <b>{status}</b>\n"
-        f"{access_line}\n"
-        f"{_device_line(user)}\n"
-        f"{lte_line}\n\n"
-        f"<blockquote>{hint}</blockquote>"
-    )
+        return "<b>У вас пока нет подписки</b>\n\nВыберите тариф по числу устройств и объёму LTE."
+    expiry = primary_key.get("expires_at")
+    date = _expiry_label(expiry)
+    if not primary_key.get("is_active"):
+        when = f"Срок истёк {date}. " if date else ""
+        return f"<b>Подписка закончилась</b>\n\n{when}Продлите подписку, чтобы снова пользоваться VPN."
+    if is_traffic_exhausted(primary_key):
+        return "<b>Обычный трафик закончился</b>\n\nЧтобы восстановить доступ, продлите подписку."
+    days = _days_left(expiry)
+    term = f"До {date}" if date else ""
+    if days > 1:
+        term = f"Ещё <b>{_plural_days(days)}</b> · до {date}"
+    if recurring:
+        term += "\nАвтопродление включено"
+    text = "<b>Подписка активна</b>"
+    if term:
+        text += "\n\n" + term.strip()
+    return text + f"\n\n<blockquote>{_device_line(user)}\n{lte_line(primary_key)}</blockquote>"
 
 
 def create_onboarding_kb(*, trial_ready: bool) -> InlineKeyboardMarkup:
-    """Открывает установку VPN для выданного триала или кабинет для проверки подписки."""
-    from aiogram.types import WebAppInfo
-    import os, config
-    webapp_url = os.getenv("WEBAPP_URL", config.SUBSCRIPTION_URL)
-    builder = InlineKeyboardBuilder()
-    cabinet_url = f"{webapp_url.rstrip('/')}/app/"
-    builder.row(InlineKeyboardButton(
-        text="🚀 Подключиться" if trial_ready else "Открыть кабинет",
-        web_app=WebAppInfo(url=f"{cabinet_url}?screen=connect" if trial_ready else cabinet_url),
-        style="primary",
-    ))
-    builder.row(InlineKeyboardButton(
-        text="Меню бота",
-        callback_data="start",
-    ))
-    builder.row(InlineKeyboardButton(text="Нужна помощь", callback_data="bot_help"))
-    return builder.as_markup()
+    return keyboard(
+        [app_button("Настроить устройство", "connect", primary=True) if trial_ready
+         else app_button("Открыть кабинет", primary=True)],
+        [button("Главное меню", "start"), button("Помощь", "bot_help")],
+    )
 
 
 def trial_welcome_text(user: dict, trial_result: Optional[dict]) -> str:
-    first_name = escape_html(user.get("first_name") or "друг")
-    if trial_result:
-        days = int(trial_result.get("trial_days") or 0)
-        traffic = int(trial_result.get("trial_traffic_gb") or 0)
-        traffic_line = f"\nДля специальных профилей — <b>{traffic} ГБ</b>." if traffic > 0 else ""
-        return (
-            f"👋 <b>{first_name}, добро пожаловать в ArcVPN!</b>\n\n"
-            f"Пробная подписка готова. У вас <b>{_plural_days(days)} бесплатно</b>.\n"
-            f"{_device_line(user)}{traffic_line}\n\n"
-            "Нажмите «Подключиться» и выберите своё устройство. "
-            "Кабинет подскажет, какое приложение установить и как добавить подписку."
-        )
+    if not trial_result:
+        return "<b>Проверить подписку</b>\n\nОткройте кабинет, чтобы узнать, доступно ли подключение."
+    days = int(trial_result.get("trial_days") or 0)
+    traffic = int(trial_result.get("trial_traffic_gb") or 0)
+    title = f"{_plural_days(days)} бесплатно" if days else "Пробная подписка активна"
+    lte = f"\nДля режима обхода · <b>{traffic} ГБ LTE</b>" if traffic > 0 else ""
     return (
-        f"<b>{first_name}, добро пожаловать в ArcVPN</b>\n\n"
-        "Откройте приложение, чтобы проверить подписку и подключить VPN."
+        f"<b>{title}</b>\n\nВыберите устройство, чтобы установить приложение и добавить подписку."
+        f"\n\n<blockquote>{_device_line(user)}{lte}</blockquote>"
     )
 
-
-def get_welcome_text(user: dict, is_admin: bool=False, show_trial_offer: bool=False, primary_key: Optional[Dict[str, Any]] = None) -> tuple:
-    """Формирует приветственный текст с информацией о пользователе.
-    
-    Args:
-        user: Словарь с данными пользователя
-        is_admin: Является ли пользователь администратором
-        show_trial_offer: Показывать ли предложение пробного периода
-        primary_key: Основной ключ (для отображения трафика)
-    
-    Returns:
-        Кортеж (text, photo_file_id) — текст и опциональное фото
-    """
-    from bot.utils.text import escape_html
-    from bot.utils.message_editor import get_message_data
-    
-    # Получаем имя пользователя
-    first_name = escape_html(user.get('first_name', 'Пользователь'))
-    user_id = user.get('telegram_id', 0)
-
-    # Формируем блок трафика
-    traffic_line = ""
-    if primary_key:
-        used = int(primary_key.get('traffic_used') or 0)
-        limit = int(primary_key.get('traffic_limit') or 0)
-        if limit > 0:
-            def _fmt_b(b):
-                if b <= 0:
-                    return "0 ГБ"
-                gb = b / (1024**3)
-                if gb >= 1024:
-                    return f"{gb/1024:.1f} ТБ"
-                if gb >= 10:
-                    return f"{round(gb)} ГБ"
-                if gb >= 1:
-                    return f"{gb:.1f} ГБ"
-                mb = b / (1024**2)
-                return f"{max(1, round(mb))} МБ"
-            traffic_line = f"\n— Трафик: {_fmt_b(used)} / {_fmt_b(limit)}"
-
-    # Формируем блок с информацией пользователя (всегда добавляется в конец)
-    user_info_block = (
-        f"Привет, {first_name}!\n\n"
-        f"<blockquote>— Ваш ID: {user_id}{traffic_line}</blockquote>\n\n"
-        f"Новостной канал — @arcvpn1\n"
-        f"Поддержка — @Turan11627"
-    )
-    
-    # Загружаем кастомное сообщение из БД (если есть)
-    welcome_data = get_message_data('main_page_text')
-    custom_text = welcome_data.get('text', '').strip()
-    photo_file_id = welcome_data.get('photo_file_id')
-    
-    # Формируем итоговый текст
-    if custom_text:
-        # Если есть кастомный текст, добавляем блок пользователя в конец
-        welcome_text = custom_text + "\n\n" + user_info_block
-    else:
-        # Если кастомного текста нет, используем только блок пользователя
-        welcome_text = user_info_block
-    
-    # Добавляем предложение пробного периода если нужно
-    if show_trial_offer:
-        from database.requests import get_trial_days
-        days = get_trial_days()
-        trial_text = f"\n\n<blockquote>👇 Получи {days} дней бесплатно</blockquote>"
-        welcome_text = welcome_text + trial_text
-    
-    return (welcome_text, photo_file_id)
 
 @router.message(Command('start'), StateFilter('*'))
 async def cmd_start(message: Message, state: FSMContext, command: CommandObject):
     """Обработчик команды /start."""
+    if getattr(getattr(message, "chat", None), "type", "private") != "private":
+        await message.answer("Откройте личный чат с ArcVPN и нажмите /start.")
+        return
     user_id = message.from_user.id
     username = message.from_user.username
     logger.info(f'CMD_START: User {user_id} started bot')
@@ -268,14 +187,6 @@ async def cmd_start(message: Message, state: FSMContext, command: CommandObject)
     pending_start_args = str(state_data.get("pending_start_args") or "").strip()
     await state.clear()
     
-    # Удаляем Reply-клавиатуру, если она "застряла" от предыдущих стейтов
-    from aiogram.types import ReplyKeyboardRemove
-    try:
-        temp_msg = await message.answer("\u200b", reply_markup=ReplyKeyboardRemove())
-        await temp_msg.delete()
-    except Exception:
-        pass
-
     (user, is_new) = get_or_create_user(user_id, username)
     # An incoming /start proves that this user can receive bot messages again.
     from database.connection import get_db
@@ -285,7 +196,7 @@ async def cmd_start(message: Message, state: FSMContext, command: CommandObject)
             blocked_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
         conn.execute("DELETE FROM lifecycle_delivery_blocked WHERE user_id=? AND telegram_id=?", (user['id'], user_id))
     if user.get('is_banned'):
-        await safe_edit_or_send(message, '⛔ <b>Доступ заблокирован</b>\n\nВаш аккаунт заблокирован. Обратитесь в поддержку.', force_new=True)
+        await safe_edit_or_send(message, '<b>Доступ к аккаунту ограничен</b>\n\nОбратитесь в поддержку.', force_new=True)
         return
     
     # Сохраняем имя пользователя
@@ -293,13 +204,10 @@ async def cmd_start(message: Message, state: FSMContext, command: CommandObject)
         from database.requests import update_user_name
         update_user_name(user_id, message.from_user.first_name)
         user['first_name'] = message.from_user.first_name
-    
-    is_admin = user_id in ADMIN_IDS
-    
+
     # Пробный период теперь выдаётся АВТОМАТИЧЕСКИ при первом /start (см. ниже),
     # поэтому кнопки/оффера «получить триал» в меню больше нет.
     from database.requests import is_trial_enabled, has_used_trial, get_user_primary_key
-    show_trial = False
 
     raw_command_args = (command.args or "").strip()
     args = raw_command_args or pending_start_args
@@ -399,156 +307,105 @@ async def cmd_start(message: Message, state: FSMContext, command: CommandObject)
     # выдачи, чтобы пользователь сразу увидел актуальное состояние подписки.
     primary_key = get_user_primary_key(user_id)
 
-    show_referral = is_referral_enabled()
-    has_subscription, primary_key_id = _get_subscription_state(user_id)
-
-    # Создаем клавиатуру с кнопкой пробного периода если нужно
-    if is_new:
-        text = trial_welcome_text(user, trial_result)
-        kb = create_onboarding_kb(trial_ready=bool(trial_result))
-    else:
-        # Старые main_page_text/photo_file_id больше не управляют пользовательским UI.
-        # /start и callback «На главную» обязаны показывать один новый кабинет.
-        text = build_fallback_home_text(user, primary_key)
-        kb = create_main_menu_kb(
-            is_admin=is_admin, show_trial=show_trial, show_referral=show_referral,
-            has_subscription=has_subscription, primary_key_id=primary_key_id,
-        )
-    welcome_photo = _cabinet_banner()
-
     try:
-        await safe_edit_or_send(message, text, reply_markup=kb, photo=welcome_photo, force_new=True)
+        if trial_result or (is_new and not primary_key and is_trial_enabled()):
+            await show_menu(message, trial_welcome_text(user, trial_result),
+                            create_onboarding_kb(trial_ready=bool(trial_result)),
+                            force_new=True, photo=_cabinet_banner())
+        else:
+            await _show_home(message, user, primary_key, force_new=True)
     except TelegramForbiddenError:
-        logger.warning(f'User {user_id} blocked the bot during /start')
-    except Exception as e:
-        logger.error(f'Error sending start message to {user_id}: {e}')
+        logger.info("User blocked the bot during /start")
 
 
-def create_main_menu_kb(
-    is_admin: bool = False,
-    show_trial: bool = False,
-    show_referral: bool = True,
-    has_subscription: bool = False,
-    primary_key_id: int = None,
-) -> InlineKeyboardMarkup:
-    """
-    Создает клавиатуру главного меню.
+def create_main_menu_kb(primary: Optional[dict], *, recurring=False) -> InlineKeyboardMarkup:
+    """Three buttons. The native Telegram menu already opens the cabinet."""
+    from database.requests import is_traffic_exhausted
 
-    Модель «одна подписка»: если у пользователя уже есть подписка (любой ключ,
-    активный или истёкший) — показываем «Продлить подписку» вместо «Купить»,
-    чтобы не плодить несколько подписок. «Купить» — только когда ключей нет.
+    second = button("Моя подписка", "my_keys")
+    if not primary:
+        first = button("Выбрать тариф", "buy_key", primary=True)
+        second = button("Помощь", "bot_help")
+    else:
+        days = _days_left(primary.get("expires_at"))
+        inactive = not primary.get("is_active") or is_traffic_exhausted(primary)
+        if inactive or (0 < days <= 3 and not recurring):
+            first = button("Продлить подписку", f"key_renew:{primary['id']}", primary=True)
+            if inactive:
+                second = button("Помощь", "bot_help")
+        elif (primary.get("lte_quota_gb") and primary.get("lte_used_bytes") is not None
+              and int(primary["lte_used_bytes"]) >= int(primary["lte_quota_gb"]) * 1024**3 > 0):
+            first = app_button("Пополнить LTE", "addons", primary=True)
+        else:
+            first = button("Подключить VPN", "bot_connect", primary=True)
+    return keyboard([first], [second, button("Все разделы", "bot_sections")])
 
-    Args:
-        is_admin: Показывать ли кнопку админ-панели
-        show_trial: Показывать ли кнопку пробного периода
-        show_referral: Показывать ли кнопку реферальной программы
-        has_subscription: Есть ли у пользователя хотя бы один ключ
-        primary_key_id: ID основной подписки (для кнопки продления)
-    """
-    # Акцентный цвет кнопок: Bot API 9.4 (фев 2026) добавил поле `style` у
-    # InlineKeyboardButton с пресетом 'primary' — Telegram красит кнопку в
-    # акцентный цвет темы пользователя. aiogram 3.13.1 поля не знает, но его
-    # модели с extra='allow' прокидывают `style` в API как есть.
-    builder = InlineKeyboardBuilder()
 
-    # Пробный период выдаётся автоматически при первом /start — отдельной кнопки нет.
+async def _show_home(message, user, primary, *, force_new=False):
+    from database.db_recurring import get_active_recurring_method
 
-    # Ряд 1: Mini App — основная точка входа.
-    # Кабинет живёт на apex-домене; subscription URL остаётся стабильным.
-    from aiogram.types import WebAppInfo
-    import os, config
-    webapp_url = f"{os.getenv('WEBAPP_URL', config.SUBSCRIPTION_URL).rstrip('/')}/app"
-    builder.row(InlineKeyboardButton(text="🚀 Открыть ArcVPN", web_app=WebAppInfo(url=webapp_url), style="primary"))
-
-    # Самые частые резервные действия держим в первом ряду.
-    builder.row(
-        InlineKeyboardButton(text="📲 Подключить VPN", callback_data="bot_connect"),
-        InlineKeyboardButton(text="🔐 Моя подписка", callback_data="my_keys"),
+    primary = with_lte_balance(primary, user.get("telegram_id"))
+    recurring = False
+    if primary and primary.get("is_active") and user.get("id"):
+        recurring = bool(get_active_recurring_method(user["id"]))
+    await show_menu(
+        message, build_fallback_home_text(user, primary, recurring=recurring),
+        create_main_menu_kb(primary, recurring=recurring),
+        photo=_cabinet_banner(), force_new=force_new,
     )
 
-    # Покупка/продление остаётся отдельной заметной кнопкой.
-    # Если подписки ещё нет — продлевать нечего, показываем «Купить».
-    if has_subscription and primary_key_id:
-        builder.row(InlineKeyboardButton(text="⚡ Продлить подписку", callback_data=f"key_renew:{primary_key_id}", style="primary"))
-    else:
-        builder.row(InlineKeyboardButton(text="💳 Выбрать тариф", callback_data="buy_key", style="primary"))
-
-    secondary = []
-    if show_referral:
-        secondary.append(InlineKeyboardButton(text="🎁 Пригласить друга", callback_data="referral_system"))
-    secondary.append(InlineKeyboardButton(text="💬 Помощь", callback_data="bot_help"))
-    builder.row(*secondary)
-    builder.row(InlineKeyboardButton(text="⚙️ Настройки", callback_data="bot_settings"))
-
-    # Админ-панель (если админ)
-    if is_admin:
-        builder.row(InlineKeyboardButton(
-            text="📊 Business Console",
-            web_app=WebAppInfo(url="https://panel.arccnet.space/"),
-            style="primary",
-        ))
-        builder.row(InlineKeyboardButton(text="Состояние сервисов", callback_data="admin_panel"))
-
-    return builder.as_markup()
-
-
-def _get_subscription_state(telegram_id: int):
-    """Возвращает (has_subscription, primary_key_id) для модели «одна подписка»."""
-    from database.requests import get_user_primary_key
-    primary = get_user_primary_key(telegram_id)
-    if primary:
-        return True, primary['id']
-    return False, None
 
 @router.callback_query(F.data == 'start')
 async def callback_start(callback: CallbackQuery, state: FSMContext):
     """Возврат на главный экран по кнопке."""
+    if getattr(getattr(callback.message, "chat", None), "type", "private") != "private":
+        await callback.answer("Откройте личный чат с ArcVPN.", show_alert=True)
+        return
     user_id = callback.from_user.id
     if is_user_banned(user_id):
-        await callback.answer('⛔ Доступ заблокирован', show_alert=True)
+        await callback.answer('Доступ ограничен', show_alert=True)
         return
     await state.clear()
-    
-    # Получаем данные пользователя
-    from database.requests import get_user
+    from database.requests import get_user, get_user_primary_key
     user = get_user(user_id)
     if not user:
-        await callback.answer('❌ Ошибка получения данных', show_alert=True)
+        await callback.answer("Не удалось открыть профиль. Нажмите /start.", show_alert=True)
         return
-    
-    is_admin = user_id in ADMIN_IDS
-    
-    # Триал автоматический — кнопки/оффера в меню нет.
-    show_trial = False
-
-    from database.requests import get_user_primary_key
-    primary_key = get_user_primary_key(user_id)
-    text = build_fallback_home_text(user, primary_key)
-    welcome_photo = _cabinet_banner()
-
-    show_referral = is_referral_enabled()
-    has_subscription, primary_key_id = _get_subscription_state(user_id)
-    kb = create_main_menu_kb(
-        is_admin=is_admin, show_trial=show_trial, show_referral=show_referral,
-        has_subscription=has_subscription, primary_key_id=primary_key_id,
-    )
-    await safe_edit_or_send(callback.message, text, reply_markup=kb, photo=welcome_photo)
     await callback.answer()
+    await _show_home(callback.message, user, get_user_primary_key(user_id))
 
 
-def _fallback_back_kb(*, primary_label: str, primary_callback: str) -> InlineKeyboardMarkup:
+@router.callback_query(F.data == "bot_sections")
+async def bot_sections(callback: CallbackQuery):
     from aiogram.types import WebAppInfo
-    import os, config
-    webapp_url = os.getenv("WEBAPP_URL", config.SUBSCRIPTION_URL)
-    builder = InlineKeyboardBuilder()
-    builder.row(InlineKeyboardButton(
-        text="🚀 Открыть ArcVPN",
-        web_app=WebAppInfo(url=f"{webapp_url.rstrip('/')}/app"),
-        style="primary",
-    ))
-    builder.row(InlineKeyboardButton(text=primary_label, callback_data=primary_callback))
-    builder.row(InlineKeyboardButton(text="🏠 На главную", callback_data="start"))
-    return builder.as_markup()
+    from database.requests import get_user_primary_key, is_traffic_exhausted
+
+    uid = callback.from_user.id
+    if getattr(getattr(callback.message, "chat", None), "type", "private") != "private":
+        await callback.answer("Откройте личный чат с ArcVPN.", show_alert=True)
+        return
+    if is_user_banned(uid):
+        await callback.answer("Доступ ограничен", show_alert=True)
+        return
+    await callback.answer()
+    primary = get_user_primary_key(uid)
+    rows = []
+    if primary:
+        rows.append([button("Моя подписка", "my_keys"), button("Продлить", f"key_renew:{primary['id']}")])
+        if primary.get("is_active") and not is_traffic_exhausted(primary):
+            rows.append([app_button("Устройства", "devices"), app_button("Пополнить LTE", "addons")])
+    else:
+        rows.append([button("Выбрать тариф", "buy_key", primary=True)])
+    if is_referral_enabled():
+        rows.append([button("Пригласить друга", "referral_system")])
+    rows.append([button("Настройки", "bot_settings"), button("Помощь", "bot_help")])
+    rows.append([app_button("Личный кабинет")])
+    if uid in ADMIN_IDS:
+        rows.append([InlineKeyboardButton(text="Business Console",
+                     web_app=WebAppInfo(url="https://panel.arccnet.space/")),
+                     button("Сервисы", "admin_panel")])
+    rows.append([button("На главную", "start")])
+    await safe_edit_or_send(callback.message, "<b>Все разделы</b>", reply_markup=keyboard(*rows))
 
 
 def _bot_settings_keyboard(user_internal_id: int, *, is_admin: bool = False) -> InlineKeyboardMarkup:
@@ -559,61 +416,24 @@ def _bot_settings_keyboard(user_internal_id: int, *, is_admin: bool = False) -> 
     recurring_available = get_setting("yookassa_recurring_enabled", "0") == "1"
     builder = InlineKeyboardBuilder()
     if method:
-        builder.row(InlineKeyboardButton(
-            text="☑️ Банковская карта привязана",
-            callback_data="noop",
-        ))
-        builder.row(InlineKeyboardButton(
-            text="🗑 Удалить карту и отключить",
-            callback_data="bot_recurring_disable",
-        ))
+        builder.row(button("Отключить и отвязать", "bot_recurring_confirm"))
     elif recurring_available:
-        builder.row(InlineKeyboardButton(
-            text="💳 Подключить при следующей оплате",
-            callback_data="bot_recurring_setup",
-            style="primary",
-        ))
-    else:
-        builder.row(InlineKeyboardButton(
-            text="💳 Банковская карта не привязана",
-            callback_data="bot_recurring_unavailable",
-        ))
-        if is_admin:
-            builder.row(InlineKeyboardButton(
-                text="👁 Предпросмотр отвязки карты",
-                callback_data="bot_recurring_preview",
-            ))
-    builder.row(InlineKeyboardButton(text="🏠 На главную", callback_data="start"))
+        builder.row(button("Выбрать тариф", "bot_recurring_setup", primary=True))
+    elif is_admin:
+        builder.row(button("Предпросмотр отвязки", "bot_recurring_preview"))
+    builder.row(button("Назад", "bot_settings"), button("На главную", "start"))
     return builder.as_markup()
 
 
 @router.callback_query(F.data == "bot_settings")
 async def bot_settings_menu_handler(callback: CallbackQuery):
-    from aiogram.types import WebAppInfo
-    import os, config
-    webapp_url = os.getenv("WEBAPP_URL", config.SUBSCRIPTION_URL)
-
-    builder = InlineKeyboardBuilder()
-    builder.row(InlineKeyboardButton(
-        text="📱 Устройства",
-        web_app=WebAppInfo(url=f"{webapp_url.rstrip('/')}/app?screen=devices"),
-    ))
-    builder.row(InlineKeyboardButton(
-        text="✉️ Добавить email",
-        web_app=WebAppInfo(url=f"{webapp_url.rstrip('/')}/app?screen=email"),
-    ))
-    builder.row(InlineKeyboardButton(
-        text="🔁 Автопродление",
-        callback_data="bot_recurring_settings",
-    ))
-    builder.row(InlineKeyboardButton(text="🏠 На главную", callback_data="start"))
     await safe_edit_or_send(
-        callback.message,
-        "<b>ArcVPN</b>\n\n"
-        "⚙️ <b>Настройки</b>\n\n"
-        "Управляйте подключёнными устройствами, email и автопродлением подписки.",
-        photo=FSInputFile(Path(__file__).resolve().parents[2] / "assets" / "arc-settings-v4.png"),
-        reply_markup=builder.as_markup(),
+        callback.message, "<b>Настройки</b>",
+        reply_markup=keyboard(
+            [app_button("Устройства", "devices"), app_button("Почта", "email")],
+            [button("Автопродление", "bot_recurring_settings")],
+            [button("Все разделы", "bot_sections"), button("На главную", "start")],
+        ),
     )
     await callback.answer()
 
@@ -627,21 +447,16 @@ async def bot_settings_handler(callback: CallbackQuery, answer: bool = True):
     method = get_active_recurring_method(user_internal_id) if user_internal_id else None
     recurring_available = get_setting("yookassa_recurring_enabled", "0") == "1"
     if method:
-        status = "✅ <b>Включено</b>"
-        detail = "Способ оплаты сохранён безопасно в ЮKassa. Отключить его можно самостоятельно ниже."
+        status = "Автопродление включено"
+        detail = "Чтобы остановить следующие списания, отвяжите сохранённый способ оплаты."
     elif recurring_available:
-        status = "○ <b>Не подключено</b>"
-        detail = "Выберите автопродление при следующей оплате — после подтверждения способ оплаты появится здесь."
+        status = "Автопродление выключено"
+        detail = "Автопродление можно выбрать при следующей оплате."
     else:
-        status = "⏳ <b>Ожидает подключения ЮKassa</b>"
-        detail = "Интерфейс уже готов. Как только ЮKassa включит рекуррентные платежи, настройка станет доступна без обновления бота."
+        status = "Автопродление недоступно"
+        detail = "Подписку можно продлить вручную."
     await safe_edit_or_send(
-        callback.message,
-        "<b>ArcVPN</b>\n\n"
-        "🔁 <b>Автопродление</b>\n\n"
-        f"Статус: {status}\n\n"
-        f"<blockquote>{detail}</blockquote>\n\n"
-        "Вы всегда управляете автопродлением сами — обращение в поддержку не требуется.",
+        callback.message, f"<b>{status}</b>\n\n{detail}",
         reply_markup=_bot_settings_keyboard(
             user_internal_id or 0,
             is_admin=callback.from_user.id in ADMIN_IDS,
@@ -658,27 +473,14 @@ async def bot_recurring_preview_handler(callback: CallbackQuery):
         await callback.answer("Недоступно", show_alert=True)
         return
 
-    builder = InlineKeyboardBuilder()
-    builder.row(InlineKeyboardButton(
-        text="☑️ Банковская карта привязана",
-        callback_data="noop",
-    ))
-    builder.row(InlineKeyboardButton(
-        text="🗑 Удалить карту и отключить автопродление",
-        callback_data="bot_recurring_preview_delete",
-    ))
-    builder.row(InlineKeyboardButton(
-        text="← Назад",
-        callback_data="bot_recurring_settings",
-    ))
     await safe_edit_or_send(
         callback.message,
-        "<b>ArcVPN</b>\n\n"
-        "🔁 <b>Автопродление</b>\n\n"
-        "Статус: ✅ <b>Включено</b>\n\n"
-        "<blockquote>Банковская карта сохранена в ЮKassa. "
-        "Вы можете в любой момент самостоятельно удалить её и отключить автопродление.</blockquote>",
-        reply_markup=builder.as_markup(),
+        "<b>Автопродление включено</b>\n\n"
+        "Чтобы остановить следующие списания, отвяжите сохранённый способ оплаты.",
+        reply_markup=keyboard(
+            [button("Отключить и отвязать", "bot_recurring_preview_delete")],
+            [button("Назад", "bot_recurring_settings")],
+        ),
     )
     await callback.answer()
 
@@ -689,8 +491,21 @@ async def bot_recurring_preview_delete_handler(callback: CallbackQuery):
         await callback.answer("Недоступно", show_alert=True)
         return
     await callback.answer(
-        "В рабочем сценарии эта кнопка сразу удаляет сохранённый способ оплаты в ArcVPN.",
+        "Дальше бот запросит подтверждение. В предпросмотре настройки сохраняются.",
         show_alert=True,
+    )
+
+
+@router.callback_query(F.data == "bot_recurring_confirm")
+async def confirm_disable(callback: CallbackQuery):
+    await callback.answer()
+    await safe_edit_or_send(
+        callback.message, "<b>Отключить автопродление?</b>\n\n"
+        "Способ оплаты будет отвязан. Подписка сохранится до конца оплаченного срока.",
+        reply_markup=keyboard(
+            [InlineKeyboardButton(text="Отключить и отвязать", callback_data="bot_recurring_disable", style="danger")],
+            [button("Отмена", "bot_recurring_settings")],
+        ),
     )
 
 
@@ -708,7 +523,7 @@ async def bot_recurring_disable_handler(callback: CallbackQuery):
 @router.callback_query(F.data == "bot_recurring_unavailable")
 async def bot_recurring_unavailable_handler(callback: CallbackQuery):
     await callback.answer(
-        "ЮKassa ещё согласовывает автоплатежи. Оплата без автопродления работает как обычно.",
+        "Автопродление сейчас недоступно. Подписку можно продлить вручную.",
         show_alert=True,
     )
 
@@ -729,65 +544,65 @@ async def bot_recurring_setup_handler(callback: CallbackQuery):
 
 @router.callback_query(F.data == "bot_connect")
 async def fallback_connect_handler(callback: CallbackQuery):
-    from database.requests import get_user_primary_key
+    from database.requests import get_user_primary_key, is_traffic_exhausted
+    from bot.handlers.user.keys import _subscription_urls
 
-    primary = get_user_primary_key(callback.from_user.id)
-    subscription_line = ""
-    if primary and primary.get("sub_id"):
-        from bot.handlers.user.keys import _subscription_urls
-        subscription_url, _ = _subscription_urls(str(primary["sub_id"]))
-        subscription_line = (
-            f'\n\n🔗 <b>Ссылка на подписку</b>\n\n'
-            f'<code>{escape_html(subscription_url)}</code>\n\n'
-            '👆 Нажмите на ссылку, чтобы скопировать.'
-        )
-    text = (
-        "📱 <b>Подключить VPN</b>\n\n"
-        "1. Установите приложение Happ.\n"
-        "2. Импортируйте подписку.\n"
-        "3. Выберите сервер и включите VPN.\n\n"
-        "<blockquote>Если приложение уже установлено, нажмите «Импортировать подписку».</blockquote>"
-        + subscription_line
-    )
-    await safe_edit_or_send(
-        callback.message,
-        text,
-        reply_markup=_fallback_back_kb(
-            primary_label="📲 Импортировать подписку",
-            primary_callback="show_subscription",
-        ),
-    )
+    uid = callback.from_user.id
+    if getattr(getattr(callback.message, "chat", None), "type", "private") != "private":
+        await callback.answer("Откройте личный чат с ArcVPN.", show_alert=True)
+        return
+    if is_user_banned(uid):
+        await callback.answer("Доступ ограничен", show_alert=True)
+        return
     await callback.answer()
+    primary = get_user_primary_key(uid)
+    if not primary or not primary.get("is_active") or is_traffic_exhausted(primary):
+        from bot.handlers.user.keys import show_my_keys
+        await show_my_keys(uid, callback.message)
+        return
+    rows = [[app_button("Настроить устройство", "connect", primary=True)]]
+    text = "<b>Подключить VPN</b>\n\nДля первой настройки выберите устройство в кабинете."
+    if primary.get("sub_id"):
+        _, url = _subscription_urls(str(primary["sub_id"]))
+        text += "\n\nЕсли приложение уже установлено, добавьте подписку в Happ или INCY."
+        rows.append([InlineKeyboardButton(text="Добавить в Happ", url=url),
+                     InlineKeyboardButton(text="Добавить в INCY", url=url + "?client=incy")])
+        rows.append([button("Добавить вручную", "show_subscription")])
+    else:
+        text += "\n\nСсылка пока недоступна. Если доступ не появится, напишите в поддержку."
+    rows.append([button("Инструкции", "device_instructions"), button("Помощь", "bot_help")])
+    rows.append([button("На главную", "start")])
+    await safe_edit_or_send(callback.message, text, reply_markup=keyboard(*rows))
 
 
 FAQ_ANSWERS = {
     "connect": (
-        "🔌 <b>VPN не подключается</b>\n\n"
-        "Откройте Happ и нажмите кнопку проверки задержки — обычно это значок "
-        "пинга или спидометра над списком серверов. Happ проверит все подключения "
-        "и покажет время в миллисекундах. Выберите сервер с наименьшим значением.\n\n"
-        "Если у всех серверов ошибка, обновите подписку, выключите другие VPN "
-        "и перезапустите Happ."
+        "<b>VPN не подключается</b>\n\nОбновите подписку в приложении и попробуйте «Автовыбор». "
+        "Если подключиться не удаётся, напишите в поддержку. Укажите модель устройства и текст ошибки."
     ),
     "lte": (
-        "<b>Обход блокировок</b>\n\n"
-        "Для мобильного интернета выберите сервер с названием "
-        "«Обход глушилок (LTE)». Он предназначен для сетей с белыми списками."
+        "<b>Как расходуется LTE</b>\n\nЛимит расходуется в режиме обхода. "
+        "Остаток можно проверить в разделе «Моя подписка». "
+        "Когда LTE закончится, обычные серверы останутся доступны при действующей подписке."
     ),
     "speed": (
-        "⚡ <b>Низкая скорость</b>\n\n"
-        "В Happ нажмите кнопку проверки задержки — значок пинга или спидометра "
-        "над списком серверов. Дождитесь окончания проверки и выберите сервер "
-        "с минимальным пингом в миллисекундах.\n\n"
-        "Для видео попробуйте сервер со значком ⚡ и сравните скорость по Wi‑Fi "
-        "и мобильной сети."
+        "<b>Низкая скорость</b>\n\nСравните соединение с VPN и без него. "
+        "Попробуйте «Автовыбор». Если скорость не изменилась, сообщите поддержке, "
+        "на каком устройстве и в какой сети возникла проблема."
     ),
     "payment": (
-        "<b>Оплата или подписка</b>\n\n"
-        "После успешной оплаты подписка обновляется автоматически. "
-        "Если статус не изменился, откройте ArcVPN заново через несколько секунд."
+        "<b>Оплата и подписка</b>\n\nЕсли деньги списались, проверьте статус платежа. "
+        "Повторно платить не нужно. Если подписка не обновилась, сообщите поддержке сумму и время платежа."
     ),
 }
+
+
+def _support():
+    from database.requests import get_setting
+    url = get_setting("support_channel_link", "") or ""
+    if not url.startswith(("https://", "http://")):
+        url = "https://t.me/ArcVPN_support"
+    return InlineKeyboardButton(text="Написать в поддержку", url=url, style="primary")
 
 
 @router.callback_query(F.data == "bot_help")
@@ -797,21 +612,20 @@ async def fallback_help_handler(callback: CallbackQuery):
 
 
 async def show_fallback_help(message: Message):
-    from database.requests import get_setting as _get_setting
-    support_link = _get_setting("support_channel_link", "https://t.me/ArcVPN_support")
-    if not support_link or not support_link.startswith(("http://", "https://")):
-        support_link = "https://t.me/ArcVPN_support"
-    builder = InlineKeyboardBuilder()
-    builder.row(InlineKeyboardButton(text="🔌 VPN не подключается", callback_data="bot_faq:connect"))
-    builder.row(InlineKeyboardButton(text="📡 Как настроить обход", callback_data="bot_faq:lte"))
-    builder.row(InlineKeyboardButton(text="⚡ Низкая скорость", callback_data="bot_faq:speed"))
-    builder.row(InlineKeyboardButton(text="💳 Оплата и подписка", callback_data="bot_faq:payment"))
-    builder.row(InlineKeyboardButton(text="💬 Написать в поддержку", url=support_link, style="primary"))
-    builder.row(InlineKeyboardButton(text="🏠 На главную", callback_data="start"))
+    from bot.middlewares.subscription_check import REQUIRED_CHANNEL_LINK
+
     await safe_edit_or_send(
-        message,
-        "💬 <b>Помощь ArcVPN</b>\n\nВыберите тему — ответ откроется прямо здесь.",
-        reply_markup=builder.as_markup(),
+        message, "<b>Помощь ArcVPN</b>",
+        reply_markup=keyboard(
+            [button("VPN не подключается", "bot_faq:connect")],
+            [button("Как расходуется LTE", "bot_faq:lte")],
+            [button("Низкая скорость", "bot_faq:speed")],
+            [button("Оплата и подписка", "bot_faq:payment")],
+            [_support()],
+            [InlineKeyboardButton(text="Новости ArcVPN", url=REQUIRED_CHANNEL_LINK)],
+            [button("Все разделы", "bot_sections"), button("На главную", "start")],
+        ),
+        force_new=bool(getattr(getattr(message, "from_user", None), "is_bot", True) is False),
     )
 
 
@@ -825,19 +639,9 @@ async def fallback_faq_handler(callback: CallbackQuery):
     await safe_edit_or_send(
         callback.message,
         answer,
-        reply_markup=_fallback_back_kb(primary_label="← Другие вопросы", primary_callback="bot_help"),
+        reply_markup=keyboard([_support()], [button("Назад", "bot_help"), button("На главную", "start")]),
     )
     await callback.answer()
-
-@router.message(Command('help'))
-async def cmd_help(message: Message, state: FSMContext):
-    """Обработчик команды /help - вызывает логику кнопки 'Справка'."""
-    if is_user_banned(message.from_user.id):
-        await safe_edit_or_send(message, '⛔ <b>Доступ заблокирован</b>\n\nВаш аккаунт заблокирован. Обратитесь в поддержку.', force_new=True)
-        return
-    await state.clear()
-    await show_help(message)
-
 
 async def show_help(message: Message):
     """Показывает тот же шаблон справки, что и в редакторе бота."""
@@ -859,7 +663,7 @@ async def show_help(message: Message):
     support_name = get_setting('support_button_name', 'Поддержка')
     kb = help_kb(news_link, support_link, news_hidden=news_hidden, support_hidden=support_hidden, news_name=news_name, support_name=support_name)
     await send_editor_message(
-        message, key="help_page_text", default_text="❓ <b>Справка</b>", reply_markup=kb,
+        message, key="help_page_text", default_text="<b>Помощь ArcVPN</b>", reply_markup=kb,
     )
 
 
@@ -882,7 +686,6 @@ async def check_subscribe_handler(callback: CallbackQuery, state: FSMContext):
         get_or_create_user,
         get_setting,
         has_used_trial,
-        is_referral_enabled,
         is_trial_enabled,
         update_user_name,
     )
@@ -894,7 +697,11 @@ async def check_subscribe_handler(callback: CallbackQuery, state: FSMContext):
         resolve_or_assign_trial_duration,
     )
 
+    if getattr(getattr(callback.message, "chat", None), "type", "private") != "private":
+        await callback.answer("Откройте личный чат с ArcVPN.", show_alert=True)
+        return
     user_id = callback.from_user.id
+    answered = False
     try:
         had_prior_consent = get_legal_consent(user_id) is not None
         # Middleware intercepts the first /start before the normal handler, so
@@ -927,7 +734,8 @@ async def check_subscribe_handler(callback: CallbackQuery, state: FSMContext):
             allow_pre_consent_recovery=can_recover_pre_consent,
             payload_override=legal_callback_payload(callback.data),
         )
-        await callback.answer("✅ Соглашение принято")
+        await callback.answer("Соглашение принято")
+        answered = True
 
         pilot_trial_days = None
         try:
@@ -959,30 +767,17 @@ async def check_subscribe_handler(callback: CallbackQuery, state: FSMContext):
                 await process_campaign_bonus(user['id'], 'entry')
             except Exception:
                 logger.exception("Advertising entry bonus failed for user %s", user_id)
-        show_trial = False
-        
-        # Проверяем реферальную систему
-        show_referral = is_referral_enabled()
-        
-        # Проверяем админа
-        is_admin = user_id in ADMIN_IDS
-        
-        keyboard = create_onboarding_kb(trial_ready=bool(trial_result))
-        
-        # Получаем правильное приветственное сообщение
-        text = trial_welcome_text(user, trial_result)
-        
-        # Удаляем старое сообщение
-        try:
-            await callback.message.delete()
-        except Exception as e:
-            logger.warning(f"Не удалось удалить сообщение: {e}")
-        
-        # Отправляем главное меню
-        await safe_edit_or_send(
-            callback.message, text, reply_markup=keyboard, photo=_cabinet_banner(), force_new=True
-        )
-        
-    except Exception as e:
-        logger.error(f"Ошибка принятия соглашения: {e}", exc_info=True)
-        await callback.answer("❌ Не удалось принять соглашение", show_alert=True)
+        from database.requests import get_user_primary_key
+        primary = get_user_primary_key(user_id)
+        if not trial_result and (primary or not is_trial_enabled() or has_used_trial(user_id)):
+            await _show_home(callback.message, user, primary)
+        else:
+            await show_menu(
+                callback.message, trial_welcome_text(user, trial_result),
+                create_onboarding_kb(trial_ready=bool(trial_result)), photo=_cabinet_banner(),
+            )
+
+    except Exception as exc:
+        logger.error("Agreement screen failed (%s)", type(exc).__name__)
+        if not answered:
+            await callback.answer("Не удалось продолжить. Нажмите /start.", show_alert=True)

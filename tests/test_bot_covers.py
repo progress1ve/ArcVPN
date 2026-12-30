@@ -18,7 +18,7 @@ def _message(photo=None):
     )
 
 
-def test_help_command_and_callback_use_latest_cover_and_keep_buttons(monkeypatch):
+def test_help_callback_uses_latest_cover_and_keeps_buttons(monkeypatch):
     caption = "<b>Справка по сервису</b>"
     legacy = json.dumps({"text": caption, "photo_file_id": "old"})
     monkeypatch.setattr(editor, "get_setting", lambda key: legacy)
@@ -26,11 +26,11 @@ def test_help_command_and_callback_use_latest_cover_and_keep_buttons(monkeypatch
     monkeypatch.setattr(start, "is_user_banned", lambda user_id: False)
 
     msg = _message()
-    asyncio.run(start.cmd_help(msg, AsyncMock()))
-    sent = msg.answer_photo.await_args.kwargs
-    assert sent["photo"].path.name == "arc-help-v3.png"
-    assert sent["photo"].path.is_file()
-    assert sent["caption"] == caption
+    asyncio.run(start.show_help(msg))
+    sent = msg.edit_media.await_args.kwargs
+    assert sent["media"].media.path.name == "arc-help-v3.png"
+    assert sent["media"].media.path.is_file()
+    assert sent["media"].caption == caption
     buttons = sent["reply_markup"].inline_keyboard
     assert [b.text for b in buttons[0]] == ["Новости", "Поддержка"]
     assert buttons[-1][0].callback_data == "start"
@@ -38,7 +38,7 @@ def test_help_command_and_callback_use_latest_cover_and_keep_buttons(monkeypatch
     callback = SimpleNamespace(message=_message(photo=["old"]), answer=AsyncMock())
     asyncio.run(start.help_handler(callback))
     edited = callback.message.edit_media.await_args.kwargs
-    assert edited["media"].media.path == sent["photo"].path
+    assert edited["media"].media.path == sent["media"].media.path
     assert edited["media"].caption == caption
     assert edited["reply_markup"] == sent["reply_markup"]
     callback.answer.assert_awaited_once()
@@ -53,7 +53,7 @@ def test_legacy_template_previews(key, filename):
     msg = _message()
     data = {"text": "Test", "photo_file_id": "old"}
     asyncio.run(editor.send_editor_message(msg, key=key, data=data))
-    photo = msg.answer_photo.await_args.kwargs["photo"]
+    photo = msg.edit_media.await_args.kwargs["media"].media
     assert photo.path.name == filename and photo.path.is_file()
 
 
@@ -66,10 +66,10 @@ def test_explicit_upload_and_unrelated_photos_still_work(monkeypatch):
     editor.save_message_data("help_page_text", upload)
     msg = _message()
     asyncio.run(editor.send_editor_message(msg, key="help_page_text"))
-    assert msg.answer_photo.await_args.kwargs["photo"] == "selected"
+    assert msg.edit_media.await_args.kwargs["media"].media == "selected"
     data = {"text": "Test", "photo_file_id": "original"}
     asyncio.run(editor.send_editor_message(msg, key="trial_page_text", data=data))
-    assert msg.answer_photo.await_args.kwargs["photo"] == "original"
+    assert msg.edit_media.await_args.kwargs["media"].media == "original"
 
 
 def test_long_help_text_does_not_become_a_telegram_caption():

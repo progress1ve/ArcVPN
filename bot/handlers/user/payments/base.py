@@ -4,7 +4,8 @@ from aiogram.types import Message, CallbackQuery, PreCheckoutQuery, LabeledPrice
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiogram.filters import Command, CommandObject
 from aiogram.fsm.context import FSMContext
-from bot.utils.text import escape_html, safe_edit_or_send
+from bot.utils.text import safe_edit_or_send
+from bot.utils.payment_flow_ui import rubles
 from config import ADMIN_IDS
 
 logger = logging.getLogger(__name__)
@@ -25,7 +26,7 @@ async def toggle_payment_recurring(callback: CallbackQuery):
     enabled = enabled_raw == '1'
     if enabled and get_setting('yookassa_recurring_enabled', '0') != '1':
         await callback.answer(
-            'ЮKassa ещё не включила автоплатежи для магазина. Выберите оплату без автопродления.',
+            'Автопродление пока недоступно. Выберите разовый платёж.',
             show_alert=True,
         )
         return
@@ -65,10 +66,8 @@ async def return_to_payment_methods(callback: CallbackQuery):
 
 def _format_price_compact(cents: int) -> str:
     """Форматирование цены в компактном виде."""
-    if cents >= 10000:
-        return f'{cents // 100} ₽'
-    else:
-        return f'{cents / 100:.2f} ₽'.replace('.', ',')
+    return rubles(cents / 100)
+
 
 def _is_cards_via_yookassa_direct() -> bool:
     """
@@ -118,7 +117,7 @@ async def successful_payment_handler(message: Message, state: FSMContext):
         success, _, updated_order = await apply_paid_order(order_id)
         if not success or not updated_order:
             await message.answer(
-                "❌ Произошла ошибка при обработке пополнения баланса.",
+                "Оплату получили, но баланс пока не обновился. Напишите в поддержку. Повторно платить не нужно.",
                 parse_mode="HTML"
             )
             return
@@ -131,13 +130,13 @@ async def successful_payment_handler(message: Message, state: FSMContext):
         from aiogram.utils.keyboard import InlineKeyboardBuilder
         
         builder = InlineKeyboardBuilder()
-        builder.row(InlineKeyboardButton(text="💎 Мой баланс", callback_data="referral_system"))
-        builder.row(InlineKeyboardButton(text="🏠 На главную", callback_data="start"))
+        builder.row(InlineKeyboardButton(text="Мой баланс", callback_data="referral_system"))
+        builder.row(InlineKeyboardButton(text="На главную", callback_data="start"))
         
         await message.answer(
-            f"✅ <b>Баланс успешно пополнен!</b>\n\n"
-            f"💰 <b>Зачислено:</b> {_format_price_compact(amount_cents)}\n"
-            f"💎 <b>Ваш баланс:</b> {_format_price_compact(new_balance)}",
+            f"<b>Баланс пополнен</b>\n\n"
+            f"<b>Зачислено:</b> {_format_price_compact(amount_cents)}\n"
+            f"<b>Ваш баланс:</b> {_format_price_compact(new_balance)}",
             reply_markup=builder.as_markup(),
             parse_mode="HTML"
         )
@@ -159,7 +158,31 @@ async def finalize_payment_ui(message: Message, state: FSMContext, text: str, or
     Завершает UI после успешной оплаты.
     Показывает сообщение и либо перекидывает на настройку (draft), либо на главную.
     """
-    from bot.keyboards.admin import home_only_kb
+    if order.get("fulfillment_status") == "manual_review":
+        from bot.utils.user_ui import button, keyboard
+
+        detail = "Поддержка проверит активацию."
+        if order.get("fulfillment_error") == "main updated but LTE entitlement sync failed":
+            detail = "Подписка продлена. Поддержка проверит доступ к LTE."
+        elif order.get("fulfillment_error") == "trial eligibility changed after checkout":
+            detail = "Текущая подписка сохранена. Поддержка проверит пробный период."
+        await safe_edit_or_send(
+            message,
+            f"<b>Оплату получили</b>\n\n{detail} Повторно платить не нужно.",
+            reply_markup=keyboard([button("Помощь", "bot_help"), button("На главную", "start")]),
+            force_new=True,
+        )
+        return
+
+    # Legacy billing responses also reach other channels. Keep chat copy local.
+    text = text.removeprefix("✅ ")
+    if text == "Оплата прошла успешно!":
+        text = "<b>Оплата подтверждена</b>"
+    elif text.startswith("Оплата прошла успешно!\n\nВаш ключ продлён"):
+        text = text.replace("Оплата прошла успешно!\n\nВаш ключ", "<b>Оплата подтверждена</b>\n\nСрок подписки")
+    elif text.startswith("Докупка активирована: "):
+        text = text.replace("Докупка активирована: ", "Добавлено · ", 1)
+
     from database.requests import get_key_details_for_user
     import logging
     logger = logging.getLogger(__name__)
@@ -205,7 +228,7 @@ async def renew_invoice_cancel_handler(callback: CallbackQuery):
 
     key = get_key_details_for_user(key_id, telegram_id)
     if not key:
-        await callback.answer('❌ Ключ не найден', show_alert=True)
+        await callback.answer('Подписка не найдена', show_alert=True)
         return
 
     # Если тариф известен — рисуем тот же единый экран способов оплаты,
@@ -239,7 +262,7 @@ async def renew_invoice_cancel_handler(callback: CallbackQuery):
         and (not yookassa_qr_enabled)
         and (not demo_enabled)
     ):
-        await safe_edit_or_send(callback.message, '😔 Способы оплаты временно недоступны.', force_new=True)
+        await safe_edit_or_send(callback.message, 'Способы оплаты временно недоступны.', force_new=True)
         return
 
     crypto_url = None
@@ -266,7 +289,7 @@ async def renew_invoice_cancel_handler(callback: CallbackQuery):
 
     await safe_edit_or_send(
         callback.message,
-        f"💳 <b>Продление ключа</b>\n\n🔑 Ключ: <b>{escape_html(key['display_name'])}</b>\n\nВыберите способ оплаты:",
+        f"<b>Продление подписки</b>\n\n<b>{escape_html(key['display_name'])}</b>\n\nВыберите способ оплаты:",
         reply_markup=renew_payment_method_kb(
             key_id=key_id,
             tariff_id=tariff_id,

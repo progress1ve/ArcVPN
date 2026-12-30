@@ -209,11 +209,11 @@ async def show_trial_subscription(callback: CallbackQuery):
 
     if not is_trial_enabled():
         logger.warning(f'Пробная подписка отключена для пользователя {user_id}')
-        await callback.answer('❌ Пробная подписка недоступна', show_alert=True)
+        await callback.answer('Пробная подписка сейчас недоступна.', show_alert=True)
         return
     if get_standard_trial_tariff() is None:
         logger.warning(f'Тариф Standard не настроен для пробной подписки (пользователь {user_id})')
-        await callback.answer('❌ Тариф Standard не настроен', show_alert=True)
+        await callback.answer('Пробная подписка сейчас недоступна.', show_alert=True)
         return
 
     trial_used = has_used_trial(user_id)
@@ -221,14 +221,14 @@ async def show_trial_subscription(callback: CallbackQuery):
 
     if trial_used:
         logger.info(f'Пользователь {user_id} уже использовал пробный период')
-        await callback.answer('ℹ️ Вы уже использовали пробный период', show_alert=True)
+        await callback.answer('Вы уже использовали пробный период.', show_alert=True)
         return
 
     from bot.utils.message_editor import send_editor_message
     await send_editor_message(
         callback.message,
         key='trial_page_text',
-        default_text='🎁 <b>Пробная подписка</b>',
+        default_text='<b>Пробная подписка</b>',
         reply_markup=trial_sub_kb(),
     )
     await callback.answer()
@@ -242,21 +242,21 @@ async def activate_trial_subscription(callback: CallbackQuery, state: FSMContext
     user_id = callback.from_user.id
 
     if not is_trial_enabled():
-        await callback.answer('❌ Пробная подписка недоступна', show_alert=True)
+        await callback.answer('Пробная подписка сейчас недоступна.', show_alert=True)
         return
 
     (user, _is_new) = get_or_create_user(user_id, callback.from_user.username)
     if has_used_trial(user_id):
-        await callback.answer('ℹ️ Вы уже использовали пробный период', show_alert=True)
+        await callback.answer('Вы уже использовали пробный период.', show_alert=True)
         return
 
-    await callback.answer('⏳ Создание пробной подписки...')
+    await callback.answer('Готовим пробную подписку…')
 
     result = await provision_trial_for_user(user)
     if not result:
         await callback.message.answer(
-            '❌ <b>Не удалось создать пробную подписку</b>\n\n'
-            'Все серверы недоступны. Попробуйте позже.',
+            '<b>Не удалось активировать подписку</b>\n\n'
+            'Попробуйте ещё раз или напишите в поддержку.',
             parse_mode="HTML"
         )
         return
@@ -264,30 +264,10 @@ async def activate_trial_subscription(callback: CallbackQuery, state: FSMContext
     first_key_id = result['first_key_id']
     await state.update_data(new_key_order_id=result.get('order_id'), new_key_id=first_key_id)
 
-    try:
-        await callback.message.delete()
-    except Exception:
-        pass
+    from bot.handlers.user.start import create_onboarding_kb, trial_welcome_text
+    from bot.utils.text import safe_edit_or_send
 
-    from bot.utils.key_sender import send_subscription_link
-    from aiogram.utils.keyboard import InlineKeyboardBuilder
-    from aiogram.types import InlineKeyboardButton
-
-    builder = InlineKeyboardBuilder()
-    builder.row(InlineKeyboardButton(text="📄 Инструкция", callback_data="device_instructions"))
-    builder.row(InlineKeyboardButton(text="🏠 На главную", callback_data="start"))
-
-    servers_text = "\n".join([f"• {k['server_name']}" for k in result['created_keys']])
-    trial_info = (
-        f"🎉 <b>Пробный период активирован!</b>\n\n"
-        f"✅ {result['trial_days']} дней бесплатного доступа\n"
-        f"📊 Трафик: {result['trial_traffic_gb']} ГБ\n"
-        f"🖥️ Серверов: {len(result['created_keys'])}\n\n"
-        f"{servers_text}\n\n"
-        f"👇 <b>Ваша подписка готова!</b>"
+    await safe_edit_or_send(
+        callback.message, trial_welcome_text(user, result),
+        reply_markup=create_onboarding_kb(trial_ready=True),
     )
-    if result['failed_servers']:
-        trial_info += "\n\n⚠️ Некоторые серверы недоступны:\n" + "\n".join([f"• {s}" for s in result['failed_servers']])
-
-    await callback.message.answer(trial_info, parse_mode="HTML")
-    await send_subscription_link(callback, first_key_id, builder.as_markup())

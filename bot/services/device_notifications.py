@@ -1,9 +1,14 @@
 """Deliver only device-import events queued after the feature was enabled."""
-from datetime import datetime, timezone
 from database.connection import get_db
 from database.db_webapp import notification_allowed
 from bot.services.notifications import send_to_user
 from bot.utils.text import escape_html
+from bot.utils.user_ui import app_button, keyboard
+
+
+def devices_keyboard():
+    return keyboard([app_button("Проверить устройства", "devices", primary=True)])
+
 
 async def deliver_device_notifications(bot) -> dict:
     with get_db() as conn:
@@ -18,9 +23,11 @@ async def deliver_device_notifications(bot) -> dict:
         if allowed:
             try:
                 delivered = await send_to_user(bot, row['telegram_id'],
-                    "🔔 <b>Новое устройство в ArcVPN</b>\n\n"
-                    + f"Устройство: <b>{escape_html(row['display_name'])}</b>\n"
-                    + "Если это были не вы, откройте Настройки → Устройства и удалите неизвестное устройство.")
+                    "<b>Новое устройство</b>\n\n"
+                    f"К вашей подписке добавлено <b>{escape_html(row['display_name'])}</b>.\n"
+                    "Если вы не узнаёте устройство, нажмите «Освободить» рядом с ним в списке.",
+                    reply_markup=devices_keyboard(),
+                )
             except Exception:
                 delivered = False
         with get_db() as conn:

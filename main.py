@@ -81,7 +81,13 @@ async def on_startup(bot: Bot):
     except Exception as exc:
         logger.warning("⚠️ Не удалось обновить описание профиля бота: %s", exc)
 
-    # Кнопка-меню чата открывает Mini App (Svelte SPA на subscription-сервисе).
+    try:
+        from aiogram.types import BotCommand
+        await bot.set_my_commands(commands=[BotCommand(command="start", description="Открыть ArcVPN")])
+    except Exception as exc:
+        logger.warning("Could not update the public command list (%s)", type(exc).__name__)
+
+    # Кнопка меню чата открывает личный кабинет.
     # Public cabinet can live on a dedicated apex domain while stable
     # subscription URLs remain on SUBSCRIPTION_URL.
     try:

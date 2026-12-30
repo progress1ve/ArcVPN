@@ -92,6 +92,10 @@ class _FakeMessage:
         self.sent.append(msg)
         return msg
 
+    async def edit_text(self, text: str, reply_markup=None, **kwargs):
+        self.sent[:] = [_SentMsg(text=text, reply_markup=reply_markup)]
+        return self.sent[0]
+
     async def answer_photo(self, photo=None, caption: str = "", reply_markup=None, **kwargs):
         msg = _SentMsg(text=caption, reply_markup=reply_markup)
         self.sent.append(msg)
@@ -642,17 +646,17 @@ def test_referral_dynamic_copy_pluralization_and_primary_cta():
         total_invited=4,
         earned_days=21,
     )
-    assert "+5 дней вам" in text_def
-    assert "после первого подключения друга на устройстве" in text_def
-    assert "+20 дней вам и другу" in text_def
-    assert "после его первой оплаты подписки" in text_def
+    assert "За первое подключение друга вы получите <b>5 дней</b>" in text_def
+    assert "За его первую оплату вы оба получите <b>по 20 дней</b>" in text_def
     assert "21 день" in text_def
+    assert "Приглашено · <b>4</b>" in text_def
 
     share_btn = kb_def.inline_keyboard[0][0]
-    assert share_btn.text == "🎁 Пригласить друга (+5 и +20 дн.)"
+    assert share_btn.text == "Поделиться в Telegram"
     assert getattr(share_btn, "style", None) == "primary"
     assert share_btn.url.startswith("https://t.me/share/url?url=https%3A%2F%2Ft.me%2Farcvpnnbot%3Fstart%3Dref_ABC12345&text=")
-    assert kb_def.inline_keyboard[1][0].callback_data == "start"
+    assert kb_def.inline_keyboard[1][0].copy_text.text == "https://t.me/arcvpnnbot?start=ref_ABC12345"
+    assert [btn.callback_data for btn in kb_def.inline_keyboard[-1]] == ["bot_sections", "start"]
 
     # Dynamic bonus updates reflect immediately with proper Russian pluralization
     text_dyn, kb_dyn = referral_handler.build_referral_screen(
@@ -662,10 +666,37 @@ def test_referral_dynamic_copy_pluralization_and_primary_cta():
         total_invited=1,
         earned_days=2,
     )
-    assert "+3 дня вам" in text_dyn
-    assert "+21 день вам и другу" in text_dyn
+    assert "<b>3 дня</b>" in text_dyn
+    assert "<b>по 21 день</b>" in text_dyn
     assert "2 дня" in text_dyn
-    assert kb_dyn.inline_keyboard[0][0].text == "🎁 Пригласить друга (+3 и +21 дн.)"
+    from urllib.parse import parse_qs, urlparse
+    share = parse_qs(urlparse(kb_dyn.inline_keyboard[0][0].url).query)
+    assert share["url"] == [kb_dyn.inline_keyboard[1][0].copy_text.text]
+    assert "После твоей первой оплаты подписки мы оба получим по 21 день" in share["text"][0]
+
+
+@pytest.mark.parametrize("trial, purchase", [(0, 0), (1, 0), (0, 2)])
+def test_referral_omits_zero_bonuses_and_preserves_history(trial, purchase):
+    from urllib.parse import parse_qs, urlparse
+
+    text, markup = referral_handler.build_referral_screen(
+        "https://example.test/invite", trial_bonus=trial, purchase_bonus=purchase,
+        total_invited=3, earned_days=14,
+    )
+    assert "14 дней" in text and "0 дней" not in text
+    assert ("первое подключение" in text) == bool(trial)
+    assert ("первую оплату друга" in text) == bool(purchase)
+    share = parse_qs(urlparse(markup.inline_keyboard[0][0].url).query)
+    assert ("оплаты подписки" in share["text"][0]) == bool(purchase)
+    assert sum(b.style == "primary" for row in markup.inline_keyboard for b in row) == 1
+
+
+def test_referral_disabled_does_not_create_invitation(monkeypatch):
+    callback = SimpleNamespace(from_user=SimpleNamespace(id=42), answer=AsyncMock())
+    monkeypatch.setattr(referral_handler, "is_referral_enabled", lambda: False)
+    asyncio.run(referral_handler.show_referral_system(callback))
+    callback.answer.assert_awaited_once_with("Приглашения сейчас недоступны.", show_alert=True)
+
 
 def test_25_day_default_issues_only_new_telegram_trials(monkeypatch, tmp_path):
     from database.migrations import migration_81

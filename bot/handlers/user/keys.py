@@ -1,19 +1,16 @@
 import logging
-import uuid
-import asyncio
 from datetime import datetime
-from pathlib import Path
+
 from aiogram import Router, F
-from aiogram.types import Message, CallbackQuery, FSInputFile
-from aiogram.filters import Command, CommandObject, StateFilter
+from aiogram.types import CallbackQuery, CopyTextButton, InlineKeyboardButton, Message
 from aiogram.fsm.context import FSMContext
-from aiogram.exceptions import TelegramForbiddenError
-from config import ADMIN_IDS, DEFAULT_LIMIT_IP
-from database.requests import get_or_create_user, is_user_banned, get_all_servers, get_setting, is_referral_enabled, get_user_by_referral_code, set_user_referrer
-from bot.keyboards.user import main_menu_kb
+from aiogram.utils.keyboard import InlineKeyboardBuilder
+
+from config import DEFAULT_LIMIT_IP
+from database.requests import is_user_banned
 from bot.states.user_states import RenameKey, ReplaceKey
 from bot.utils.text import escape_html, safe_edit_or_send
-
+from bot.utils.user_ui import app_button, button, lte_line, with_lte_balance
 from subscription_urls import shared_subscription_url
 
 logger = logging.getLogger(__name__)
@@ -30,14 +27,18 @@ def _subscription_urls(sub_id: str) -> tuple[str, str]:
     return subscription_url, f"{base}/import/{sub_id}"
 
 
-@router.message(Command('mykeys'))
-async def cmd_mykeys(message: Message, state: FSMContext):
-    """Обработчик команды /mykeys - вызывает логику кнопки 'Мои подписки'."""
-    if is_user_banned(message.from_user.id):
-        await safe_edit_or_send(message, '⛔ <b>Доступ заблокирован</b>\n\nВаш аккаунт заблокирован. Обратитесь в поддержку.', force_new=True)
-        return
-    await state.clear()
-    await show_my_keys(message.from_user.id, message)
+def _traffic_line(primary: dict) -> str:
+    from bot.handlers.user.start import _format_bytes
+
+    limit = primary.get("traffic_limit")
+    used = primary.get("traffic_used")
+    if limit == 0:
+        return "Обычный трафик · <b>без ограничений</b>"
+    if limit is None or used is None:
+        return "Обычный трафик · <b>—</b>"
+    remaining = max(0, int(limit) - int(used))
+    return f"Остаток трафика · <b>{_format_bytes(remaining)} из {_format_bytes(limit)}</b>"
+
 
 async def show_my_keys(
     telegram_id: int,
@@ -45,126 +46,70 @@ async def show_my_keys(
     is_callback: bool = True,
     prepend_text: str = "",
 ):
-    """Показывает единственную подписку сразу, без устаревшего выбора ключа."""
-    from aiogram.types import InlineKeyboardButton, WebAppInfo
-    from aiogram.utils.keyboard import InlineKeyboardBuilder
-    import os
-    import config
-    from database.requests import (
-        get_user_devices,
-        get_user_entitlements,
-        get_user_primary_key,
-        is_traffic_exhausted,
-    )
-    from bot.handlers.user.start import _days_left, _format_bytes, _plural_days
+    """Показываем основную подписку без персональной ссылки в тексте."""
+    from database.requests import get_user_primary_key, is_traffic_exhausted
+    from bot.handlers.user.start import _days_left, _device_line, _expiry_label, _plural_days
 
-    webapp_url = os.getenv("WEBAPP_URL", config.SUBSCRIPTION_URL)
-
-    primary = get_user_primary_key(telegram_id)
-    builder = InlineKeyboardBuilder()
-    builder.row(InlineKeyboardButton(
-        text="🚀 Открыть ArcVPN",
-        web_app=WebAppInfo(url=f"{webapp_url.rstrip('/')}/app"),
-        style="primary",
-    ))
-
-    if not primary:
-        builder.row(InlineKeyboardButton(
-            text="💳 Выбрать тариф",
-            callback_data="buy_key",
-            style="primary",
-        ))
-        builder.row(InlineKeyboardButton(text="🏠 На главную", callback_data="start"))
-        text = (
-            "🔐 <b>Моя подписка</b>\n\n"
-            "Подписка ещё не оформлена.\n"
-            "Выберите тариф — доступ появится автоматически после оплаты."
-        )
-        if prepend_text:
-            text = f"{prepend_text}\n\n{text}"
-        await safe_edit_or_send(
-            message,
-            text,
-            photo=FSInputFile(Path(__file__).resolve().parents[2] / "assets" / "arc-subscription-v4.png"),
-            reply_markup=builder.as_markup(),
-            force_new=not is_callback,
-        )
+    if getattr(getattr(message, "chat", None), "type", "private") != "private":
+        await message.answer("Откройте личный чат с ArcVPN и нажмите /start.")
         return
-
-    traffic_used = int(primary.get("traffic_used") or 0)
-    traffic_limit = int(primary.get("traffic_limit") or 0)
-    exhausted = is_traffic_exhausted(primary)
-    active = bool(primary.get("is_active")) and not exhausted
-    days = _days_left(primary.get("expires_at"))
-    if traffic_limit > 0:
-        traffic = f"{_format_bytes(max(0, traffic_limit - traffic_used))} осталось"
+    primary = with_lte_balance(get_user_primary_key(telegram_id), telegram_id)
+    builder = InlineKeyboardBuilder()
+    text = "<b>Моя подписка</b>\n\n"
+    if not primary:
+        text += "Подписка ещё не оформлена. Выберите тариф, чтобы подключить VPN."
+        builder.row(button("Выбрать тариф", "buy_key", primary=True))
+        builder.row(app_button("Личный кабинет"))
     else:
-        traffic = "без ограничений"
+        expiry = primary.get("expires_at")
+        date = _expiry_label(expiry)
+        exhausted = is_traffic_exhausted(primary)
+        active = bool(primary.get("is_active")) and not exhausted
+        if not primary.get("is_active"):
+            text += f"Срок подписки истёк <b>{date}</b>." if date else "Срок подписки истёк."
+            text += "\nПродлите подписку, чтобы снова пользоваться VPN."
+        elif exhausted:
+            text += "Обычный трафик закончился.\nПродлите подписку, чтобы восстановить доступ."
+        else:
+            days = _days_left(expiry)
+            if days > 1:
+                text += f"Ещё <b>{_plural_days(days)}</b> · до {date}"
+            else:
+                text += f"Активна до <b>{date}</b>" if date else "Подписка активна"
 
-    entitlements = get_user_entitlements(telegram_id)
-    devices = get_user_devices(telegram_id)
-    device_limit = int(entitlements.get("device_limit") or 2)
-    device_count = len(devices)
+        if primary.get("is_active"):
+            text += (
+                f"\n\n<blockquote>{_device_line({'telegram_id': telegram_id})}\n"
+                f"{_traffic_line(primary)}\n"
+                f"{lte_line(primary)}</blockquote>"
+            )
 
-    if active:
-        status = "● <b>Активна</b>"
-        access = f"Осталось: <b>{_plural_days(days)}</b>"
-    elif exhausted:
-        status = "○ <b>Трафик закончился</b>"
-        access = "Продлите подписку, чтобы восстановить доступ"
-    else:
-        status = "○ <b>Срок закончился</b>"
-        access = "Продлите подписку, чтобы восстановить доступ"
+        builder.row(button("Продлить подписку", f"key_renew:{primary['id']}", primary=True))
+        if active:
+            builder.row(button("Подключить VPN", "bot_connect"), app_button("Устройства", "devices"))
+            builder.row(app_button("Добавить LTE или устройства", "addons"))
+        else:
+            builder.row(app_button("Личный кабинет"))
 
-    text = (
-        "🔐 <b>Моя подписка</b>\n\n"
-        f"{status}\n"
-        f"{access}\n\n"
-        f"<blockquote>Трафик: <b>{traffic}</b>\n"
-        f"Устройства: <b>{device_count} из {device_limit}</b></blockquote>"
-    )
-    sub_id = str(primary.get("sub_id") or "")
-    if sub_id:
-        subscription_url, _ = _subscription_urls(sub_id)
-        text += (
-            f'\n\n🔗 <b>Ссылка на подписку</b>\n\n'
-            f'<code>{escape_html(subscription_url)}</code>\n\n'
-            '👆 Нажмите на ссылку, чтобы скопировать.'
-        )
+    builder.row(button("Все разделы", "bot_sections"), button("На главную", "start"))
     if prepend_text:
         text = f"{prepend_text}\n\n{text}"
-
-    if active:
-        builder.row(InlineKeyboardButton(
-            text="📲 Импортировать подписку",
-            callback_data="show_subscription",
-        ))
-        builder.row(InlineKeyboardButton(
-            text="➕ Докупить трафик или устройство",
-            web_app=WebAppInfo(url=f"{webapp_url.rstrip('/')}/app/?screen=addons"),
-        ))
-    builder.row(InlineKeyboardButton(
-        text="⚡ Продлить подписку",
-        callback_data=f"key_renew:{primary['id']}",
-        style="primary",
-    ))
-    builder.row(
-        InlineKeyboardButton(text="📖 Инструкция", callback_data="device_instructions"),
-        InlineKeyboardButton(text="🏠 На главную", callback_data="start"),
-    )
 
     await safe_edit_or_send(
         message,
         text,
-        photo=FSInputFile(Path(__file__).resolve().parents[2] / "assets" / "arc-subscription-v4.png"),
         reply_markup=builder.as_markup(),
         force_new=not is_callback,
     )
 
+
 @router.callback_query(F.data == 'my_keys')
 async def my_keys_handler(callback: CallbackQuery):
-    """Список VPN-подписок пользователя."""
+    """Карточка текущей подписки."""
     telegram_id = callback.from_user.id
+    if is_user_banned(telegram_id):
+        await callback.answer("Доступ ограничен", show_alert=True)
+        return
     await show_my_keys(telegram_id, callback.message)
     await callback.answer()
 
@@ -188,10 +133,10 @@ async def key_delete_handler(callback: CallbackQuery):
     logger = logging.getLogger(__name__)
     key = get_key_details_for_user(key_id, telegram_id)
     if not key:
-        await callback.answer('❌ Подписка не найдена или вы не являетесь её владельцем.', show_alert=True)
+        await callback.answer('Подписка не найдена. Откройте «Моя подписка».', show_alert=True)
         return
     if key['is_active']:
-        await callback.answer('❌ Активные подписки нельзя удалить.', show_alert=True)
+        await callback.answer('Активную подписку удалить нельзя.', show_alert=True)
         return
     if key.get('server_id') and key.get('panel_inbound_id') and key.get('client_uuid'):
         try:
@@ -202,16 +147,26 @@ async def key_delete_handler(callback: CallbackQuery):
             logger.warning(f"Не удалось удалить клиента {key.get('panel_email', 'unknown')} с сервера 3X-UI: {e}")
     success = delete_vpn_key(key_id)
     if success:
-        await callback.answer(f"✅ Подписка {key['display_name']} успешно удалена.", show_alert=True)
+        await callback.answer("Подписка удалена.", show_alert=True)
         await show_my_keys(telegram_id, callback.message)
     else:
-        await callback.answer('❌ Ошибка при удалении подписки из БД.', show_alert=True)
+        await callback.answer('Не удалось удалить подписку. Попробуйте позже.', show_alert=True)
 
 @router.callback_query(F.data.startswith('key:'))
 async def key_details_handler(callback: CallbackQuery):
     """Совместимость со старыми сообщениями: сразу открывает новую подписку."""
-    await show_my_keys(callback.from_user.id, callback.message)
-    await callback.answer()
+    await my_keys_handler(callback)
+
+
+async def _allow_private_import(callback: CallbackQuery) -> bool:
+    """Кнопка импорта содержит личную ссылку, в группе её увидят другие."""
+    if not callback.message or callback.message.chat.type != "private":
+        await callback.answer("Откройте личный чат с ArcVPN для подключения.", show_alert=True)
+        return False
+    if is_user_banned(callback.from_user.id):
+        await callback.answer("Доступ ограничен", show_alert=True)
+        return False
+    return True
 
 @router.callback_query(F.data.startswith('key_show:'))
 async def key_show_handler(callback: CallbackQuery):
@@ -219,7 +174,9 @@ async def key_show_handler(callback: CallbackQuery):
     from bot.utils.key_sender import send_subscription_link
     from bot.keyboards.user import back_and_home_kb
     from database.requests import get_user_primary_key
-    
+
+    if not await _allow_private_import(callback):
+        return
     telegram_id = callback.from_user.id
     primary = get_user_primary_key(telegram_id)
     if not primary:
@@ -230,142 +187,141 @@ async def key_show_handler(callback: CallbackQuery):
 
 @router.callback_query(F.data == 'device_instructions')
 async def device_instructions_handler(callback: CallbackQuery):
-    """Показывает меню выбора устройства для инструкции."""
-    logger.info(f"device_instructions_handler вызван для пользователя {callback.from_user.id}")
-    
+    """Выбор платформы без перехода в личный кабинет."""
     from bot.keyboards.user import device_instructions_kb
-    
-    text = (
-        "📱 <b>Подключить VPN</b>\n\n"
-        "Выберите устройство. Покажем только нужные шаги для установки Happ "
-        "и импорта вашей подписки."
-    )
-    
-    try:
-        await safe_edit_or_send(callback.message, text, reply_markup=device_instructions_kb())
-        await callback.answer()
-        logger.info("device_instructions_handler успешно выполнен")
-    except Exception as e:
-        logger.error(f"Ошибка в device_instructions_handler: {e}", exc_info=True)
-        await callback.answer("❌ Произошла ошибка", show_alert=True)
 
-# Конфигурация инструкций по устройствам: текст + ссылка на загрузку Happ.
-# Единый обработчик ниже устраняет дублирование трёх почти одинаковых хендлеров.
-_HAPP_FOOTER = (
-    "<blockquote>Подписка обновляется автоматически каждый час.\n"
-    "Российские сервисы продолжают работать с включённым VPN.</blockquote>"
-)
+    await safe_edit_or_send(
+        callback.message,
+        "<b>Настройка VPN</b>\n\nНа каком устройстве вы хотите подключить VPN?",
+        reply_markup=device_instructions_kb(),
+    )
+    await callback.answer()
+
+
+# Ссылки соответствуют webapp/src/cabinet/screens/ConnectScreen.tsx.
 INSTRUCTION_DEVICES = {
     "instruction_apple": {
+        "title": "iPhone, iPad и Mac",
         "download_url": "https://apps.apple.com/us/app/happ-proxy-utility/id6504287215",
-        "text": (
-            "<b>Apple · iPhone, iPad, Mac</b>\n\n"
-            "<b>1.</b> Установите Happ.\n"
-            "<b>2.</b> Нажмите «Импортировать подписку».\n"
-            "<b>3.</b> Разрешите добавление и включите VPN в Happ.\n\n"
-            + _HAPP_FOOTER
-        ),
+        "incy_url": "https://apps.apple.com/us/app/incy/id6756943388",
     },
     "instruction_android": {
+        "title": "Android",
         "download_url": "https://github.com/Happ-proxy/happ-android/releases/latest/download/Happ.apk",
-        "text": (
-            "<b>Android</b>\n\n"
-            "<b>1.</b> Установите Happ.\n"
-            "<b>2.</b> Нажмите «Импортировать подписку».\n"
-            "<b>3.</b> Разрешите добавление и включите VPN в Happ.\n\n"
-            + _HAPP_FOOTER
-        ),
+        "incy_url": "https://play.google.com/store/apps/details?id=llc.itdev.incy",
     },
     "instruction_windows": {
+        "title": "Windows",
         "download_url": "https://github.com/Happ-proxy/happ-desktop/releases/latest/download/setup-Happ.x64.exe",
-        "text": (
-            "<b>Windows</b>\n\n"
-            "<b>1.</b> Установите Happ.\n"
-            "<b>2.</b> Нажмите «Импортировать подписку».\n"
-            "<b>3.</b> Разрешите добавление и включите VPN в Happ."
-        ),
+        "incy_url": "https://github.com/INCY-DEV/incy-platforms/releases/latest/download/incy-windows-setup.exe",
+    },
+    "instruction_linux": {
+        "title": "Linux",
+        "download_url": "https://happ.info/",
+        "incy_url": "https://github.com/INCY-DEV/incy-platforms/releases/latest",
     },
 }
 
+
+async def _import_links(callback: CallbackQuery) -> tuple[str, str] | None:
+    """Старые кнопки тоже используют актуальную подписку нажавшего."""
+    from database.requests import get_user_primary_key, is_traffic_exhausted
+
+    if not await _allow_private_import(callback):
+        return None
+    primary = get_user_primary_key(callback.from_user.id)
+    if not primary or not primary.get("is_active") or is_traffic_exhausted(primary):
+        await show_my_keys(callback.from_user.id, callback.message)
+        await callback.answer()
+        return None
+    if not primary.get("sub_id"):
+        await callback.answer(
+            "Ссылка пока недоступна. Попробуйте позже или напишите в поддержку.",
+            show_alert=True,
+        )
+        return None
+    return _subscription_urls(str(primary["sub_id"]))
+
+
+def _import_buttons(builder: InlineKeyboardBuilder, import_url: str) -> None:
+    builder.row(
+        InlineKeyboardButton(text="Добавить в Happ", url=import_url),
+        InlineKeyboardButton(text="Добавить в INCY", url=import_url + "?client=incy"),
+    )
+
+
 @router.callback_query(F.data.in_(INSTRUCTION_DEVICES.keys()))
 async def instruction_device_handler(callback: CallbackQuery):
-    """Инструкция по подключению для выбранного устройства (Apple/Android/Windows)."""
-    from aiogram.utils.keyboard import InlineKeyboardBuilder
-    from aiogram.types import InlineKeyboardButton
-    from config import SUBSCRIPTION_URL
-    from database.requests import get_user_keys_for_display, get_vpn_key_by_id
-
-    device = callback.data
-    cfg = INSTRUCTION_DEVICES[device]
-    telegram_id = callback.from_user.id
-
-    # Получаем первый активный ключ пользователя для subscription URL
-    keys = get_user_keys_for_display(telegram_id)
-    if not keys:
-        await callback.answer("❌ У вас нет активных ключей. Сначала купите подписку!", show_alert=True)
+    cfg = INSTRUCTION_DEVICES[callback.data]
+    links = await _import_links(callback)
+    if not links:
         return
 
-    key_data = get_vpn_key_by_id(keys[0]['id'])
-    if not key_data or not key_data.get('sub_id'):
-        await callback.answer("❌ Ошибка получения subscription ссылки", show_alert=True)
-        return
+    text = (
+        f"<b>VPN на {cfg['title']}</b>\n\n"
+        "1. Установите Happ или INCY.\n"
+        "2. Вернитесь сюда и нажмите «Добавить» для выбранного приложения.\n"
+        "3. Подтвердите добавление и включите VPN."
+    )
+    builder = InlineKeyboardBuilder()
+    builder.row(
+        InlineKeyboardButton(text="Скачать Happ", url=cfg["download_url"]),
+        InlineKeyboardButton(text="Скачать INCY", url=cfg["incy_url"]),
+    )
+    _import_buttons(builder, links[1])
+    builder.row(button("Добавить вручную", "show_subscription"))
+    builder.row(button("Назад", "device_instructions"), button("На главную", "start"))
+    await safe_edit_or_send(callback.message, text, reply_markup=builder.as_markup())
+    await callback.answer()
 
-    try:
-        import_url = f"{SUBSCRIPTION_URL}/import/{key_data['sub_id']}"
-
-        builder = InlineKeyboardBuilder()
-        builder.row(InlineKeyboardButton(text="📥 Скачать Happ" + (" (APK)" if cfg["download_url"].endswith(".apk") else ""), url=cfg["download_url"]))
-        builder.row(InlineKeyboardButton(text="📲 Импортировать подписку", url=import_url, style="primary"))
-        builder.row(
-            InlineKeyboardButton(text="← Назад", callback_data="device_instructions"),
-            InlineKeyboardButton(text="🏠 На главную", callback_data="start")
-        )
-
-        await safe_edit_or_send(callback.message, cfg["text"], reply_markup=builder.as_markup())
-        await callback.answer()
-        logger.info("Открыта инструкция для устройства")
-    except Exception as e:
-        logger.error(f"Ошибка в {device}: {e}", exc_info=True)
-        await callback.answer("❌ Произошла ошибка", show_alert=True)
 
 @router.callback_query(F.data == 'show_subscription')
 async def show_subscription_handler(callback: CallbackQuery):
-    """Show the modern direct subscription/import message without legacy QR UI."""
-    from aiogram.types import InlineKeyboardButton
-    from aiogram.utils.keyboard import InlineKeyboardBuilder
-    from database.requests import get_user_primary_key
-    
-    telegram_id = callback.from_user.id
-    primary = get_user_primary_key(telegram_id)
-    if not primary or not primary.get("sub_id"):
-        await callback.answer("Подписка не найдена", show_alert=True)
+    """Ручной импорт. Полный адрес показываем только по отдельному запросу."""
+    links = await _import_links(callback)
+    if not links:
         return
-
-    subscription_url, import_url = _subscription_urls(str(primary["sub_id"]))
+    subscription_url, import_url = links
     builder = InlineKeyboardBuilder()
-    builder.row(InlineKeyboardButton(
-        text="📲 Импортировать в Happ",
-        url=import_url,
-        style="primary",
-    ))
-    builder.row(InlineKeyboardButton(text="📲 Импортировать в INCY", url=import_url + "?client=incy"))
+    if len(subscription_url) <= 256:
+        copy_button = InlineKeyboardButton(
+            text="Скопировать ссылку",
+            copy_text=CopyTextButton(text=subscription_url),
+            style="primary",
+        )
+    else:
+        copy_button = button("Показать ссылку", "subscription_reveal", primary=True)
+    builder.row(copy_button)
+    _import_buttons(builder, import_url)
     builder.row(
         InlineKeyboardButton(text="Скачать Happ", url="https://happ.info/"),
         InlineKeyboardButton(text="Скачать INCY", url="https://incy.cc/"),
     )
-    builder.row(
-        InlineKeyboardButton(text="← Назад", callback_data="my_keys"),
-        InlineKeyboardButton(text="🏠 На главную", callback_data="start"),
-    )
+    builder.row(button("Назад", "bot_connect"), button("На главную", "start"))
     text = (
-        "📲 <b>Подключить VPN</b>\n\n"
-        "Выберите Happ или INCY. Для всех устройств действует одна ссылка.\n\n"
-        f'🔗 <b>Ссылка на подписку</b>\n\n'
-        f'<code>{escape_html(subscription_url)}</code>\n\n'
-        '👆 Нажмите на ссылку, чтобы скопировать.\n\n'
-        "<blockquote>Подписка обновляется автоматически каждый час.</blockquote>"
+        "<b>Добавить подписку вручную</b>\n\n"
+        "Скопируйте ссылку. В Happ или INCY добавьте подписку из буфера обмена и включите VPN.\n\n"
+        "Ссылка даёт доступ к вашей подписке. Не пересылайте её."
     )
     await safe_edit_or_send(callback.message, text, reply_markup=builder.as_markup())
+    await callback.answer()
+
+
+@router.callback_query(F.data == "subscription_reveal")
+async def reveal_subscription_handler(callback: CallbackQuery):
+    """Резерв для ссылок длиннее лимита Telegram CopyTextButton."""
+    links = await _import_links(callback)
+    if not links:
+        return
+
+    builder = InlineKeyboardBuilder()
+    builder.row(button("Скрыть ссылку", "show_subscription"))
+    await safe_edit_or_send(
+        callback.message,
+        "<b>Личная ссылка</b>\n\nНажмите на ссылку, чтобы скопировать. Не пересылайте её.\n\n"
+        f"<code>{escape_html(links[0])}</code>",
+        reply_markup=builder.as_markup(),
+    )
     await callback.answer()
 
 
@@ -385,7 +341,7 @@ async def key_renew_select_tariff(callback: CallbackQuery):
 
     ok = await show_tariff_selection_screen(callback.message, telegram_id, key_id=key_id)
     if not ok:
-        await callback.answer('❌ Подписка не найдена или нет доступных тарифов.', show_alert=True)
+        await callback.answer('Не удалось загрузить тарифы. Откройте «Моя подписка» и попробуйте снова.', show_alert=True)
         return
     await callback.answer()
 
@@ -419,10 +375,10 @@ async def key_replace_start_handler(callback: CallbackQuery, state: FSMContext):
     telegram_id = callback.from_user.id
     key = get_key_details_for_user(key_id, telegram_id)
     if not key:
-        await callback.answer('❌ Ключ не найден или вы не являетесь его владельцем.', show_alert=True)
+        await callback.answer('Ключ не найден. Откройте «Моя подписка».', show_alert=True)
         return
     if not key['is_active']:
-        await callback.answer('⏳ Срок действия ключа истёк.\nПродлите его перед заменой.', show_alert=True)
+        await callback.answer('Срок подписки истёк. Сначала продлите её.', show_alert=True)
         return
     if key.get('server_active') and key.get('panel_email'):
         try:
@@ -432,7 +388,7 @@ async def key_replace_start_handler(callback: CallbackQuery, state: FSMContext):
                 used = stats['up'] + stats['down']
                 percent = used / stats['total']
                 if percent > 0.2:
-                    await callback.answer(f'⛔ Замена невозможна.\nИспользовано {percent * 100:.1f}% трафика (макс. 20%).', show_alert=True)
+                    await callback.answer('Заменить ключ можно, пока использовано не больше 20% трафика.', show_alert=True)
                     return
             elif stats and stats['total'] == 0:
                 pass
@@ -442,11 +398,16 @@ async def key_replace_start_handler(callback: CallbackQuery, state: FSMContext):
     tariff_id = key.get('tariff_id')
     servers = get_servers_for_key(tariff_id) if tariff_id else get_active_servers()
     if not servers:
-        await callback.answer('❌ Нет доступных серверов', show_alert=True)
+        await callback.answer('Нет доступных серверов. Попробуйте позже.', show_alert=True)
         return
     await state.set_state(ReplaceKey.users_server)
     await state.update_data(replace_key_id=key_id)
-    await safe_edit_or_send(callback.message, '🔄 <b>Замена ключа</b>\n\nВы можете пересоздать ключ на другом или том же сервере.\nСтарый ключ будет удалён, но срок действия сохранится.\n\nВыберите сервер:', reply_markup=replace_server_list_kb(servers, key_id))
+    await safe_edit_or_send(
+        callback.message,
+        '<b>Замена ключа</b>\n\nВыберите сервер. Можно оставить текущий.\n'
+        'Старый ключ перестанет работать. Срок подписки сохранится.',
+        reply_markup=replace_server_list_kb(servers, key_id),
+    )
     await callback.answer()
 
 @router.callback_query(ReplaceKey.users_server, F.data.startswith('replace_server:'))
@@ -465,14 +426,15 @@ async def key_replace_server_handler(callback: CallbackQuery, state: FSMContext)
         client = await get_client(server_id)
         inbounds = await client.get_inbounds()
         if not inbounds:
-            await callback.answer('❌ На сервере нет доступных протоколов', show_alert=True)
+            await callback.answer('На этом сервере нет доступных протоколов. Выберите другой сервер.', show_alert=True)
             return
         data = await state.get_data()
         key_id = data.get('replace_key_id')
         await state.set_state(ReplaceKey.users_inbound)
-        await safe_edit_or_send(callback.message, f"🖥️ <b>Сервер:</b> {escape_html(server['name'])}\n\nВыберите протокол:", reply_markup=replace_inbound_list_kb(inbounds, key_id))
-    except VPNAPIError as e:
-        await callback.answer(f'❌ Ошибка подключения: {e}', show_alert=True)
+        await safe_edit_or_send(callback.message, f"<b>{escape_html(server['name'])}</b>\n\nВыберите протокол.", reply_markup=replace_inbound_list_kb(inbounds, key_id))
+    except VPNAPIError:
+        await callback.answer('Сервер недоступен. Выберите другой или попробуйте позже.', show_alert=True)
+        return
     await callback.answer()
 
 @router.callback_query(ReplaceKey.users_inbound, F.data.startswith('replace_inbound:'))
@@ -488,7 +450,13 @@ async def key_replace_inbound_handler(callback: CallbackQuery, state: FSMContext
     key = get_key_details_for_user(key_id, callback.from_user.id)
     server = get_server_by_id(server_id)
     await state.set_state(ReplaceKey.confirm)
-    await safe_edit_or_send(callback.message, f"⚠️ <b>Подтверждение замены</b>\n\nКлюч: <b>{escape_html(key['display_name'])}</b>\nНовый сервер: <b>{escape_html(server['name'])}</b>\n\nСтарый ключ будет удалён и перестанет работать.\nВам нужно будет обновить настройки в приложении.\n\nВы уверены?", reply_markup=replace_confirm_kb(key_id))
+    await safe_edit_or_send(
+        callback.message,
+        f"<b>Заменить ключ «{escape_html(key['display_name'])}»?</b>\n\n"
+        f"Сервер · <b>{escape_html(server['name'])}</b>\n\n"
+        "Старый ключ удалится. Настройки в приложении нужно будет обновить.",
+        reply_markup=replace_confirm_kb(key_id),
+    )
     await callback.answer()
 
 @router.callback_query(ReplaceKey.confirm, F.data == 'replace_confirm')
@@ -497,8 +465,8 @@ async def key_replace_execute(callback: CallbackQuery, state: FSMContext):
     from database.requests import get_key_details_for_user, get_server_by_id, update_vpn_key_connection
     from bot.services.vpn_api import get_client, VPNAPIError
     from bot.handlers.admin.users_keys import generate_unique_email
-    from bot.utils.key_sender import send_key_with_qr
-    from bot.keyboards.user import key_issued_kb
+    if not await _allow_private_import(callback):
+        return
     data = await state.get_data()
     key_id = data.get('replace_key_id')
     new_server_id = data.get('replace_server_id')
@@ -507,9 +475,9 @@ async def key_replace_execute(callback: CallbackQuery, state: FSMContext):
     current_key = get_key_details_for_user(key_id, telegram_id)
     new_server_data = get_server_by_id(new_server_id)
     if not current_key or not new_server_data:
-        await callback.answer('❌ Ошибка данных', show_alert=True)
+        await callback.answer('Не удалось найти ключ или сервер. Начните замену заново.', show_alert=True)
         return
-    await safe_edit_or_send(callback.message, '⏳ Выполняется замена ключа...')
+    await safe_edit_or_send(callback.message, 'Заменяем ключ…')
     try:
         is_same_server = current_key['server_id'] == new_server_id
         if current_key.get('server_id') and current_key.get('server_active') and current_key.get('panel_email'):
@@ -560,10 +528,10 @@ async def key_replace_execute(callback: CallbackQuery, state: FSMContext):
         # Показываем subscription ссылку вместо отдельного ключа
         from bot.utils.key_sender import send_subscription_link
         from bot.keyboards.user import back_and_home_kb
-        await send_subscription_link(callback, telegram_id, back_and_home_kb(back_callback="my_keys"))
+        await send_subscription_link(callback, key_id, back_and_home_kb(back_callback="my_keys"))
     except Exception as e:
         logger.error(f'Ошибка при замене ключа (user={callback.from_user.id}, key={key_id}): {e}')
-        await safe_edit_or_send(callback.message, '❌ Произошла ошибка при замене ключа.\n\nПопробуйте позже или обратитесь в поддержку.')
+        await safe_edit_or_send(callback.message, 'Не удалось заменить ключ. Попробуйте позже или напишите в поддержку.')
 
 @router.callback_query(F.data.startswith('key_rename:'))
 async def key_rename_start_handler(callback: CallbackQuery, state: FSMContext):
@@ -574,11 +542,16 @@ async def key_rename_start_handler(callback: CallbackQuery, state: FSMContext):
     telegram_id = callback.from_user.id
     key = get_key_details_for_user(key_id, telegram_id)
     if not key:
-        await callback.answer('❌ Ключ не найден или вы не являетесь его владельцем.', show_alert=True)
+        await callback.answer('Ключ не найден. Откройте «Моя подписка».', show_alert=True)
         return
     await state.set_state(RenameKey.waiting_for_name)
     await state.update_data(key_id=key_id)
-    await safe_edit_or_send(callback.message, f"✏️ <b>Переименование ключа</b>\n\nТекущее имя: <b>{escape_html(key['display_name'])}</b>\n\nВведите новое название для ключа (макс. 30 символов):\n<i>(Отправьте любой текст)</i>", reply_markup=cancel_kb(cancel_callback=f'key:{key_id}'))
+    await safe_edit_or_send(
+        callback.message,
+        f"<b>Переименовать ключ «{escape_html(key['display_name'])}»</b>\n\n"
+        "Пришлите новое название одним сообщением, до 30 символов.",
+        reply_markup=cancel_kb(cancel_callback=f'key:{key_id}'),
+    )
     await callback.answer()
 
 @router.message(RenameKey.waiting_for_name)
@@ -591,15 +564,15 @@ async def key_rename_submit_handler(message: Message, state: FSMContext):
     new_name = get_message_text_for_storage(message, 'plain')
     if not key_id:
         await state.clear()
-        await safe_edit_or_send(message, '❌ Ошибка состояния. Попробуйте снова.')
+        await safe_edit_or_send(message, 'Откройте ключ и начните переименование заново.', force_new=True)
         return
     if len(new_name) > 30:
-        await safe_edit_or_send(message, '⚠️ Имя слишком длинное (макс. 30 символов). Попробуйте короче.')
+        await safe_edit_or_send(message, 'Сократите название до 30 символов и отправьте ещё раз.', force_new=True)
         return
     success = update_key_custom_name(key_id, message.from_user.id, new_name)
     if success:
-        prepend = f'✅ Ключ переименован в <b>{escape_html(new_name)}</b>'
+        prepend = f'Новое название ключа · <b>{escape_html(new_name)}</b>'
     else:
-        prepend = '❌ Не удалось переименовать ключ.'
+        prepend = 'Не удалось переименовать ключ. Попробуйте позже.'
     await state.clear()
     await show_key_details(message.from_user.id, key_id, message, is_callback=False, prepend_text=prepend)

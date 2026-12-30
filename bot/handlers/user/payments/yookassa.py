@@ -5,6 +5,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiogram.filters import Command, CommandObject
 from aiogram.fsm.context import FSMContext
 from bot.utils.text import escape_html, safe_edit_or_send
+from bot.utils.payment_flow_ui import rubles, sbp_payment_text
 from config import ADMIN_IDS
 from bot.handlers.user.payments.base import finalize_payment_ui
 
@@ -35,25 +36,24 @@ async def sbp_recurring_confirmation(callback: CallbackQuery):
     tariff_id = int(tariff_id_raw)
     builder = InlineKeyboardBuilder()
     builder.row(InlineKeyboardButton(
-        text='✅ Продолжить с автопродлением',
+        text='С автопродлением',
         callback_data=f'sr:1:{key_id}:{tariff_id}:{order_id}',
         style='primary',
     ))
     builder.row(InlineKeyboardButton(
-        text='Отключить и оплатить один раз',
+        text='Оплатить один раз',
         callback_data=f'sr:0:{key_id}:{tariff_id}:{order_id}',
     ))
     builder.row(InlineKeyboardButton(
-        text='← Назад',
+        text='Назад',
         callback_data=f'payment_return:{key_id}:{tariff_id}:{order_id}',
     ))
     await safe_edit_or_send(
         callback.message,
-        '<b>ArcVPN</b>\n\n'
-        '🔁 <b>Оставить автопродление?</b>\n\n'
-        'С автопродлением доступ не прервётся: следующий платёж будет списан автоматически перед окончанием подписки. '
-        'Отключить автопродление и удалить сохранённую карту можно самостоятельно в настройках ArcVPN.\n\n'
-        '<blockquote>Нажимая «Продолжить с автопродлением», вы поручаете ArcVPN выполнять регулярные списания '
+        '<b>Как оплатить через СБП?</b>\n\n'
+        'При автопродлении следующий платёж спишется перед окончанием подписки. '
+        'Отключить автопродление и удалить способ оплаты можно в настройках ArcVPN.\n\n'
+        '<blockquote>Нажимая «С автопродлением», вы поручаете ArcVPN выполнять регулярные списания '
         'по выбранному тарифу и соглашаетесь с Пользовательским соглашением.</blockquote>',
         reply_markup=builder.as_markup(),
     )
@@ -73,7 +73,7 @@ async def sbp_recurring_choice(callback: CallbackQuery):
     enabled = enabled_raw == '1'
     if enabled and get_setting('yookassa_sbp_recurring_enabled', '0') != '1':
         await callback.answer(
-            'ЮKassa ещё согласовывает автоплатежи для ArcVPN. Пока выберите «Оплатить один раз».',
+            'Автопродление сейчас недоступно. Выберите «Оплатить один раз».',
             show_alert=True,
         )
         return
@@ -116,20 +116,20 @@ async def pay_cards_handler(callback: CallbackQuery):
         
         tariff = get_tariff_by_id(tariff_id)
         if not tariff:
-            await callback.answer('❌ Тариф не найден', show_alert=True)
+            await callback.answer('Тариф не найден', show_alert=True)
             return
         
         user_id = get_user_internal_id(callback.from_user.id)
         provider_token = get_setting('cards_provider_token', '')
         
         if not provider_token:
-            await callback.answer('❌ Провайдер платежей не настроен', show_alert=True)
+            await callback.answer('Оплата картой временно недоступна', show_alert=True)
             return
         
         days = tariff['duration_days']
         
         if not user_id:
-            await callback.answer('❌ Ошибка пользователя', show_alert=True)
+            await callback.answer('Не удалось найти ваш профиль. Откройте /start.', show_alert=True)
             return
 
         prepared_order = prepare_payment_order(
@@ -148,7 +148,7 @@ async def pay_cards_handler(callback: CallbackQuery):
         price_kopecks = int(round(price_rub * 100))
         
         if price_kopecks <= 0:
-            await callback.answer('❌ Ошибка: цена тарифа в рублях не задана.', show_alert=True)
+            await callback.answer('Для этого тарифа недоступна оплата в рублях.', show_alert=True)
             return
         
         try:
@@ -163,9 +163,9 @@ async def pay_cards_handler(callback: CallbackQuery):
                 currency='RUB',
                 prices=[LabeledPrice(label=f"Тариф {tariff['name']}", amount=price_kopecks)],
                 reply_markup=InlineKeyboardBuilder().row(
-                    InlineKeyboardButton(text=f'💳 Оплатить {price_rub} ₽', pay=True)
+                    InlineKeyboardButton(text=f'Оплатить {rubles(price_kopecks / 100)}', pay=True)
                 ).row(
-                    InlineKeyboardButton(text='❌ Отмена', callback_data=f'pay_cards:{order_id}')
+                    InlineKeyboardButton(text='К тарифам', callback_data=f'pay_cards:{order_id}')
                 ).as_markup()
             )
             
@@ -175,7 +175,7 @@ async def pay_cards_handler(callback: CallbackQuery):
         except TelegramBadRequest as e:
             if 'CURRENCY_TOTAL_AMOUNT_INVALID' in str(e):
                 logger.warning(f"Ошибка платежа (CARDS): сумма меньше лимита. Тариф ID {tariff['id']}, Цена {price_rub} руб.")
-                await callback.answer('❌ Сумма тарифа меньше допустимого лимита эквайринга.', show_alert=True)
+                await callback.answer('Сумма меньше минимальной для оплаты картой. Выберите другой способ.', show_alert=True)
                 return
             logger.exception('Ошибка при отправке инвойса картой.')
             raise e
@@ -188,7 +188,7 @@ async def pay_cards_handler(callback: CallbackQuery):
         if not tariffs:
             await safe_edit_or_send(
                 callback.message,
-                '💳 <b>Оплата картой</b>\n\n😔 Нет доступных тарифов.\n\nПопробуйте позже.',
+                '<b>Оплата картой</b>\n\nНет доступных тарифов.\n\nПопробуйте позже.',
                 reply_markup=home_only_kb()
             )
             await callback.answer()
@@ -196,7 +196,7 @@ async def pay_cards_handler(callback: CallbackQuery):
         
         await safe_edit_or_send(
             callback.message,
-            '💳 <b>Оплата картой</b>\n\nВыберите тариф:',
+            '<b>Оплата картой</b>\n\nВыберите тариф:',
             reply_markup=tariff_select_kb(tariffs, order_id=order_id, is_cards=True)
         )
         await callback.answer()
@@ -211,16 +211,16 @@ async def pay_cards_invoice(callback: CallbackQuery):
     order_id = parts[2] if len(parts) > 2 else None
     tariff = get_tariff_by_id(tariff_id)
     if not tariff:
-        await callback.answer('❌ Тариф не найден', show_alert=True)
+        await callback.answer('Тариф не найден', show_alert=True)
         return
     user_id = get_user_internal_id(callback.from_user.id)
     provider_token = get_setting('cards_provider_token', '')
     if not provider_token:
-        await callback.answer('❌ Провайдер платежей не настроен', show_alert=True)
+        await callback.answer('Оплата картой временно недоступна', show_alert=True)
         return
     days = tariff['duration_days']
     if not user_id:
-        await callback.answer('❌ Ошибка пользователя', show_alert=True)
+        await callback.answer('Не удалось найти ваш профиль. Откройте /start.', show_alert=True)
         return
     prepared_order = prepare_payment_order(
         user_id=user_id,
@@ -235,17 +235,17 @@ async def pay_cards_invoice(callback: CallbackQuery):
         price_rub = max(0, price_rub - discount_rub)
     price_kopecks = int(round(price_rub * 100))
     if price_kopecks <= 0:
-        await callback.answer('❌ Ошибка: цена тарифа в рублях не задана.', show_alert=True)
+        await callback.answer('Для этого тарифа недоступна оплата в рублях.', show_alert=True)
         return
     from aiogram.exceptions import TelegramBadRequest
     try:
         bot_info = await callback.bot.get_me()
         bot_name = bot_info.first_name
-        await callback.message.answer_invoice(title=bot_name, description=f"Оплата тарифа «{tariff['name']}» ({days} дн.).", payload=f'vpn_key:{order_id}', provider_token=provider_token, currency='RUB', prices=[LabeledPrice(label=f"Тариф {tariff['name']}", amount=price_kopecks)], reply_markup=InlineKeyboardBuilder().row(InlineKeyboardButton(text=f'💳 Оплатить {price_rub} ₽', pay=True)).row(InlineKeyboardButton(text='❌ Отмена', callback_data=f'pay_cards:{order_id}')).as_markup())
+        await callback.message.answer_invoice(title=bot_name, description=f"Оплата тарифа «{tariff['name']}» ({days} дн.).", payload=f'vpn_key:{order_id}', provider_token=provider_token, currency='RUB', prices=[LabeledPrice(label=f"Тариф {tariff['name']}", amount=price_kopecks)], reply_markup=InlineKeyboardBuilder().row(InlineKeyboardButton(text=f'Оплатить {rubles(price_kopecks / 100)}', pay=True)).row(InlineKeyboardButton(text='К тарифам', callback_data=f'pay_cards:{order_id}')).as_markup())
     except TelegramBadRequest as e:
         if 'CURRENCY_TOTAL_AMOUNT_INVALID' in str(e):
             logger.warning(f"Ошибка платежа (CARDS): Неправильная сумма (меньше лимита ~$1). Тариф: ID {tariff['id']}, Цена {price_rub} руб. Подробности: {e}")
-            await callback.answer('❌ Ошибка платежной системы. К сожалению, сумма тарифа меньше допустимого лимита эквайринга.', show_alert=True)
+            await callback.answer('Сумма меньше минимальной для оплаты картой. Выберите другой способ.', show_alert=True)
             return
         logger.exception('Ошибка при отправке инвойса картой (новый ключ).')
         raise e
@@ -263,14 +263,14 @@ async def renew_cards_select_tariff(callback: CallbackQuery):
     telegram_id = callback.from_user.id
     key = get_key_details_for_user(key_id, telegram_id)
     if not key:
-        await callback.answer('❌ Ключ не найден', show_alert=True)
+        await callback.answer('Подписка не найдена', show_alert=True)
         return
     from bot.utils.groups import get_tariffs_for_renewal
     tariffs = get_tariffs_for_renewal(key.get('tariff_id', 0))
     if not tariffs:
         await callback.answer('Нет доступных тарифов', show_alert=True)
         return
-    await safe_edit_or_send(callback.message, f"💳 <b>Оплата картой</b>\n\n🔑 Ключ: <b>{escape_html(key['display_name'])}</b>\n\nВыберите тариф для продления:", reply_markup=renew_tariff_select_kb(tariffs, key_id, order_id=order_id, is_cards=True))
+    await safe_edit_or_send(callback.message, f"<b>Оплата картой</b>\n\nПодписка <b>{escape_html(key['display_name'])}</b>\n\nВыберите тариф для продления:", reply_markup=renew_tariff_select_kb(tariffs, key_id, order_id=order_id, is_cards=True))
     await callback.answer()
 
 @router.callback_query(F.data.startswith('renew_pay_cards:'))
@@ -285,12 +285,12 @@ async def renew_cards_invoice(callback: CallbackQuery):
     tariff = get_tariff_by_id(tariff_id)
     key = get_key_details_for_user(key_id, callback.from_user.id)
     if not tariff or not key:
-        await callback.answer('Ошибка тарифа или ключа', show_alert=True)
+        await callback.answer('Тариф или подписка недоступны', show_alert=True)
         return
     user_id = get_user_internal_id(callback.from_user.id)
     provider_token = get_setting('cards_provider_token', '')
     if not provider_token:
-        await callback.answer('❌ Провайдер платежей не настроен', show_alert=True)
+        await callback.answer('Оплата картой временно недоступна', show_alert=True)
         return
     if not user_id:
         return
@@ -308,17 +308,17 @@ async def renew_cards_invoice(callback: CallbackQuery):
         price_rub = max(0, price_rub - discount_rub)
     price_kopecks = int(round(price_rub * 100))
     if price_kopecks <= 0:
-        await callback.answer('❌ Ошибка: цена тарифа в рублях не задана.', show_alert=True)
+        await callback.answer('Для этого тарифа недоступна оплата в рублях.', show_alert=True)
         return
     from aiogram.exceptions import TelegramBadRequest
     try:
         bot_info = await callback.bot.get_me()
         bot_name = bot_info.first_name
-        await callback.message.answer_invoice(title=bot_name, description=f"Продление ключа «{key['display_name']}»: {tariff['name']}.", payload=f'renew:{order_id}', provider_token=provider_token, currency='RUB', prices=[LabeledPrice(label=f"Тариф {tariff['name']}", amount=price_kopecks)], reply_markup=InlineKeyboardBuilder().row(InlineKeyboardButton(text=f"💳 Оплатить {price_rub} ₽", pay=True)).row(InlineKeyboardButton(text='❌ Отмена', callback_data=f'renew_invoice_cancel:{key_id}:{tariff_id}:{order_id}')).as_markup())
+        await callback.message.answer_invoice(title=bot_name, description=f"Продление ключа «{key['display_name']}»: {tariff['name']}.", payload=f'renew:{order_id}', provider_token=provider_token, currency='RUB', prices=[LabeledPrice(label=f"Тариф {tariff['name']}", amount=price_kopecks)], reply_markup=InlineKeyboardBuilder().row(InlineKeyboardButton(text=f"Оплатить {rubles(price_kopecks / 100)}", pay=True)).row(InlineKeyboardButton(text='К способам оплаты', callback_data=f'renew_invoice_cancel:{key_id}:{tariff_id}:{order_id}')).as_markup())
     except TelegramBadRequest as e:
         if 'CURRENCY_TOTAL_AMOUNT_INVALID' in str(e):
             logger.warning(f"Ошибка платежа (CARDS_RENEW): Неправильная сумма (меньше лимита ~$1). Тариф: ID {tariff['id']}, Цена {price_rub} руб. Подробности: {e}")
-            await callback.answer('❌ Ошибка платежной системы. К сожалению, сумма тарифа меньше допустимого лимита эквайринга.', show_alert=True)
+            await callback.answer('Сумма меньше минимальной для оплаты картой. Выберите другой способ.', show_alert=True)
             return
         logger.exception('Ошибка при отправке инвойса картой (продление ключа).')
         raise e
@@ -347,17 +347,17 @@ async def pay_qr_handler(callback: CallbackQuery):
         
         tariff = get_tariff_by_id(tariff_id)
         if not tariff:
-            await callback.answer('❌ Тариф не найден', show_alert=True)
+            await callback.answer('Тариф не найден', show_alert=True)
             return
         
         price_rub = float(tariff.get('price_rub') or 0)
         if price_rub <= 0:
-            await callback.answer('❌ Цена в рублях не задана для этого тарифа', show_alert=True)
+            await callback.answer('Для этого тарифа недоступна оплата в рублях.', show_alert=True)
             return
         
         user_id = get_user_internal_id(callback.from_user.id)
         if not user_id:
-            await callback.answer('❌ Ошибка пользователя', show_alert=True)
+            await callback.answer('Не удалось найти ваш профиль. Откройте /start.', show_alert=True)
             return
         
         prepared_order = prepare_payment_order(
@@ -390,20 +390,9 @@ async def pay_qr_handler(callback: CallbackQuery):
             
             save_yookassa_payment_id(order_id, payment_id)
             
-            text = (
-                f"💳 <b>Оплата подписки</b>\n\n"
-                f"<b>{escape_html(tariff['name'])}</b> · {price_rub:g} ₽\n"
-                f"Продление на {tariff['duration_days']} дней\n"
-                f"Автопродление: {'включено' if _can_save_payment_method(prepared_order) else 'выключено'}\n\n"
-                "Нажмите кнопку ниже и подтвердите оплату в приложении банка.\n\n"
-                "<i>Подписка продлится автоматически сразу после оплаты.</i>"
+            text = sbp_payment_text(
+                tariff, price_rub, discount_rub, _can_save_payment_method(prepared_order), renewal=False,
             )
-            if discount_rub > 0:
-                text = text.replace(
-                    f"<b>{escape_html(tariff['name'])}</b> · {price_rub:g} ₽",
-                    f"💵 Цена: <s>{float(tariff.get('price_rub') or 0)} ₽</s> → <b>{price_rub} ₽</b>\n🎟️ Скидка по промокоду: <b>{discount_rub} ₽</b>"
-                )
-            
             await safe_edit_or_send(
                 callback.message,
                 text,
@@ -418,7 +407,7 @@ async def pay_qr_handler(callback: CallbackQuery):
             
         except Exception as e:
             logger.exception(f'Ошибка создания QR ЮКасса: {e}')
-            await callback.answer(f'❌ Не удалось создать оплату: {e}', show_alert=True)
+            await callback.answer('Не удалось создать счёт. Попробуйте позже.', show_alert=True)
 
     else:
         # Совместимость со старыми сообщениями: сразу открываем новый выбор тарифа.
@@ -442,15 +431,15 @@ async def qr_pay_create(callback: CallbackQuery):
     order_id = parts[2] if len(parts) > 2 else None
     tariff = get_tariff_by_id(tariff_id)
     if not tariff:
-        await callback.answer('❌ Тариф не найден', show_alert=True)
+        await callback.answer('Тариф не найден', show_alert=True)
         return
     price_rub = float(tariff.get('price_rub') or 0)
     if price_rub <= 0:
-        await callback.answer('❌ Цена в рублях не задана для этого тарифа', show_alert=True)
+        await callback.answer('Для этого тарифа недоступна оплата в рублях.', show_alert=True)
         return
     user_id = get_user_internal_id(callback.from_user.id)
     if not user_id:
-        await callback.answer('❌ Пользователь не найден', show_alert=True)
+        await callback.answer('Пользователь не найден', show_alert=True)
         return
     prepared_order = prepare_payment_order(
         user_id=user_id,
@@ -462,7 +451,7 @@ async def qr_pay_create(callback: CallbackQuery):
     discount_rub = prepared_order.get('discount_rub', 0) or 0
     if discount_rub > 0:
         price_rub = max(0, price_rub - discount_rub)
-    await safe_edit_or_send(callback.message, '⏳ Создаём оплату...')
+    await safe_edit_or_send(callback.message, 'Готовим счёт…')
     try:
         bot_info = await callback.bot.get_me()
         bot_name = bot_info.username
@@ -477,14 +466,11 @@ async def qr_pay_create(callback: CallbackQuery):
         save_yookassa_payment_id(order_id, result['yookassa_payment_id'])
         qr_url = result.get('qr_url', '')
         if not qr_url:
-            await safe_edit_or_send(callback.message, '❌ ЮКасса не вернула данные для оплаты. Попробуйте позже.', reply_markup=home_only_kb())
+            await safe_edit_or_send(callback.message, 'Не удалось открыть оплату. Попробуйте позже.', reply_markup=home_only_kb())
             return
-        text = f"💳 <b>Оплата подписки</b>\n\n<b>{escape_html(tariff['name'])}</b> · {int(price_rub)} ₽\nСрок: {tariff['duration_days']} дней\nАвтопродление: {'включено' if _can_save_payment_method(prepared_order) else 'выключено'}\n\nНажмите кнопку ниже и подтвердите оплату в приложении банка.\n\n<i>Подписка активируется автоматически сразу после оплаты.</i>"
-        if discount_rub > 0:
-            text = text.replace(
-                f"<b>{escape_html(tariff['name'])}</b> · {int(price_rub)} ₽",
-                f"💰 <b>Цена:</b> <s>{int(float(tariff.get('price_rub') or 0))} ₽</s> → {int(price_rub)} ₽\n🎟️ <b>Скидка по промокоду:</b> {discount_rub} ₽"
-            )
+        text = sbp_payment_text(
+            tariff, price_rub, discount_rub, _can_save_payment_method(prepared_order), renewal=False,
+        )
         await safe_edit_or_send(
             callback.message,
             text,
@@ -497,7 +483,7 @@ async def qr_pay_create(callback: CallbackQuery):
         )
     except Exception as e:
         logger.exception(f'Ошибка создания QR ЮКасса: {e}')
-        await safe_edit_or_send(callback.message, f'❌ <b>Не удалось создать оплату</b>\n\n<i>{escape_html(str(e))}</i>\n\nПопробуйте ещё раз.', reply_markup=home_only_kb())
+        await safe_edit_or_send(callback.message, 'Не удалось создать счёт. Попробуйте позже.', reply_markup=home_only_kb())
     await callback.answer()
 
 
@@ -538,12 +524,12 @@ async def show_yookassa_qr(callback: CallbackQuery):
         buffer = io.BytesIO()
         image.save(buffer, format='PNG')
         builder = InlineKeyboardBuilder()
-        builder.row(InlineKeyboardButton(text='💳 Открыть оплату', url=qr_url))
-        builder.row(InlineKeyboardButton(text='✕ Закрыть QR-код', callback_data='close_yookassa_qr'))
+        builder.row(InlineKeyboardButton(text='Открыть оплату', url=qr_url))
+        builder.row(InlineKeyboardButton(text='Закрыть QR-код', callback_data='close_yookassa_qr'))
         await callback.message.answer_photo(
             BufferedInputFile(buffer.getvalue(), filename='arcvpn-sbp.png'),
             caption=(
-                '▦ <b>QR-код для оплаты</b>\n\n'
+                '<b>QR-код для оплаты</b>\n\n'
                 'Отсканируйте его банковским приложением на другом устройстве.'
             ),
             reply_markup=builder.as_markup(),
@@ -566,7 +552,7 @@ async def close_yookassa_qr(callback: CallbackQuery):
 @router.callback_query(F.data.startswith('check_yookassa_qr:'))
 async def check_yookassa_payment(callback: CallbackQuery, state: FSMContext):
     """
-    Проверяет статус QR-платежа ЮКасса по нажатию «✅ Я оплатил».
+    Проверяет статус QR-платежа ЮКасса по нажатию «Я оплатил».
     При успехе — делегирует обработку в complete_payment_flow().
     """
     from database.requests import find_order_by_order_id, is_order_already_paid, update_payment_type
@@ -576,23 +562,23 @@ async def check_yookassa_payment(callback: CallbackQuery, state: FSMContext):
     if is_order_already_paid(order_id):
         order = find_order_by_order_id(order_id)
         if order and order.get('fulfillment_status') == 'applied':
-            await finalize_payment_ui(callback.message, state, '✅ Оплата уже была обработана ранее.', order, user_id=callback.from_user.id)
+            await finalize_payment_ui(callback.message, state, 'Оплата уже подтверждена.', order, user_id=callback.from_user.id)
             await callback.answer()
             return
     order = find_order_by_order_id(order_id)
     if not order:
-        await callback.answer('❌ Ордер не найден', show_alert=True)
+        await callback.answer('Заказ не найден', show_alert=True)
         return
     yookassa_payment_id = order.get('yookassa_payment_id')
     if not yookassa_payment_id:
-        await callback.answer('⚠️ Нет данных о платеже. Попробуйте чуть позже.', show_alert=True)
+        await callback.answer('Статус платежа пока неизвестен. Если деньги списались, не платите повторно.', show_alert=True)
         return
-    await callback.answer('🔍 Проверяем платёж...')
+    await callback.answer('Проверяем платёж…')
     try:
         status = await check_yookassa_payment_status(yookassa_payment_id)
     except Exception as e:
         logger.error(f'Ошибка проверки статуса ЮКасса {yookassa_payment_id}: {e}')
-        await safe_edit_or_send(callback.message, '❌ Не удалось проверить статус платежа. Попробуйте позже.', reply_markup=home_only_kb(), force_new=True)
+        await safe_edit_or_send(callback.message, 'Статус платежа пока неизвестен. Если деньги списались, не платите повторно.', reply_markup=home_only_kb(), force_new=True)
         return
     if status == 'succeeded':
         update_payment_type(order_id, 'yookassa_qr')
@@ -622,9 +608,9 @@ async def check_yookassa_payment(callback: CallbackQuery, state: FSMContext):
             referral_amount=referral_amount
         )
     elif status == 'canceled':
-        await safe_edit_or_send(callback.message, '❌ <b>Платёж отменён</b>\n\nПохоже, платёж был отменён или истёк срок QR-кода.\nПопробуйте снова выбрать тариф.', reply_markup=home_only_kb(), force_new=True)
+        await safe_edit_or_send(callback.message, '<b>Платёж отменён</b>\n\nЕсли деньги не списались, можно создать новый счёт.', reply_markup=home_only_kb(), force_new=True)
     else:
-        await safe_edit_or_send(callback.message, '⏳ <b>Платёж ещё не поступил</b>\n\nОплатите QR-код и нажмите «✅ Я оплатил» снова.\n\n<i>Если только что оплатили — подождите пару секунд.</i>', force_new=True)
+        await safe_edit_or_send(callback.message, '<b>Ждём подтверждения от банка</b>\n\nЕсли деньги списались, не платите повторно.', force_new=True)
 
 @router.callback_query(F.data.startswith('renew_qr_tariff:'))
 async def renew_qr_select_tariff(callback: CallbackQuery):
@@ -636,7 +622,7 @@ async def renew_qr_select_tariff(callback: CallbackQuery):
     order_id = parts[2] if len(parts) > 2 else None
     key = get_key_details_for_user(key_id, callback.from_user.id)
     if not key:
-        await callback.answer('❌ Ключ не найден', show_alert=True)
+        await callback.answer('Подписка не найдена', show_alert=True)
         return
     order = find_order_by_order_id(order_id) if order_id else None
     if order and order.get('tariff_id'):
@@ -665,15 +651,15 @@ async def renew_qr_create(callback: CallbackQuery):
     tariff = get_tariff_by_id(tariff_id)
     key = get_key_details_for_user(key_id, callback.from_user.id)
     if not tariff or not key:
-        await callback.answer('❌ Ошибка тарифа или ключа', show_alert=True)
+        await callback.answer('Тариф или подписка недоступны', show_alert=True)
         return
     price_rub = float(tariff.get('price_rub') or 0)
     if price_rub <= 0:
-        await callback.answer('❌ Цена в рублях не задана', show_alert=True)
+        await callback.answer('Цена в рублях не задана', show_alert=True)
         return
     user_id = get_user_internal_id(callback.from_user.id)
     if not user_id:
-        await callback.answer('❌ Пользователь не найден', show_alert=True)
+        await callback.answer('Пользователь не найден', show_alert=True)
         return
     prepared_order = prepare_payment_order(
         user_id=user_id,
@@ -686,7 +672,7 @@ async def renew_qr_create(callback: CallbackQuery):
     discount_rub = prepared_order.get('discount_rub', 0) or 0
     if discount_rub > 0:
         price_rub = max(0, price_rub - discount_rub)
-    await safe_edit_or_send(callback.message, '⏳ Создаём оплату...')
+    await safe_edit_or_send(callback.message, 'Готовим счёт…')
     try:
         bot_info = await callback.bot.get_me()
         bot_name = bot_info.username
@@ -701,14 +687,11 @@ async def renew_qr_create(callback: CallbackQuery):
         save_yookassa_payment_id(order_id, result['yookassa_payment_id'])
         qr_url = result.get('qr_url', '')
         if not qr_url:
-            await safe_edit_or_send(callback.message, '❌ ЮКасса не вернула данные для оплаты. Попробуйте позже.', reply_markup=home_only_kb())
+            await safe_edit_or_send(callback.message, 'Не удалось открыть оплату. Попробуйте позже.', reply_markup=home_only_kb())
             return
-        text = f"💳 <b>Оплата подписки</b>\n\n<b>{escape_html(tariff['name'])}</b> · {int(price_rub)} ₽\nПродление на {tariff['duration_days']} дней\nАвтопродление: {'включено' if _can_save_payment_method(prepared_order) else 'выключено'}\n\nНажмите кнопку ниже и подтвердите оплату в приложении банка.\n\n<i>Подписка продлится автоматически сразу после оплаты.</i>"
-        if discount_rub > 0:
-            text = text.replace(
-                f"<b>{escape_html(tariff['name'])}</b> · {int(price_rub)} ₽",
-                f"💰 <b>Цена:</b> <s>{int(float(tariff.get('price_rub') or 0))} ₽</s> → {int(price_rub)} ₽\n🎟️ <b>Скидка по промокоду:</b> {discount_rub} ₽"
-            )
+        text = sbp_payment_text(
+            tariff, price_rub, discount_rub, _can_save_payment_method(prepared_order), renewal=True,
+        )
         await safe_edit_or_send(
             callback.message,
             text,
@@ -721,5 +704,5 @@ async def renew_qr_create(callback: CallbackQuery):
         )
     except Exception as e:
         logger.exception(f'Ошибка QR ЮКасса (продление): {e}')
-        await safe_edit_or_send(callback.message, f'❌ <b>Не удалось создать оплату</b>\n\n<i>{escape_html(str(e))}</i>', reply_markup=home_only_kb())
+        await safe_edit_or_send(callback.message, 'Не удалось создать счёт. Попробуйте позже.', reply_markup=home_only_kb())
     await callback.answer()

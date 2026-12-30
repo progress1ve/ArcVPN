@@ -37,6 +37,7 @@ from bot.services.vpn_api import get_client_from_server_data, VPNAPIError, forma
 from bot.services.notifications import send_to_user, notify_admins
 from bot.services.remnawave_stats import get_remnawave_network_stats, remnawave_authority_enabled
 from bot.utils.git_utils import check_for_updates
+from bot.utils.datetime_utils import utc_to_msk
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, WebAppInfo
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from aiogram.utils.formatting import Text, Bold
@@ -115,7 +116,7 @@ async def _send_lifecycle_batch(bot: Bot) -> None:
         is_sequence_enabled,
         is_user_in_early_sequence_cohort,
     )
-    from bot.handlers.user.lifecycle import RATING_MESSAGE, WINBACK_MESSAGE, rating_keyboard
+    from bot.handlers.user.lifecycle import RATING_MESSAGE, WINBACK_MESSAGE, rating_keyboard, winback_keyboard
 
     with get_db() as conn:
         conn.execute("""CREATE TABLE IF NOT EXISTS lifecycle_delivery_blocked (
@@ -251,12 +252,7 @@ async def _send_lifecycle_batch(bot: Bot) -> None:
     for row in winback_users:
         if row["id"] in blocked_this_batch:
             continue
-        kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="💸 Дорого", callback_data="lifecycle_winback:expensive")],
-            [InlineKeyboardButton(text="📉 Плохо работало", callback_data="lifecycle_winback:quality")],
-            [InlineKeyboardButton(text="🔄 Пользуюсь другим VPN", callback_data="lifecycle_winback:competitor")],
-            [InlineKeyboardButton(text="💬 Другое", callback_data="lifecycle_winback:other")],
-        ])
+        kb = winback_keyboard()
         try:
             await bot.send_photo(
                 row["telegram_id"], FSInputFile(winback_cover),
@@ -275,16 +271,14 @@ async def _send_lifecycle_batch(bot: Bot) -> None:
             conn.execute("INSERT OR IGNORE INTO trial_winback_offers(user_id) VALUES (?)", (row["id"],))
         deadline = datetime.now(timezone(timedelta(hours=3))) + timedelta(hours=48)
         caption = Text(
-            "🎁 ", Bold("Вернитесь в ArcVPN со скидкой 20%"), "\n\n",
-            "Вы уже подключали пробную подписку. До ",
-            Bold(f"{deadline:%d.%m в %H:%M} МСК"), " для вас действует персональная скидка "
-            "20% на первый тариф на 3 месяца. Обычный трафик — безлимитный; "
-            "трафик обхода учитывается отдельно.\n\n"
-            "Если что-то помешало пользоваться ArcVPN, расскажите нам об этом."
+            Bold("3 месяца со скидкой 20%"), "\n\n",
+            "Скидка действует на первую покупку готового тарифа до ",
+            Bold(f"{deadline:%d.%m в %H:%M} МСК"), ".\n\n",
+            "Основной трафик безлимитный. LTE учитывается отдельно.",
         )
         kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="Оплатить со скидкой −20%", web_app=WebAppInfo(url=offer_url))],
-            [InlineKeyboardButton(text="Почему не подошло?", callback_data="lifecycle_offer:reason")],
+            [InlineKeyboardButton(text="Выбрать тариф", web_app=WebAppInfo(url=offer_url), style="primary")],
+            [InlineKeyboardButton(text="Оставить отзыв", callback_data="lifecycle_offer:reason")],
         ])
         try:
             await bot.send_photo(row["telegram_id"], FSInputFile(winback_cover),
@@ -299,12 +293,18 @@ async def _send_lifecycle_batch(bot: Bot) -> None:
         if row["id"] in blocked_this_batch:
             continue
         kb = InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="Оплатить со скидкой −20%", web_app=WebAppInfo(url=offer_url))],
+            [InlineKeyboardButton(text="Выбрать тариф", web_app=WebAppInfo(url=offer_url), style="primary")],
         ])
         try:
-            await bot.send_message(row["telegram_id"],
-                                   "⏳ Персональная скидка 20% на подписку на 3 месяца скоро закончится. "
-                                   "Она действует 48 часов с первого сообщения.", reply_markup=kb)
+            sent_at = utc_to_msk(row["sent_at"])
+            validity = (f"до {sent_at + timedelta(hours=48):%d.%m в %H:%M} МСК"
+                        if sent_at else "48 часов с момента первого сообщения")
+            await bot.send_message(
+                row["telegram_id"],
+                f"Скидка 20% на первую подписку действует {validity}. "
+                "Выберите готовый тариф на 3 месяца.",
+                reply_markup=kb,
+            )
             with get_db() as conn:
                 conn.execute("UPDATE trial_winback_offers SET reminder_sent_at=CURRENT_TIMESTAMP WHERE user_id=? AND reminder_sent_at IS NULL", (row["id"],))
         except Exception as exc:
@@ -373,29 +373,16 @@ async def send_first_purchase_early_discount_offers(bot: Bot, *, now: Optional[d
 
         pct = int(current["discount_percent"])
         expires_msk = str(current["expires_at_msk"])
-        if stage == 1:
-            text = (
-                f"🎁 <b>Успейте купить ArcVPN со скидкой {pct}%</b>\n\n"
-                f"Выберите любой тариф или соберите свой — скидка {pct}% применится ко всему первому заказу. "
-                "Оставшиеся дни пробного периода сохранятся.\n"
-                f"Предложение действует до <b>{expires_msk}</b>."
-            )
-        elif stage == 2:
-            text = (
-                f"🎁 <b>Скидка {pct}% на первую подписку ArcVPN</b>\n\n"
-                f"До <b>{expires_msk}</b> действует повышенная скидка {pct}% на любой тариф или свой план. "
-                "Оставшиеся дни пробного периода добавятся к подписке."
-            )
-        else:
-            text = (
-                f"⏳ <b>Финальная скидка {pct}% на первую подписку ArcVPN</b>\n\n"
-                f"Последнее предложение на первый заказ: −{pct}% на любой тариф или свой план до <b>{expires_msk}</b>. "
-                "Оставшиеся дни пробного периода сохранятся."
-            )
+        text = (
+            f"<b>Скидка {pct}% на первую подписку</b>\n\n"
+            f"До <b>{expires_msk}</b> выберите готовый тариф или соберите свой. "
+            "Оставшиеся дни пробного периода сохранятся."
+        )
 
         kb = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(
-                text=f"Выбрать тариф со скидкой {pct}%",
+                text="Выбрать тариф",
+                style="primary",
                 web_app=WebAppInfo(url=offer_url),
             )],
         ])
@@ -439,13 +426,14 @@ async def send_first_purchase_discount_reminders(bot: Bot, *, now: Optional[date
         kb = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(
                 text=f"Продлить на месяц за {item['final_price_formatted']}",
+                style="primary",
                 web_app=WebAppInfo(url=offer_url),
             )],
         ])
         text = (
-            f"⏳ <b>Скидка {item['discount_percent']}% на первый месяц «Стандарта» скоро закончится</b>\n\n"
-            f"Цена со скидкой: <b>{item['final_price_formatted']}</b> вместо {item['base_price_formatted']}.\n"
-            f"Предложение действует до <b>{item['expires_at_msk']}</b>."
+            f"<b>Скидка {item['discount_percent']}% на первый месяц</b>\n\n"
+            f"«Стандарт» за <b>{item['final_price_formatted']}</b> вместо {item['base_price_formatted']}.\n"
+            f"Скидка действует до <b>{item['expires_at_msk']}</b>."
         )
         if await send_to_user(bot, telegram_id, text, reply_markup=kb):
             mark_discount_reminder_sent(int(item["user_id"]), now=now)
@@ -493,13 +481,14 @@ async def send_first_purchase_discount_stage2_offers(bot: Bot, *, now: Optional[
         kb = InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(
                 text=f"Продлить на месяц за {item['final_price_formatted']}",
+                style="primary",
                 web_app=WebAppInfo(url=offer_url),
             )],
         ])
         text = (
-            f"🎁 <b>Скидка {item['discount_percent']}% на первый месяц «Стандарта»</b>\n\n"
-            f"Цена со скидкой: <b>{item['final_price_formatted']}</b> вместо {item['base_price_formatted']} за 30 дней.\n"
-            f"Предложение действует до <b>{item['expires_at_msk']}</b>."
+            f"<b>Скидка {item['discount_percent']}% на первый месяц</b>\n\n"
+            f"«Стандарт» на 30 дней за <b>{item['final_price_formatted']}</b> вместо {item['base_price_formatted']}.\n"
+            f"Скидка действует до <b>{item['expires_at_msk']}</b>."
         )
         if await send_to_user(bot, telegram_id, text, reply_markup=kb):
             mark_discount_reminder_sent(user_id, now=now)
@@ -754,12 +743,28 @@ def _expired_keyboard(
 ) -> InlineKeyboardMarkup:
     builder = InlineKeyboardBuilder()
     if offer_button_text and offer_webapp_url:
-        builder.row(InlineKeyboardButton(text=offer_button_text, web_app=WebAppInfo(url=offer_webapp_url)))
+        builder.row(InlineKeyboardButton(text=offer_button_text, web_app=WebAppInfo(url=offer_webapp_url), style="primary"))
     else:
-        builder.row(InlineKeyboardButton(text="⚡ Продлить подписку", callback_data=f"key_renew:{vpn_key_id}"))
-    builder.row(InlineKeyboardButton(text="🔐 Моя подписка", callback_data="my_keys"))
-    builder.row(InlineKeyboardButton(text="🏠 На главную", callback_data="start"))
+        builder.row(InlineKeyboardButton(text="Продлить подписку", callback_data=f"key_renew:{vpn_key_id}", style="primary"))
+    builder.row(
+        InlineKeyboardButton(text="Моя подписка", callback_data="my_keys"),
+        InlineKeyboardButton(text="На главную", callback_data="start"),
+    )
     return builder.as_markup()
+
+
+# Migration 47 persisted these defaults. Replace only exact matches, keeping
+# operator-edited text, attached photos and the settings table intact.
+_EXPIRED_V47 = (
+    '🔒 <b>Подписка ArcVPN закончилась</b>\n\n'
+    'VPN больше не подключается, но ваши настройки и устройства сохранены.\n\n'
+    'Продлите подписку — доступ восстановится автоматически, заново настраивать Happ не нужно.'
+)
+_EXPIRING_V47 = (
+    '⏳ <b>ArcVPN скоро закончится</b>\n\n'
+    'Осталось: <b>%дней%</b>. Продлите заранее, чтобы VPN продолжил работать без перерыва.\n\n'
+    'Настройки и устройства сохранятся, повторно импортировать подписку не потребуется.'
+)
 
 
 async def notify_expired_subscription(bot: Bot, vpn_key_id: int, telegram_id: int, keyname: str) -> bool:
@@ -780,14 +785,15 @@ async def notify_expired_subscription(bot: Bot, vpn_key_id: int, telegram_id: in
         logger.warning("Discount sequence expired suppression check failed for key=%s", vpn_key_id, exc_info=True)
     from bot.services.notifications import render_template
     default_expired = (
-        '🔒 <b>Подписка ArcVPN закончилась</b>\n\n'
-        'VPN больше не подключается, но ваши настройки и устройства сохранены.\n\n'
-        'Продлите подписку — доступ восстановится автоматически, заново настраивать Happ не нужно.'
+        '<b>Подписка закончилась</b>\n\n'
+        'Чтобы снова пользоваться VPN, продлите подписку. Настраивать устройства заново не нужно.'
     )
     text, photo = render_template(
         'expired_notification_text', default_expired,
         {'%имяподписки%': keyname, '%имяключа%': keyname},
     )
+    if text == _EXPIRED_V47:
+        text = default_expired
     ok = await send_to_user(bot, telegram_id, text, reply_markup=_expired_keyboard(vpn_key_id), photo=photo)
     if ok:
         log_notification_sent(vpn_key_id, "expired")
@@ -815,12 +821,6 @@ async def check_and_send_expiry_notifications(bot: Bot) -> None:
     try:
         from bot.services.notifications import render_template
         days = int(get_setting('notification_days', '3'))
-
-        default_notification = (
-            '⏳ <b>ArcVPN скоро закончится</b>\n\n'
-            'Осталось: <b>%дней%</b>. Продлите заранее, чтобы VPN продолжил работать без перерыва.\n\n'
-            'Настройки и устройства сохранятся, повторно импортировать подписку не потребуется.'
-        )
 
         expiring_keys = get_expiring_keys(days)
         sent_count = 0
@@ -911,14 +911,24 @@ async def check_and_send_expiry_notifications(bot: Bot) -> None:
                 offer_webapp_url=offer_url,
             )
 
+            expires = utc_to_msk(key_info.get("expires_at"))
+            duration = _pluralize_days(days_left)
+            deadline = (f"Подписка до {expires:%d.%m.%Y в %H:%M} МСК"
+                        if expires else f"До конца подписки · {duration}")
+            default_notification = (
+                f"<b>{deadline}</b>\n\n"
+                "При продлении настройки устройств сохранятся."
+            )
             text, photo = render_template(
                 'notification_text', default_notification,
                 {
-                    '%дней%': _pluralize_days(days_left),
+                    '%дней%': duration,
                     '%имяподписки%': keyname,
                     '%имяключа%': keyname,
                 },
             )
+            if text == _EXPIRING_V47.replace('%дней%', duration):
+                text = default_notification
             if pre_expiry_offer and pre_expiry_offer["subtext"] not in text:
                 subtext = str(pre_expiry_offer["subtext"]).rstrip(".")
                 text = f"{text}\n\n{subtext}."
@@ -1123,7 +1133,9 @@ async def run_update_check_scheduler(bot: Bot) -> None:
 # СИНХРОНИЗАЦИЯ ТРАФИКА (каждые 5 минут)
 # ============================================================================
 
-# Пороги уведомлений о трафике (% оставшегося трафика)
+_PAYMENT_APPLIED = "<b>Оплата прошла</b>\n\nОбновите подписку в приложении VPN."
+
+
 async def reconcile_yookassa_payments(bot: Bot) -> None:
     """
     Re-check recent unfinished SBP payments with YooKassa and apply successful
@@ -1182,15 +1194,7 @@ async def reconcile_yookassa_payments(bot: Bot) -> None:
             user = get_user_by_id(int(order["user_id"]))
             telegram_id = (user or {}).get("telegram_id")
             if telegram_id:
-                await send_to_user(
-                    bot,
-                    int(telegram_id),
-                    (
-                        "✅ <b>Оплата получена</b>\n\n"
-                        "Подписка и выбранные лимиты обновлены. "
-                        "Обновите подписку в VPN-приложении."
-                    ),
-                )
+                await send_to_user(bot, int(telegram_id), _PAYMENT_APPLIED)
             logger.info("YooKassa order %s reconciled successfully", order_id)
         except RuntimeError as exc:
             logger.warning("YooKassa reconciliation paused after network error: %s", exc)
@@ -1268,15 +1272,7 @@ async def reconcile_crypto_payments(bot: Bot) -> None:
             user = get_user_by_id(int(order["user_id"]))
             telegram_id = (user or {}).get("telegram_id")
             if telegram_id:
-                await send_to_user(
-                    bot,
-                    int(telegram_id),
-                    (
-                        "✅ <b>Оплата получена</b>\n\n"
-                        "Подписка и выбранные лимиты обновлены. "
-                        "Обновите подписку в VPN-приложении."
-                    ),
-                )
+                await send_to_user(bot, int(telegram_id), _PAYMENT_APPLIED)
             logger.info("Crypto order %s (%s) reconciled successfully", order_id, payment_type)
         except Exception:
             logger.exception("Crypto reconciliation failed for order %s (%s)", order_id, payment_type)
@@ -1343,8 +1339,8 @@ async def process_due_recurring_payments(bot: Bot) -> None:
             telegram_id = item.get("telegram_id")
             if telegram_id:
                 await send_to_user(bot, int(telegram_id), (
-                    "⚠️ <b>Не удалось выполнить автопродление ArcVPN</b>\n\n"
-                    "Проверьте баланс выбранного способа оплаты или продлите подписку вручную. "
+                    "<b>Не удалось продлить подписку автоматически</b>\n\n"
+                    "Проверьте статус платежа в банке. Если деньги не списались, продлите подписку вручную. "
                     "Повторного списания по этой попытке не будет."
                 ))
 
@@ -1473,10 +1469,13 @@ async def reconcile_lte_usage(bot: Optional[Bot] = None) -> dict:
                         builder = InlineKeyboardBuilder()
                         webapp_url = os.getenv("WEBAPP_URL", getattr(__import__('config'), 'SUBSCRIPTION_URL', '')).rstrip('/')
                         addon_url = f"{webapp_url}/app/?screen=addons&addon=traffic"
-                        builder.row(InlineKeyboardButton(text="🌐 Докупить трафик на сайте", url=addon_url))
-                        builder.row(InlineKeyboardButton(text="🤖 Докупить трафик в боте", web_app=WebAppInfo(url=addon_url)))
-                        text = ("⛔ <b>Трафик на обходе глушилок закончился.</b>" if threshold == 0
-                                else "⚠️ <b>Осталось 10% трафика на обходе глушилок.</b>")
+                        builder.row(InlineKeyboardButton(text="Пополнить LTE", web_app=WebAppInfo(url=addon_url), style="primary"))
+                        builder.row(InlineKeyboardButton(text="Пополнить на сайте", url=addon_url))
+                        from bot.utils.user_ui import lte_line
+                        status = ("<b>Трафик LTE закончился</b>" if threshold == 0
+                                  else "<b>Заканчивается трафик LTE</b>\n"
+                                  + lte_line({"lte_quota_gb": state["lte_quota_gb"], "lte_used_bytes": used}))
+                        text = f"{status}\n\nОсновной трафик учитывается отдельно."
                         if await send_to_user(bot, int(identity["telegram_id"]), text, reply_markup=builder.as_markup()):
                             with get_db() as conn:
                                 conn.execute("UPDATE users SET lte_notified_pct=? WHERE id=?", (threshold, identity["user_id"]))
@@ -1681,16 +1680,17 @@ async def _process_first_device_connection(bot: Bot, key: dict, devices: int, de
 
     await process_referral_trial_reward(int(key['user_id']))
     telegram_id = key.get('telegram_id')
-    keyname = key.get('custom_name') or "Подписка"
+    keyname = key.get('custom_name')
     if telegram_id and notification_allowed(telegram_id, "connection"):
+        from bot.services.device_notifications import devices_keyboard
         from bot.utils.text import escape_html
         text = (
-            f"✅ <b>ArcVPN подключён</b>\n\n"
-            f"Подписка: <b>{escape_html(str(keyname))}</b>\n"
-            + (f"Устройств сейчас онлайн: <b>{devices} из {device_limit}</b>\n\n" if devices else "Подключение подтверждено использованным VPN-трафиком.\n\n")
-            + "Если это были не вы, откройте Настройки → Устройства и освободите слот."
+            "<b>Первое подключение к ArcVPN</b>"
+            + (f"\nПодписка · <b>{escape_html(str(keyname))}</b>" if keyname else "")
+            + (f"\nУстройств онлайн · <b>{devices}</b>" if devices else "")
+            + "\n\nЕсли это были не вы, нажмите «Освободить» рядом с незнакомым устройством в списке."
         )
-        await send_to_user(bot, telegram_id, text)
+        await send_to_user(bot, telegram_id, text, reply_markup=devices_keyboard())
     mark_key_connect_notified(key['id'])
     key['connect_notified'] = 1
     return True
@@ -1854,12 +1854,14 @@ async def sync_traffic_stats(bot: Bot) -> None:
                 )
 
     # Проверяем пороги уведомлений о трафике
-    notification_text_template = get_setting(
-        'traffic_notification_text',
-        '⚠️ <b>Заканчивается трафик</b>\n\n'
-        'Подписка: <b>{keyname}</b>\nОсталось: <b>{percent}%</b>\n'
-        'Использовано: {used} из {limit}\n\nПроверьте остаток и условия тарифа в личном кабинете.'
+    default_traffic = (
+        '<b>{status}</b>\n\n'
+        'Подписка · <b>{keyname}</b>\nИспользовано · {used} из {limit}\n\n'
+        'LTE учитывается отдельно.'
     )
+    notification_text_template = get_setting('traffic_notification_text', default_traffic)
+    if notification_text_template == '⚠️ По ключу <b>{keyname}</b> осталось {percent}% трафика ({used} из {limit})':
+        notification_text_template = default_traffic
 
     for key in keys:
         traffic_limit = key.get('traffic_limit', 0) or 0
@@ -1880,15 +1882,11 @@ async def sync_traffic_stats(bot: Bot) -> None:
                 if telegram_id:
                     if not notification_allowed(telegram_id, "traffic"):
                         break
-                    if key.get('custom_name'):
-                        keyname = key['custom_name']
-                    elif key.get('client_uuid'):
-                        uuid = key['client_uuid']
-                        keyname = f"{uuid[:4]}...{uuid[-4:]}" if len(uuid) >= 8 else uuid
-                    else:
-                        keyname = f"Ключ #{key['id']}"
+                    keyname = html.escape(str(key.get('custom_name') or "ArcVPN"))
 
                     msg = notification_text_template.format(
+                        status=("Основной трафик закончился" if remaining_pct <= 0
+                                else f"Осталось не больше {threshold}% основного трафика"),
                         keyname=keyname,
                         percent=threshold,
                         used=format_traffic(traffic_used),

@@ -15,7 +15,8 @@ from database.requests import (
     is_yookassa_qr_configured,
     is_crypto_configured,
 )
-from bot.utils.text import safe_edit_or_send, escape_html
+from bot.utils.text import safe_edit_or_send
+from bot.utils.payment_flow_ui import rubles
 
 logger = logging.getLogger(__name__)
 
@@ -24,10 +25,7 @@ router = Router()
 
 def format_price_compact(cents: int) -> str:
     """Форматирует копейки в компактную строку рублей."""
-    if cents >= 10000:
-        return f"{cents // 100} ₽"
-    else:
-        return f"{cents / 100:.2f} ₽".replace(".", ",")
+    return rubles(cents / 100)
 
 
 # Предустановленные суммы для пополнения (в копейках)
@@ -44,14 +42,14 @@ async def show_topup_amounts(callback: CallbackQuery, state: FSMContext):
     """Показывает выбор суммы для пополнения баланса"""
     user_id = get_user_internal_id(callback.from_user.id)
     if not user_id:
-        await callback.answer("❌ Ошибка пользователя", show_alert=True)
+        await callback.answer("Не удалось найти ваш профиль. Откройте /start.", show_alert=True)
         return
     
     balance = get_user_balance(user_id)
     
     text = (
-        "💰 <b>Пополнение баланса</b>\n\n"
-        f"💎 <b>Текущий баланс:</b> {format_price_compact(balance)}\n\n"
+        "<b>Пополнение баланса</b>\n\n"
+        f"<b>Текущий баланс:</b> {format_price_compact(balance)}\n\n"
         "Выберите сумму пополнения:"
     )
     
@@ -62,14 +60,14 @@ async def show_topup_amounts(callback: CallbackQuery, state: FSMContext):
         amount_rub = amount_cents // 100
         builder.row(
             InlineKeyboardButton(
-                text=f"💵 {amount_rub} ₽",
+                text=f"{amount_rub} ₽",
                 callback_data=f"topup_amount:{amount_cents}"
             )
         )
     
     # Кнопка "Назад"
     builder.row(
-        InlineKeyboardButton(text="⬅️ Назад", callback_data="referral_system")
+        InlineKeyboardButton(text="Назад", callback_data="referral_system")
     )
     
     await safe_edit_or_send(callback.message, text, reply_markup=builder.as_markup())
@@ -85,7 +83,7 @@ async def show_topup_payment_methods(callback: CallbackQuery, state: FSMContext)
     
     user_id = get_user_internal_id(callback.from_user.id)
     if not user_id:
-        await callback.answer("❌ Ошибка пользователя", show_alert=True)
+        await callback.answer("Не удалось найти ваш профиль. Откройте /start.", show_alert=True)
         return
     
     # Сохраняем сумму в state
@@ -98,8 +96,8 @@ async def show_topup_payment_methods(callback: CallbackQuery, state: FSMContext)
     crypto_enabled = is_crypto_configured()
     
     text = (
-        "💰 <b>Пополнение баланса</b>\n\n"
-        f"💵 <b>Сумма:</b> {amount_rub} ₽\n\n"
+        "<b>Пополнение баланса</b>\n\n"
+        f"<b>Сумма:</b> {amount_rub} ₽\n\n"
         "Выберите способ оплаты:"
     )
     
@@ -109,7 +107,7 @@ async def show_topup_payment_methods(callback: CallbackQuery, state: FSMContext)
     if stars_enabled:
         builder.row(
             InlineKeyboardButton(
-                text="⭐ Telegram Stars",
+                text="Telegram Stars",
                 callback_data=f"topup_stars:{amount_cents}"
             )
         )
@@ -117,7 +115,7 @@ async def show_topup_payment_methods(callback: CallbackQuery, state: FSMContext)
     if cards_enabled:
         builder.row(
             InlineKeyboardButton(
-                text="💳 Банковская карта",
+                text="Банковская карта",
                 callback_data=f"topup_cards:{amount_cents}"
             )
         )
@@ -125,7 +123,7 @@ async def show_topup_payment_methods(callback: CallbackQuery, state: FSMContext)
     if yookassa_qr_enabled:
         builder.row(
             InlineKeyboardButton(
-                text="📱 СБП / QR-код",
+                text="СБП",
                 callback_data=f"topup_qr:{amount_cents}"
             )
         )
@@ -133,14 +131,14 @@ async def show_topup_payment_methods(callback: CallbackQuery, state: FSMContext)
     if crypto_enabled:
         builder.row(
             InlineKeyboardButton(
-                text="🪙 Криптовалюта (USDT)",
+                text="Криптовалюта (USDT)",
                 callback_data=f"topup_crypto:{amount_cents}"
             )
         )
     
     # Кнопка "Назад"
     builder.row(
-        InlineKeyboardButton(text="⬅️ Назад", callback_data="topup_balance")
+        InlineKeyboardButton(text="Назад", callback_data="topup_balance")
     )
     
     await safe_edit_or_send(callback.message, text, reply_markup=builder.as_markup())
@@ -163,7 +161,7 @@ async def topup_stars_handler(callback: CallbackQuery, state: FSMContext):
     
     user_id = get_user_internal_id(callback.from_user.id)
     if not user_id:
-        await callback.answer("❌ Ошибка пользователя", show_alert=True)
+        await callback.answer("Не удалось найти ваш профиль. Откройте /start.", show_alert=True)
         return
     
     # Конвертируем рубли в Stars (примерно 1 Star = 1.3 рубля)
@@ -200,7 +198,7 @@ async def topup_stars_handler(callback: CallbackQuery, state: FSMContext):
         logger.info(f"Stars invoice sent successfully for order {order_id}")
     except Exception as e:
         logger.error(f"Ошибка отправки invoice для Stars: {e}")
-        await callback.answer("❌ Ошибка отправки счёта", show_alert=True)
+        await callback.answer("Не удалось отправить счёт. Попробуйте позже.", show_alert=True)
         return
     
     await callback.answer()
@@ -218,12 +216,12 @@ async def topup_cards_handler(callback: CallbackQuery, state: FSMContext):
     
     user_id = get_user_internal_id(callback.from_user.id)
     if not user_id:
-        await callback.answer("❌ Ошибка пользователя", show_alert=True)
+        await callback.answer("Не удалось найти ваш профиль. Откройте /start.", show_alert=True)
         return
     
     # Проверяем минимальную сумму для карт (обычно 100₽)
     if amount_cents < 10000:
-        await callback.answer("❌ Минимальная сумма для оплаты картой: 100 ₽", show_alert=True)
+        await callback.answer("Минимальная сумма для оплаты картой: 100 ₽", show_alert=True)
         return
     
     prepared_order = prepare_payment_order(
@@ -241,7 +239,7 @@ async def topup_cards_handler(callback: CallbackQuery, state: FSMContext):
     payment_token = get_payment_token()
     if not payment_token:
         logger.warning(f"Payment token not configured for cards topup")
-        await callback.answer("❌ Оплата картами временно недоступна", show_alert=True)
+        await callback.answer("Оплата картами временно недоступна", show_alert=True)
         return
     
     logger.info(f"Sending cards invoice for topup: order_id={order_id}, amount={amount_cents}")
@@ -260,7 +258,7 @@ async def topup_cards_handler(callback: CallbackQuery, state: FSMContext):
         logger.info(f"Cards invoice sent successfully for order {order_id}")
     except Exception as e:
         logger.error(f"Ошибка отправки invoice для карт: {e}")
-        await callback.answer("❌ Ошибка отправки счёта", show_alert=True)
+        await callback.answer("Не удалось отправить счёт. Попробуйте позже.", show_alert=True)
         return
     
     await callback.answer()
@@ -278,7 +276,7 @@ async def topup_qr_handler(callback: CallbackQuery, state: FSMContext):
     
     user_id = get_user_internal_id(callback.from_user.id)
     if not user_id:
-        await callback.answer("❌ Ошибка пользователя", show_alert=True)
+        await callback.answer("Не удалось найти ваш профиль. Откройте /start.", show_alert=True)
         return
     
     prepared_order = prepare_payment_order(
@@ -293,7 +291,7 @@ async def topup_qr_handler(callback: CallbackQuery, state: FSMContext):
     await state.update_data(is_topup=True, topup_amount_cents=amount_cents)
     
     # Показываем сообщение о создании QR
-    await safe_edit_or_send(callback.message, '⏳ Создаём оплату...')
+    await safe_edit_or_send(callback.message, 'Готовим счёт…')
     
     try:
         # Создаем QR-платеж
@@ -315,26 +313,25 @@ async def topup_qr_handler(callback: CallbackQuery, state: FSMContext):
         if not qr_url:
             await safe_edit_or_send(
                 callback.message, 
-                '❌ ЮКасса не вернула данные для оплаты. Попробуйте позже.',
+                'Не удалось открыть оплату. Попробуйте позже.',
                 force_new=True
             )
             return
         
         # Формируем текст
         text = (
-            f"💳 <b>Пополнение баланса</b>\n\n"
-            f"💰 <b>Сумма:</b> {amount_rub:.0f} ₽\n\n"
-            "Нажмите кнопку ниже и подтвердите оплату в приложении банка.\n\n"
-            "<i>Баланс обновится автоматически сразу после оплаты.</i>"
+            f"<b>Пополнение баланса</b>\n\n"
+            f"<b>Сумма:</b> {amount_rub:.0f} ₽\n\n"
+            "Подтвердите оплату в приложении банка."
         )
         
         # Создаем клавиатуру
         builder = InlineKeyboardBuilder()
         builder.row(
-            InlineKeyboardButton(text=f"💳 Оплатить {amount_rub:.0f} ₽ через СБП", url=qr_url)
+            InlineKeyboardButton(text=f"Оплатить {amount_rub:.0f} ₽ через СБП", url=qr_url)
         )
         builder.row(
-            InlineKeyboardButton(text="❌ Отмена", callback_data="topup_balance")
+            InlineKeyboardButton(text="К выбору суммы", callback_data="topup_balance")
         )
         
         await safe_edit_or_send(
@@ -349,10 +346,10 @@ async def topup_qr_handler(callback: CallbackQuery, state: FSMContext):
         logger.error(f"Ошибка создания QR-платежа: {e}")
         await safe_edit_or_send(
             callback.message,
-            '❌ <b>Не удалось создать оплату</b>\n\nПопробуйте ещё раз.',
+            '<b>Не удалось создать оплату</b>\n\nПопробуйте ещё раз.',
             force_new=True
         )
-        await callback.answer("❌ Ошибка создания платежа", show_alert=True)
+        await callback.answer("Не удалось создать счёт", show_alert=True)
 
 
 @router.callback_query(F.data.startswith("topup_crypto:"))
@@ -367,7 +364,7 @@ async def topup_crypto_handler(callback: CallbackQuery, state: FSMContext):
     
     user_id = get_user_internal_id(callback.from_user.id)
     if not user_id:
-        await callback.answer("❌ Ошибка пользователя", show_alert=True)
+        await callback.answer("Не удалось найти ваш профиль. Откройте /start.", show_alert=True)
         return
     
     prepared_order = prepare_payment_order(
@@ -386,7 +383,7 @@ async def topup_crypto_handler(callback: CallbackQuery, state: FSMContext):
     item_id = extract_item_id_from_url(crypto_item_url)
     
     if not item_id:
-        await callback.answer("❌ Крипто-оплата не настроена", show_alert=True)
+        await callback.answer("Оплата криптовалютой временно недоступна", show_alert=True)
         return
     
     # Генерируем ссылку на оплату
@@ -399,17 +396,17 @@ async def topup_crypto_handler(callback: CallbackQuery, state: FSMContext):
     
     builder = InlineKeyboardBuilder()
     builder.row(
-        InlineKeyboardButton(text=f"💰 Оплатить ${amount_cents/100:.2f}", url=crypto_url)
+        InlineKeyboardButton(text=f"Оплатить ${amount_cents/100:.2f}", url=crypto_url)
     )
     builder.row(
-        InlineKeyboardButton(text="❌ Отмена", callback_data="topup_balance")
+        InlineKeyboardButton(text="К выбору суммы", callback_data="topup_balance")
     )
     
     await safe_edit_or_send(
         callback.message,
-        f"🪙 <b>Пополнение баланса на {amount_rub} ₽</b>\n\n"
-        f"💵 <b>Сумма:</b> ${amount_cents/100:.2f} USDT\n\n"
-        f"Нажмите кнопку ниже для оплаты через криптопроцессинг:",
+        f"<b>Пополнение баланса на {amount_rub} ₽</b>\n\n"
+        f"<b>Сумма:</b> ${amount_cents/100:.2f} USDT\n\n"
+        f"Откройте счёт для оплаты.",
         reply_markup=builder.as_markup()
     )
     
@@ -427,20 +424,20 @@ async def check_topup_qr_payment(callback: CallbackQuery, state: FSMContext):
     
     order = find_order_by_order_id(order_id)
     if not order:
-        await callback.answer("❌ Заказ не найден", show_alert=True)
+        await callback.answer("Заказ не найден", show_alert=True)
         return
 
     # Если и платёж, и исполнение уже завершены — просто сообщаем об этом.
     if is_order_already_paid(order_id) and order.get('fulfillment_status') == 'applied':
-        await callback.answer("✅ Платеж уже обработан!", show_alert=True)
+        await callback.answer("Платёж уже подтверждён.", show_alert=True)
         return
     
     yookassa_payment_id = order.get('yookassa_payment_id')
     if not yookassa_payment_id:
-        await callback.answer("❌ ID платежа не найден", show_alert=True)
+        await callback.answer("Пока нет данных о платеже", show_alert=True)
         return
     
-    await callback.answer('🔍 Проверяем платёж...')
+    await callback.answer('Проверяем платёж...')
     
     try:
         # Проверяем статус в ЮКасса
@@ -449,7 +446,7 @@ async def check_topup_qr_payment(callback: CallbackQuery, state: FSMContext):
         if status == 'succeeded' or is_order_already_paid(order_id):
             success, _, updated_order = await apply_paid_order(order_id)
             if not success or not updated_order:
-                await callback.answer("❌ Ошибка обработки платежа", show_alert=True)
+                await callback.answer("Пока не удалось обновить баланс. Если деньги списались, не платите повторно.", show_alert=True)
                 return
 
             amount_cents = updated_order.get('amount_cents', 0)
@@ -464,26 +461,26 @@ async def check_topup_qr_payment(callback: CallbackQuery, state: FSMContext):
             # Отправляем новое сообщение об успехе
             builder = InlineKeyboardBuilder()
             builder.row(
-                InlineKeyboardButton(text="💎 Мой баланс", callback_data="referral_system")
+                InlineKeyboardButton(text="Мой баланс", callback_data="referral_system")
             )
             builder.row(
-                InlineKeyboardButton(text="🏠 На главную", callback_data="start")
+                InlineKeyboardButton(text="На главную", callback_data="start")
             )
             
             await callback.message.answer(
-                f"✅ <b>Баланс успешно пополнен!</b>\n\n"
-                f"💰 <b>Зачислено:</b> {format_price_compact(amount_cents)}\n"
-                f"💎 <b>Ваш баланс:</b> {format_price_compact(new_balance)}",
+                f"<b>Баланс пополнен</b>\n\n"
+                f"<b>Зачислено:</b> {format_price_compact(amount_cents)}\n"
+                f"<b>Ваш баланс:</b> {format_price_compact(new_balance)}",
                 reply_markup=builder.as_markup(),
                 parse_mode="HTML"
             )
             
         elif status in ['pending', 'waiting_for_capture']:
-            await callback.answer("⏳ Платеж еще обрабатывается. Попробуйте через несколько секунд.", show_alert=True)
+            await callback.answer("Ждём подтверждения платежа. Проверьте статус чуть позже.", show_alert=True)
         else:
-            await callback.answer("❌ Платеж не найден или отменен", show_alert=True)
+            await callback.answer("Платёж не найден или отменён", show_alert=True)
             
     except Exception as e:
         logger.error(f"Ошибка проверки статуса платежа: {e}")
-        await callback.answer("❌ Ошибка проверки платежа", show_alert=True)
+        await callback.answer("Не удалось проверить платёж. Если деньги списались, не платите повторно.", show_alert=True)
 

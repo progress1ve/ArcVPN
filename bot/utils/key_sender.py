@@ -15,13 +15,9 @@ logger = logging.getLogger(__name__)
 
 # Дефолтный текст выдачи подписки в формате HTML
 DEFAULT_KEY_DELIVERY_TEXT = (
-    "✅ <b>Ваша VPN-подписка!</b>\n\n"
-    "%ключ%\n"
-    "☝️ Нажмите, чтобы скопировать.\n\n"
-    "📱 <b>Инструкция:</b>\n"
-    "1. Скопируйте ссылку или отсканируйте QR-код.\n"
-    "2. Импортируйте в свой клиент. Какой именно клиент подходит, смотри в инструкции по кнопке ниже.\n"
-    "3. Нажмите подключиться!"
+    "<b>Подписка готова</b>\n\n%ключ%\n\n"
+    "Скопируйте ссылку или отсканируйте QR-код в приложении для VPN. "
+    "Не пересылайте их другим людям."
 )
 
 
@@ -63,10 +59,10 @@ async def send_key_with_qr(
             # отправляем просто UUID (как раньше)
             uuid = key_data.get('client_uuid', 'Unknown')
             text = (
-                f"📋 <b>Ваш VPN-ключ</b>\n\n"
+                "<b>Ваш VPN-ключ</b>\n\n"
                 f"<pre>{escape_html(uuid)}</pre>\n\n"
-                "☝️ Нажмите на ключ, чтобы скопировать.\n"
-                "⚠️ Не удалось получить полную конфигурацию (сервер недоступен).\n"
+                "Нажмите на ключ, чтобы скопировать.\n"
+                "Не удалось получить настройки подключения.\n"
                 "Попробуйте позже."
             )
             await _send_text(messageable, text, key_manage_markup)
@@ -85,18 +81,18 @@ async def send_key_with_qr(
         delivery_data = get_message_data('key_delivery_text', DEFAULT_KEY_DELIVERY_TEXT)
         base_caption = delivery_data.get('text', DEFAULT_KEY_DELIVERY_TEXT)
         
-        # Подстановка %ключ% — внутри <pre> экранирование не нужно
-        key_snippet = f"<pre>{link}</pre>"
+        # Ссылка может содержать параметры с символом &.
+        key_snippet = f"<pre>{escape_html(link)}</pre>"
         caption = base_caption.replace('%ключ%', key_snippet)
         
         # Если caption слишком длинный (Telegram limit 1024), сокращаем
         if len(caption) > 1024:
-             title = "✅ <b>Ваша новая VPN-подписка!</b>" if is_new else "📋 <b>Ваша VPN-подписка</b>"
+             title = "<b>Подписка готова</b>" if is_new else "<b>Ваша подписка</b>"
              caption = (
                 f"{title}\n\n"
-                "👇 <b>Ваша ссылка доступа (нажмите для копирования):</b>\n"
+                "Нажмите на ссылку, чтобы скопировать.\n"
                 f"<code>{escape_html(link)}</code>\n\n"
-                "📸 Отсканируйте QR-код для быстрого подключения."
+                "Не пересылайте ссылку и QR-код."
              )
 
         # 4. Отправляем фото с QR и ссылкой
@@ -121,14 +117,14 @@ async def send_key_with_qr(
                 pass
 
     except Exception as e:
-        logger.error(f"Error sending subscription: {e}")
-        await _send_error(messageable, f"Ошибка отправки подписки: {e}", key_manage_markup)
+        logger.error("Subscription delivery failed (%s)", type(e).__name__)
+        await _send_error(messageable, "Не удалось отправить подписку. Попробуйте позже.", key_manage_markup)
 
 
 async def _send_error(messageable, text, markup):
     """Отправляет сообщение об ошибке."""
     from bot.utils.text import safe_edit_or_send
-    msg_text = f"❌ {text}"
+    msg_text = text
     # Определяем Message для safe_edit_or_send
     if hasattr(messageable, 'text') or hasattr(messageable, 'photo'):
         # Это Message
@@ -166,7 +162,7 @@ async def send_subscription_link(
         key_id: ID подписки из vpn_keys
         key_manage_markup: Клавиатура управления (опционально)
     """
-    from bot.utils.text import safe_edit_or_send
+    from bot.utils.text import escape_html, safe_edit_or_send
     from bot.utils.key_generator import generate_qr_code
     from aiogram.types import BufferedInputFile
     from bot.keyboards.user import InlineKeyboardBuilder, InlineKeyboardButton
@@ -181,7 +177,7 @@ async def send_subscription_link(
         
         sub_id = key.get('sub_id')
         if not sub_id:
-            await _send_error(messageable, "У подписки нет subscription ID", key_manage_markup)
+            await _send_error(messageable, "Ссылка пока недоступна. Напишите в поддержку.", key_manage_markup)
             return
         
         # Получаем subscription URL для конкретной подписки
@@ -194,47 +190,23 @@ async def send_subscription_link(
         
         # Формируем сообщение
         message_text = (
-            "🔗 <b>Ваша подписка</b>\n\n"
-            f"<code>{sub_url}</code>\n\n"
-            "☝️ Нажмите на ссылку, чтобы скопировать.\n\n"
-            "📱 <b>Инструкция по подключению:</b>"
+            "<b>Добавить подписку</b>\n\n"
+            f"<code>{escape_html(sub_url)}</code>\n\n"
+            "Скопируйте ссылку или отсканируйте QR-код в приложении для VPN. "
+            "Не пересылайте их другим людям."
         )
-        
-        # Создаем клавиатуру если не передана
         if not key_manage_markup:
             builder = InlineKeyboardBuilder()
-            builder.row(InlineKeyboardButton(text="📄 Инструкция", callback_data="device_instructions"))
+            builder.row(InlineKeyboardButton(text="Инструкция", callback_data="device_instructions"))
             builder.row(
                 InlineKeyboardButton(text="Моя подписка", callback_data="my_keys"),
-                InlineKeyboardButton(text="🏠 На главную", callback_data="start")
+                InlineKeyboardButton(text="На главную", callback_data="start"),
             )
             key_manage_markup = builder.as_markup()
-        
-        # Отправляем фото с QR-кодом
-        if hasattr(messageable, 'message'):
-            # Это CallbackQuery
-            try:
-                await messageable.message.delete()
-            except Exception:
-                pass
-            await messageable.message.answer_photo(
-                photo=qr_file,
-                caption=message_text,
-                reply_markup=key_manage_markup,
-                parse_mode="HTML"
-            )
-        else:
-            # Это Message
-            await messageable.answer_photo(
-                photo=qr_file,
-                caption=message_text,
-                reply_markup=key_manage_markup,
-                parse_mode="HTML"
-            )
-            
-        masked_sub_id = f"{sub_id[:4]}...{sub_id[-4:]}" if len(sub_id) > 8 else "***"
-        logger.info(f"Отправлена subscription ссылка для подписки {key_id} (sub_id={masked_sub_id})")
-        
-    except Exception as e:
-        logger.error(f"Ошибка отправки subscription ссылки: {e}")
-        await _send_error(messageable, f"Ошибка: {e}", key_manage_markup)
+        await safe_edit_or_send(
+            getattr(messageable, "message", messageable), message_text, photo=qr_file,
+            reply_markup=key_manage_markup, force_new=not hasattr(messageable, "message"),
+        )
+    except Exception as exc:
+        logger.error("Subscription QR delivery failed (%s)", type(exc).__name__)
+        await _send_error(messageable, "Не удалось показать ссылку. Попробуйте позже.", key_manage_markup)
