@@ -354,7 +354,13 @@ def balance_payment_kb(
     return builder.as_markup()
 
 
-def tariff_select_kb(tariffs: list, back_callback: str = "buy_key", order_id: str = None, is_cards: bool = False, is_crypto: bool = False, is_balance: bool = False, is_qr: bool = False, groups_data: list = None, is_demo: bool = False, is_select_only: bool = False, select_callback_prefix: str = "select_tariff", select_callback_suffix: str = "") -> InlineKeyboardMarkup:
+def tariff_select_kb(
+    tariffs: list, back_callback: str = "buy_key", order_id: str = None,
+    is_cards: bool = False, is_crypto: bool = False, is_balance: bool = False,
+    is_qr: bool = False, groups_data: list = None, is_demo: bool = False,
+    is_select_only: bool = False, select_callback_prefix: str = "select_tariff",
+    select_callback_suffix: str = "", *, savings_percent: dict[int, int] | None = None,
+) -> InlineKeyboardMarkup:
     """
     Клавиатура выбора тарифа для оплаты Stars, Картами, Криптой или Балансом.
     
@@ -373,6 +379,7 @@ def tariff_select_kb(tariffs: list, back_callback: str = "buy_key", order_id: st
                                  'key_renew_tariff' — продление)
         select_callback_suffix: Доп. суффикс callback для is_select_only
                                 (например ':{key_id}' при продлении)
+        savings_percent: Экономия по сравнению с помесячной оплатой по ID тарифа.
         groups_data: Список dict с ключами 'group' и 'tariffs' для группировки.
                      Если None — tariffs отображаются без группировки.
     """
@@ -391,6 +398,9 @@ def tariff_select_kb(tariffs: list, back_callback: str = "buy_key", order_id: st
                     price_display = "$" + f"{tariff['price_cents'] / 100:g}".replace(".", ",")
                 period = period_label(tariff) or tariff.get("name", "")
                 text = " · ".join(filter(None, (period, price_display)))
+                saving = (savings_percent or {}).get(tariff["id"], 0)
+                if saving > 0:
+                    text += f" · −{saving}%"
                 cb_data = f"{select_callback_prefix}{select_callback_suffix}:{tariff['id']}"
                 
                 builder.row(

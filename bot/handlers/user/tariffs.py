@@ -35,7 +35,7 @@ async def select_product_handler(callback: CallbackQuery):
         await callback.answer('Тариф временно недоступен', show_alert=True)
         return
     key_id = int(target) if target.isdigit() else None
-    from bot.utils.payment_flow_ui import PRODUCT_NAMES, plan_limits
+    from bot.utils.payment_flow_ui import PRODUCT_NAMES, period_comparison, plan_limits
 
     selected = tariffs[0]
     name = PRODUCT_NAMES.get(product_code) or str(selected.get("name") or "Тариф").split("·")[0].strip()
@@ -43,18 +43,20 @@ async def select_product_handler(callback: CallbackQuery):
     if any(plan_limits(plan) != limits for plan in tariffs):
         limits = ""
     text = f"<b>{escape_html(name)}</b>" + (f"\n{limits}" if limits else "")
-    text += "\n\nВыберите срок. Цена указана за весь период."
+    comparison = period_comparison(tariffs)
+    text += "\n\n" + (comparison.note if comparison else "Выберите срок. Цена указана за весь период.")
     markup = tariff_select_kb(
         tariffs,
         back_callback='buy_key' if key_id is None else f'key_renew:{key_id}',
         is_select_only=True,
         select_callback_prefix='select_tariff' if key_id is None else 'key_renew_tariff',
         select_callback_suffix='' if key_id is None else f':{key_id}',
+        savings_percent=comparison.percentages if comparison else None,
     )
     await callback.answer()
     await show_menu(
         callback.message, text, markup, photo=banner("tariffs", text),
-        inline_from=-2,
+        inline_from=-2, table=comparison.table if comparison else (),
     )
 
 

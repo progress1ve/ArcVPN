@@ -1,5 +1,6 @@
 from datetime import datetime
-from typing import Optional, Dict, Any
+from decimal import Decimal, ROUND_HALF_UP
+from typing import Optional, Dict, Any, NamedTuple
 
 from aiogram.types import FSInputFile
 from aiogram.types import InlineKeyboardButton, WebAppInfo
@@ -58,6 +59,60 @@ def period_label(plan: Dict[str, Any]) -> str:
     return _count(months, ("месяц", "месяца", "месяцев"))
 
 
+class PeriodComparison(NamedTuple):
+    note: str
+    table: list[tuple[str, str, str]]
+    percentages: dict[int, int]
+
+
+def _monthly_rubles(monthly: Decimal, *, approximate=False) -> str:
+    rounded = monthly.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
+    if not rounded:
+        return rubles(monthly)
+    prefix = "≈" if approximate and monthly != rounded else ""
+    return prefix + rubles(rounded)
+
+
+def period_comparison(tariffs) -> PeriodComparison | None:
+    """Compare like-for-like periods using the public one-month price."""
+    terms = ("product_code", "group_id", "device_limit", "lte_quota_gb", "lte_cycle_days", "traffic_limit_gb")
+    if len({tuple(plan.get(field) for field in terms) for plan in tariffs}) != 1:
+        return None
+
+    prices = {}
+    for plan in tariffs:
+        months = _months(plan)
+        amount = Decimal(str(plan.get("price_rub") or 0))
+        if months <= 0 or months in prices or not amount.is_finite() or amount <= 0:
+            return None
+        prices[months] = amount
+    if 1 not in prices:
+        return None
+
+    rows = [("Срок", "В месяц", "Экономия")]
+    percentages = {}
+    best_saving = Decimal(0)
+    best_term = ""
+    for plan in tariffs:
+        months = _months(plan)
+        amount = prices[months]
+        regular = prices[1] * months
+        saving = regular - amount
+        # Round only the displayed equivalent. The total and saving stay exact.
+        per_month = rubles(amount) if months == 1 else _monthly_rubles(amount / months, approximate=True)
+        rows.append((f"{months} мес.", per_month, rubles(saving) if saving > 0 else "—"))
+        if saving > 0:
+            percentages[plan["id"]] = int(saving * 100 // regular)
+        if saving > best_saving:
+            best_saving = saving
+            best_term = "год" if months == 12 else period_label(plan)
+
+    if not best_saving:
+        return None
+    note = f"💡 За {best_term} на <b>{rubles(best_saving)}</b> дешевле, чем помесячно."
+    return PeriodComparison(note, rows, percentages)
+
+
 def plan_limits(plan: Dict[str, Any]) -> str:
     parts = []
     if plan.get("device_limit") is not None:
@@ -77,13 +132,13 @@ def _plans(tariffs):
         if code in by_code:
             plans = by_code[code]
             prices = [
-                (float(plan["price_rub"]) / max(1, _months(plan)), plan)
+                (Decimal(str(plan["price_rub"])) / max(1, _months(plan)), plan)
                 for plan in plans if float(plan.get("price_rub") or 0) > 0
             ]
             # The monthly price and both limits must refer to the same period.
             if prices:
                 monthly, plan = min(prices, key=lambda pair: pair[0])
-                price = f"{rubles(round(monthly))}/мес" if _months(plan) else rubles(monthly)
+                price = f"{_monthly_rubles(monthly)}/мес" if _months(plan) else rubles(monthly)
                 yield code, name, plan, f"{name} · от {price}"
             else:
                 yield code, name, plans[0], name

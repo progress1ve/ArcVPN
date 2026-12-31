@@ -44,6 +44,107 @@ def test_period_keyboard_keeps_full_totals_and_exact_routes():
     assert ui.period_label({"duration_days": 360}) == "12 месяцев"
 
 
+def term_plans(code="standard", prices=(145, 399, 759, 1469)):
+    return [
+        dict(PLAN, id=i, product_code=code, price_rub=price, period_months=months,
+             duration_days=365 if months == 12 else months * 30)
+        for i, (months, price) in enumerate(zip((1, 3, 6, 12), prices), start=1)
+    ]
+
+
+@pytest.mark.parametrize("code,prices,savings,percent", [
+    ("economy", (93, 259, 499, 931), ("20 ₽", "59 ₽", "185 ₽"), (7, 10, 16)),
+    ("standard", (145, 399, 759, 1469), ("36 ₽", "111 ₽", "271 ₽"), (8, 12, 15)),
+    ("family", (345, 939, 1789, 3389), ("96 ₽", "281 ₽", "751 ₽"), (9, 13, 18)),
+])
+def test_savings_use_full_period_prices_and_round_percent_down(code, prices, savings, percent):
+    comparison = ui.period_comparison(term_plans(code, prices))
+    assert comparison.table[1] == ("1 мес.", f"{prices[0]} ₽", "—")
+    assert tuple(row[2] for row in comparison.table[2:]) == savings
+    assert comparison.percentages == dict(zip((2, 3, 4), percent))
+    assert savings[-1] in comparison.note and "помесячно" in comparison.note
+
+
+@pytest.mark.parametrize("change", [
+    {"product_code": "family"}, {"group_id": 88}, {"device_limit": 8},
+    {"lte_quota_gb": 10}, {"lte_cycle_days": 60}, {"traffic_limit_gb": 500},
+    {"price_rub": 0, "price_cents": 400}, {"period_months": 0, "duration_days": 7},
+    {"period_months": 1},
+])
+def test_no_saving_claim_for_incomparable_terms(change):
+    month, quarter = term_plans()[:2]
+    assert ui.period_comparison([month, dict(quarter, **change)]) is None
+
+
+def test_no_claim_without_savings_or_one_month_reference():
+    plans = term_plans(prices=(100, 300, 610, 1200))
+    assert ui.period_comparison(plans) is None
+    assert ui.period_comparison(term_plans()[1:]) is None
+    assert ui.period_comparison([]) is None
+    assert ui.period_comparison(plans[:1]) is None
+
+
+def test_saving_not_calculated_from_rounded_monthly_value_or_longest_term():
+    plans = term_plans(prices=(145.50, 436.50, 759, 1790))
+    comp = ui.period_comparison(plans[::-1])
+    assert comp.table[1:] == [
+        ("12 мес.", "≈149 ₽", "—"), ("6 мес.", "≈127 ₽", "114 ₽"),
+        ("3 мес.", "≈146 ₽", "—"), ("1 мес.", "145,5 ₽", "—"),
+    ]
+    assert "6 месяцев" in comp.note and "114 ₽" in comp.note
+    assert comp.percentages == {3: 13}
+    assert "127 ₽/мес" in buttons(ui.tariff_product_keyboard(plans))[0].text
+
+
+@pytest.mark.parametrize("target", ["new", "8"])
+@pytest.mark.parametrize("fallback", [False, True])
+def test_both_term_screens_compare_prices_and_preserve_every_callback(monkeypatch, target, fallback):
+    from aiogram.exceptions import TelegramBadRequest
+    from bot.handlers.user.tariffs import select_product_handler
+    from database import requests
+
+    plans = term_plans()
+    monkeypatch.setattr(requests, "get_all_tariffs", lambda include_hidden: plans + term_plans("family"))
+    message = SimpleNamespace(
+        chat=SimpleNamespace(type="private"), photo=None, video=None, document=None,
+        animation=None, edit_text=AsyncMock(), edit_media=AsyncMock(),
+    )
+    if fallback:
+        message.edit_text.side_effect = TelegramBadRequest(method=None, message="unsupported")
+    callback = SimpleNamespace(data=f"select_product:standard:{target}", message=message, answer=AsyncMock())
+    asyncio.run(select_product_handler(callback))
+    callback.answer.assert_awaited_once()
+    if fallback:
+        args = message.edit_media.await_args.kwargs
+        caption = args["media"].caption
+        assert "12 мес. · ≈122 ₽ · 271 ₽" in caption and "помесячно" in caption
+        rows = args["reply_markup"].inline_keyboard
+        choices = [row[0] for row in rows[:-2]]
+        nav = rows[-2:]
+    else:
+        args = message.edit_text.await_args.kwargs
+        blocks = args["rich_message"].blocks
+        assert blocks[0].photo.media.path.name == "arc-tariffs-v3.png"
+        assert "271 ₽" in str(blocks[2].text) and "помесячно" in str(blocks[2].text)
+        table, = [b for b in blocks if b.type == "table"]
+        assert table.is_compact and [[c.text for c in row] for row in table.cells] == [
+            ["Срок", "В месяц", "Экономия"], ["1 мес.", "145 ₽", "—"],
+            ["3 мес.", "133 ₽", "36 ₽"], ["6 мес.", "≈127 ₽", "111 ₽"],
+            ["12 мес.", "≈122 ₽", "271 ₽"],
+        ]
+        choices = [b for block in blocks if block.type == "buttons" for b in block.buttons]
+        nav = args["reply_markup"].inline_keyboard
+    assert [b.text for b in choices] == [
+        "1 месяц · 145 ₽", "3 месяца · 399 ₽ · −8%",
+        "6 месяцев · 759 ₽ · −12%", "12 месяцев · 1 469 ₽ · −15%",
+    ]
+    prefix = "select_tariff" if target == "new" else "key_renew_tariff:8"
+    assert [b.callback_data for b in choices] == [f"{prefix}:{p['id']}" for p in plans]
+    (back,), (home,) = nav
+    assert back.callback_data == ("buy_key" if target == "new" else "key_renew:8")
+    assert home.callback_data == "start" and home.text == "🏠 На главную"
+
+
 def test_discount_amount_matches_sbp_receipt_and_pay_button():
     summary = ui._format_payment_context_text(PLAN, key={"id": 8}, discount_rub=50)
     receipt = ui.sbp_payment_text(PLAN, 591, 50, True, renewal=True)
