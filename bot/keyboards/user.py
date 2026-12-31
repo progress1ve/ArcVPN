@@ -9,12 +9,9 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 def main_menu_kb(is_admin: bool = False, show_trial: bool = False, show_referral: bool = False) -> InlineKeyboardMarkup:
     """Совместимость со старыми вызовами без данных о сроке подписки."""
-    from bot.utils.user_ui import button, keyboard
+    from bot.handlers.user.start import create_main_menu_kb
 
-    return keyboard(
-        [button("Моя подписка", "my_keys", primary=True)],
-        [button("Выбрать тариф", "buy_key"), button("Все разделы", "bot_sections")],
-    )
+    return create_main_menu_kb(None, show_referral=show_referral, is_admin=is_admin)
 
 
 def help_kb(

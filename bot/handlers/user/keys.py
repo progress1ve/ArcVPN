@@ -10,7 +10,7 @@ from config import DEFAULT_LIMIT_IP
 from database.requests import is_user_banned
 from bot.states.user_states import RenameKey, ReplaceKey
 from bot.utils.text import escape_html, safe_edit_or_send
-from bot.utils.user_ui import app_button, button, lte_line, with_lte_balance
+from bot.utils.user_ui import app_button, banner, button, lte_line, with_lte_balance
 from subscription_urls import shared_subscription_url
 
 logger = logging.getLogger(__name__)
@@ -91,7 +91,7 @@ async def show_my_keys(
         else:
             builder.row(app_button("Личный кабинет"))
 
-    builder.row(button("Все разделы", "bot_sections"), button("На главную", "start"))
+    builder.row(button("Настройки", "bot_settings"), button("На главную", "start"))
     if prepend_text:
         text = f"{prepend_text}\n\n{text}"
 
@@ -100,6 +100,7 @@ async def show_my_keys(
         text,
         reply_markup=builder.as_markup(),
         force_new=not is_callback,
+        photo=banner("subscription", text),
     )
 
 

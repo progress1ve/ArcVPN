@@ -3,10 +3,11 @@ import logging
 import os
 import re
 from html import unescape
+from pathlib import Path
 
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import (
-    InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto,
+    FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto,
     InputRichBlockBlockQuotation, InputRichBlockButtons, InputRichBlockParagraph,
     InputRichBlockPhoto, InputRichBlockSectionHeading, InputRichMessage,
     Message, RichMessageButton, RichTextBold, WebAppInfo,
@@ -15,6 +16,23 @@ from aiogram.types import (
 from bot.utils.text import safe_edit_or_send
 
 logger = logging.getLogger(__name__)
+
+
+# Original full-width 16:9 artwork, shared by rich and photo menus.
+BANNERS = {
+    "cabinet": "arc-cabinet-v10.png",
+    "subscription": "arc-subscription-v4.png",
+    "referral": "arc-referral-v5.png",
+    "settings": "arc-settings-v4.png",
+    "help": "arc-help-v3.png",
+    "tariffs": "arc-tariffs-v3.png",
+    "payment": "arc-payment-v5.png",
+}
+
+
+def banner(section: str, caption: str = "") -> FSInputFile | None:
+    path = Path(__file__).resolve().parents[1] / "assets" / BANNERS[section]
+    return FSInputFile(path) if len(caption) <= 1024 and path.is_file() else None
 
 
 def app_button(text: str, screen: str = "", *, primary: bool = False) -> InlineKeyboardButton:
@@ -133,5 +151,5 @@ async def show_menu(message: Message, text: str, markup: InlineKeyboardMarkup, *
                 logger.debug("Could not remove previous media after sending menu")
             return result
     return await safe_edit_or_send(
-        message, text, reply_markup=markup, force_new=force_new,
+        message, text, photo=photo, reply_markup=markup, force_new=force_new,
     )

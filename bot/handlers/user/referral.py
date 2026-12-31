@@ -15,7 +15,7 @@ from database.requests import (
 )
 from bot.utils.text import safe_edit_or_send, escape_html
 from bot.utils.referral_text import referral_days as _plural_days
-from bot.utils.user_ui import button
+from bot.utils.user_ui import banner, button
 
 router = Router()
 
@@ -71,7 +71,7 @@ def build_referral_screen(
         ))
     else:
         text += f"\n\n<code>{escape_html(referral_link)}</code>"
-    builder.row(button("Все разделы", "bot_sections"), button("На главную", "start"))
+    builder.row(button("На главную", "start"))
     return text, builder.as_markup()
 
 
@@ -109,5 +109,5 @@ async def show_referral_system(callback: CallbackQuery):
         earned_days=earned_days,
     )
     
-    await safe_edit_or_send(callback.message, text, reply_markup=markup)
+    await safe_edit_or_send(callback.message, text, photo=banner("referral", text), reply_markup=markup)
     await callback.answer()

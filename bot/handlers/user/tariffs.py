@@ -2,6 +2,7 @@ from aiogram import Router, F
 from aiogram.types import CallbackQuery
 
 from bot.utils.text import escape_html, safe_edit_or_send
+from bot.utils.user_ui import banner
 
 router = Router()
 
@@ -40,6 +41,7 @@ async def buy_key_handler(callback: CallbackQuery):
     await safe_edit_or_send(
         callback.message,
         text,
+        photo=banner("tariffs", text),
         reply_markup=tariff_product_keyboard(tariffs)
     )
     await callback.answer()
@@ -73,7 +75,7 @@ async def select_product_handler(callback: CallbackQuery):
         select_callback_prefix='select_tariff' if key_id is None else 'key_renew_tariff',
         select_callback_suffix='' if key_id is None else f':{key_id}',
     )
-    await safe_edit_or_send(callback.message, text, reply_markup=markup)
+    await safe_edit_or_send(callback.message, text, photo=banner("tariffs", text), reply_markup=markup)
     await callback.answer()
 
 

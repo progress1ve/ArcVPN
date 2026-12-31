@@ -226,7 +226,7 @@ def test_active_subscription_screen_after_renewal_hides_private_link(monkeypatch
     assert "32 из 45 ГБ" in text and "без ограничений" in text
     buttons = [button for row in rendered["markup"].inline_keyboard for button in row]
     assert [b.callback_data for b in buttons if b.style == "primary"] == ["key_renew:185"]
-    assert {"bot_connect", "bot_sections", "start"} <= {b.callback_data for b in buttons}
+    assert {"bot_connect", "bot_settings", "start"} <= {b.callback_data for b in buttons}
     assert {b.web_app.url for b in buttons if b.web_app} == {
         "https://arccnet.space/app/?screen=devices", "https://arccnet.space/app/?screen=addons",
     }

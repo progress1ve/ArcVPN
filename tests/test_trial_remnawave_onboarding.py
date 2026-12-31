@@ -226,6 +226,6 @@ def test_telegram_covers_keep_long_messages_readable():
     from bot.handlers.user.start import _cabinet_banner
     from bot.utils.payment_flow_ui import payment_cover
 
-    assert _cabinet_banner().path.name == "arc-home-v1.jpg"
+    assert _cabinet_banner().path.name == "arc-cabinet-v10.png"
     assert payment_cover("Оплата").path.name == "arc-payment-v5.png"
     assert payment_cover("а" * 1025) is None

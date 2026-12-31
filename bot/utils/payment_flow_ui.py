@@ -1,5 +1,4 @@
 from datetime import datetime
-from pathlib import Path
 from typing import Optional, Dict, Any
 
 from aiogram.types import FSInputFile
@@ -7,12 +6,12 @@ from aiogram.types import InlineKeyboardButton, WebAppInfo
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from bot.utils.text import escape_html, safe_edit_or_send
+from bot.utils.user_ui import banner
 
 
 def payment_cover(text: str) -> Optional[FSInputFile]:
     """Use the current ArcVPN cover where the message fits a Telegram caption."""
-    cover = Path(__file__).resolve().parents[1] / "assets" / "arc-payment-v5.png"
-    return FSInputFile(cover) if len(text) <= 1024 and cover.is_file() else None
+    return banner("payment", text)
 
 
 def _pluralize_days(n: int) -> str:
@@ -224,6 +223,7 @@ async def show_tariff_selection_screen(message, telegram_id: int, key_id: Option
         await safe_edit_or_send(
             message,
             text,
+            photo=banner("tariffs", text),
             reply_markup=tariff_product_keyboard(tariffs)
         )
         return True
@@ -259,6 +259,7 @@ async def show_tariff_selection_screen(message, telegram_id: int, key_id: Option
     await safe_edit_or_send(
         message,
         text,
+        photo=banner("tariffs", text),
         reply_markup=tariff_product_keyboard(tariffs, key_id=key_id)
     )
     return True
@@ -412,5 +413,5 @@ async def show_payment_method_selection_screen(
             cryptobot_enabled=cryptobot_enabled,
         )
 
-    await safe_edit_or_send(message, payment_text, reply_markup=kb)
+    await safe_edit_or_send(message, payment_text, photo=payment_cover(payment_text), reply_markup=kb)
     return prepared_order

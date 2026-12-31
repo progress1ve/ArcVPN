@@ -96,6 +96,9 @@ class _FakeMessage:
         self.sent[:] = [_SentMsg(text=text, reply_markup=reply_markup)]
         return self.sent[0]
 
+    async def edit_media(self, media, reply_markup=None, **kwargs):
+        return await self.edit_text(media.caption, reply_markup)
+
     async def answer_photo(self, photo=None, caption: str = "", reply_markup=None, **kwargs):
         msg = _SentMsg(text=caption, reply_markup=reply_markup)
         self.sent.append(msg)
@@ -656,7 +659,7 @@ def test_referral_dynamic_copy_pluralization_and_primary_cta():
     assert getattr(share_btn, "style", None) == "primary"
     assert share_btn.url.startswith("https://t.me/share/url?url=https%3A%2F%2Ft.me%2Farcvpnnbot%3Fstart%3Dref_ABC12345&text=")
     assert kb_def.inline_keyboard[1][0].copy_text.text == "https://t.me/arcvpnnbot?start=ref_ABC12345"
-    assert [btn.callback_data for btn in kb_def.inline_keyboard[-1]] == ["bot_sections", "start"]
+    assert [btn.callback_data for btn in kb_def.inline_keyboard[-1]] == ["start"]
 
     # Dynamic bonus updates reflect immediately with proper Russian pluralization
     text_dyn, kb_dyn = referral_handler.build_referral_screen(
