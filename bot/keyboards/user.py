@@ -268,13 +268,8 @@ def payment_method_kb(
             )
         )
 
-    # Назад к списку тарифов
     builder.row(
-        InlineKeyboardButton(text="К тарифам", callback_data="buy_key")
-    )
-    
-    # На главную
-    builder.row(
+        InlineKeyboardButton(text="К тарифам", callback_data="buy_key"),
         InlineKeyboardButton(text="На главную", callback_data="start")
     )
 

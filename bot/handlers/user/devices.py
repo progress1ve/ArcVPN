@@ -78,7 +78,7 @@ def _listing(uid: int, *, removed=False, page=0, notice=""):
     inactive = devices.get_restorable_devices(uid)
     usage = devices.get_device_usage(uid)
     if usage is None:
-        return "<b>Устройства</b>\n\nОткройте профиль через /start.", keyboard([button("На главную", "start")])
+        return "<b>Устройства</b>\n\nОткройте профиль через /start.", keyboard([button("На главную", "start")]), 0
     used, limit = usage
     items = inactive if removed else active
     tab = "off" if removed else "list"
@@ -97,6 +97,9 @@ def _listing(uid: int, *, removed=False, page=0, notice=""):
     action = "restore" if removed else "view"
     for item in items[page * _PAGE_SIZE:(page + 1) * _PAGE_SIZE]:
         rows.append([button(_label(item), f"dev:{action}:{item['id']}")])
+    if not removed and used < limit and not active:
+        rows.append([button("Подключить устройство", "bot_connect", primary=True)])
+    inline_from = len(rows)
     if pages > 1:
         parts.append(f"Страница {page + 1} из {pages}")
         nav = []
@@ -110,10 +113,10 @@ def _listing(uid: int, *, removed=False, page=0, notice=""):
     else:
         if inactive:
             rows.append([button(f"Отключённые · {len(inactive)}", "dev:off:0")])
-        if used < limit:
-            rows.append([button("Подключить устройство", "bot_connect", primary=not active)])
+        if active and used < limit:
+            rows.append([button("Подключить устройство", "bot_connect")])
     rows.append([button("Моя подписка", "my_keys"), button("На главную", "start")])
-    return "\n\n".join(filter(None, parts)), keyboard(*rows)
+    return "\n\n".join(filter(None, parts)), keyboard(*rows), inline_from
 
 
 def _device_screen(device: dict):
@@ -133,7 +136,7 @@ def _device_screen(device: dict):
         [button("✏️ Переименовать", f"dev:rename:{device['id']}")],
         [button("Освободить место", f"dev:release:{device['id']}")],
         [button("К устройствам", f"dev:list:{device['page']}"), button("На главную", "start")],
-    )
+    ), 2
 
 
 async def _prompt(state, uid, device, action):
@@ -148,7 +151,7 @@ async def _prompt(state, uid, device, action):
         return (
             f"<b>Переименовать устройство</b>\n\nСейчас — «{name}».\n"
             "Пришлите новое название одним сообщением, от 2 до 60 символов.",
-            keyboard([cancel]),
+            keyboard([cancel]), 0,
         )
     restore = action == "restore"
     if restore:
@@ -159,7 +162,7 @@ async def _prompt(state, uid, device, action):
         text="Восстановить" if restore else "Освободить место",
         callback_data=f"dev:ok:{nonce}", style="primary" if restore else "danger",
     )
-    return text, keyboard([confirm], [cancel])
+    return text, keyboard([confirm], [cancel]), 1
 
 
 def _current(uid, pending):
@@ -216,7 +219,7 @@ async def device_callback(callback: CallbackQuery, state: FSMContext):
             await _dismiss(state)
             await callback.answer("Устройства доступны владельцу в личном чате с ботом.", show_alert=True)
             return
-        text, markup = await _screen(uid, callback.data, state)
+        text, markup, inline_from = await _screen(uid, callback.data, state)
     except sqlite3.Error:
         logger.warning("Device store unavailable")
         await _dismiss(state)
@@ -225,7 +228,7 @@ async def device_callback(callback: CallbackQuery, state: FSMContext):
     await callback.answer()
     await show_menu(
         callback.message, text, markup, photo=banner("subscription", text),
-        divider_before=len(markup.inline_keyboard) - 1 if len(markup.inline_keyboard) >= 3 else None,
+        inline_from=inline_from,
     )
 
 
@@ -254,9 +257,9 @@ async def rename_device(message: Message, state: FSMContext):
             return
         await _dismiss(state)
         if device and devices.rename_user_device(uid, device["id"], name):
-            text, markup = _listing(uid, notice="Название изменено.")
+            text, markup, inline_from = _listing(uid, notice="Название изменено.")
         else:
-            text, markup = _listing(uid, notice=_STALE)
+            text, markup, inline_from = _listing(uid, notice=_STALE)
     except sqlite3.Error:
         logger.warning("Device store unavailable during rename")
         await _dismiss(state)
@@ -264,5 +267,5 @@ async def rename_device(message: Message, state: FSMContext):
         return
     await show_menu(
         message, text, markup, photo=banner("subscription", text), force_new=True,
-        divider_before=len(markup.inline_keyboard) - 1,
+        inline_from=inline_from,
     )

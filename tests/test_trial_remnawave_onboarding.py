@@ -4,7 +4,7 @@ from contextlib import contextmanager
 
 from bot.handlers.user.start import create_onboarding_kb, trial_welcome_text
 from bot.handlers.user.trial import provision_trial_for_user
-from bot.utils.payment_flow_ui import build_tariff_catalog_text
+from bot.utils.payment_flow_ui import tariff_comparison, tariff_product_keyboard
 
 
 class FakeRemnawave:
@@ -160,11 +160,12 @@ def test_trial_discount_button_opens_unrestricted_catalog(monkeypatch):
     monkeypatch.setattr(db_first_purchase_discount, "get_first_purchase_discount_offer", lambda *args, **kwargs: offer)
     delivered = []
 
-    async def send(message, text, reply_markup, photo):
+    async def send(message, text, markup, photo, inline_from):
         assert photo.path.name == "arc-payment-v5.png"
-        delivered.append((text, reply_markup))
+        assert inline_from == 1
+        delivered.append((text, markup))
 
-    monkeypatch.setattr(payment_flow_ui, "safe_edit_or_send", send)
+    monkeypatch.setattr(payment_flow_ui, "show_menu", send)
     assert asyncio.run(payment_flow_ui.show_trial_discount_catalog(object(), 1001, 41)) is False
     assert asyncio.run(payment_flow_ui.show_trial_discount_catalog(object(), 1001, 42)) is True
     assert len(delivered) == 1
@@ -179,13 +180,13 @@ def test_tariff_catalog_always_contains_structured_products():
         {"product_code": "standard", "device_limit": 3, "lte_quota_gb": 45, "price_rub": 1469, "period_months": 12},
         {"product_code": "family", "device_limit": 8, "lte_quota_gb": 115, "price_rub": 3389, "period_months": 12},
     ]
-    text = build_tariff_catalog_text(tariffs)
-    assert all(name in text for name in ("Эконом", "Стандарт", "Семейный"))
-    assert "78 ₽/мес" in text
-    assert "122 ₽/мес" in text
-    assert "45 ГБ LTE" in text
-    assert "115 ГБ LTE" in text
-    assert "8 устройств" in text
+    assert tariff_comparison(tariffs) == [
+        ("Тариф", "Устройств", "LTE"),
+        ("Эконом", "2", "нет"), ("Стандарт", "3", "45 ГБ"), ("Семейный", "8", "115 ГБ"),
+    ]
+    assert [row[0].text for row in tariff_product_keyboard(tariffs).inline_keyboard[:3]] == [
+        "Эконом · от 78 ₽/мес", "Стандарт · от 122 ₽/мес", "Семейный · от 282 ₽/мес",
+    ]
 
 def test_start_devices_match_active_slots(monkeypatch):
     from database import db_webapp

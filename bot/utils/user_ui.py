@@ -10,11 +10,11 @@ from aiogram.types import (
     FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto,
     InputRichBlockBlockQuotation, InputRichBlockButtons, InputRichBlockParagraph,
     InputRichBlockPhoto, InputRichBlockSectionHeading, InputRichMessage,
-    InputRichBlockDivider, InputRichBlockTable, RichBlockTableCell,
+    InputRichBlockTable, RichBlockTableCell,
     Message, RichMessageButton, RichTextBold, RichTextCode, WebAppInfo,
 )
 
-from bot.utils.text import safe_edit_or_send
+from bot.utils.text import escape_html, safe_edit_or_send
 
 logger = logging.getLogger(__name__)
 
@@ -133,12 +133,21 @@ def _action_row(row):
     ])
 
 
-def rich_menu(text: str, markup: InlineKeyboardMarkup, photo=None, *,
-              divider_before: int | None = None,
+def _comparison(table):
+    """Keep numeric columns narrow and left-align the product names."""
+    return InputRichBlockTable(cells=[
+        [RichBlockTableCell(
+            text=value, align="right" if col else "left", valign="middle",
+            is_header=True if index == 0 else None,
+        ) for col, value in enumerate(row)]
+        for index, row in enumerate(table)
+    ], is_compact=True, is_bordered=False)
+
+
+def rich_menu(text: str, rows, photo=None, *, table=(),
               actions_after: tuple[int, ...] = ()) -> InputRichMessage:
-    """Compile the same trusted menu copy and actions into native Bot API 10.3 blocks."""
+    """Only primary rows belong to the body of the message."""
     blocks = []
-    rows = markup.inline_keyboard
     placed = 0
     if photo is not None:
         blocks.append(InputRichBlockPhoto(photo=InputMediaPhoto(media=photo, parse_mode=None)))
@@ -156,29 +165,33 @@ def rich_menu(text: str, markup: InlineKeyboardMarkup, photo=None, *,
         if i in actions_after and placed < len(rows):
             blocks.append(_action_row(rows[placed]))
             placed += 1
-    for index, row in enumerate(rows[placed:], start=placed):
-        if index == divider_before:
-            blocks.append(InputRichBlockDivider())
+    if table:
+        blocks.append(_comparison(table))
+    for row in rows[placed:]:
         blocks.append(_action_row(row))
     return InputRichMessage(blocks=blocks, skip_entity_detection=True)
 
 
 async def show_menu(message: Message, text: str, markup: InlineKeyboardMarkup, *,
-                    photo=None, force_new=False, divider_before: int | None = None,
+                    photo=None, force_new=False, inline_from: int | None = None, table=(),
                     actions_after: tuple[int, ...] = ()):
+    """Split at a row boundary. A negative index counts from the end.
+
+    Keep the original markup intact for clients that need the full inline fallback.
     """
-    Render a card and embed its actions. On rejection use the identical classic keyboard.
-    """
+    if getattr(getattr(message, "from_user", None), "is_bot", None) is False:
+        force_new = True
     if getattr(getattr(message, "chat", None), "type", None) == "private":
         media = any((message.photo, message.video, message.document, message.animation))
         if force_new or not media:
-            payload = rich_menu(
-                text, markup, photo, divider_before=divider_before, actions_after=actions_after,
-            )
+            rows = markup.inline_keyboard
+            secondary = rows[inline_from:] if inline_from is not None else []
+            inline = keyboard(*secondary) if secondary else None
+            payload = rich_menu(text, rows[:inline_from], photo, table=table, actions_after=actions_after)
             try:
                 if force_new:
-                    return await message.answer_rich(rich_message=payload)
-                return await message.edit_text(rich_message=payload, parse_mode=None)
+                    return await message.answer_rich(rich_message=payload, reply_markup=inline)
+                return await message.edit_text(rich_message=payload, reply_markup=inline, parse_mode=None)
             except TelegramBadRequest as exc:
                 if "message is not modified" in str(exc).lower():
                     return message
@@ -188,13 +201,15 @@ async def show_menu(message: Message, text: str, markup: InlineKeyboardMarkup, *
             # A caption cannot become a rich message with editMessageText.
             result = await show_menu(
                 message, text, markup, photo=photo, force_new=True,
-                divider_before=divider_before, actions_after=actions_after,
+                inline_from=inline_from, table=table, actions_after=actions_after,
             )
             try:
                 await message.delete()
             except Exception:
                 logger.debug("Could not remove previous media after sending menu")
             return result
+    if table:
+        text += "\n\n" + "\n".join(escape_html(" · ".join(row)) for row in table)
     return await safe_edit_or_send(
         message, text, photo=photo if len(text) <= 1024 else None, reply_markup=markup, force_new=force_new,
     )

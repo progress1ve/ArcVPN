@@ -152,7 +152,7 @@ def test_rating_detail_and_back_work_for_current_and_old_event_keys(monkeypatch)
 
 def test_renew_tariff_back_button_returns_to_main_cabinet():
     markup = tariff_product_keyboard([{"product_code": "standard"}], key_id=42)
-    assert markup.inline_keyboard[-1][0].callback_data == "start"
+    assert markup.inline_keyboard[-1][-1].callback_data == "start"
 
 
 def test_tariff_keyboard_opens_custom_builder_before_back(monkeypatch):
@@ -162,14 +162,14 @@ def test_tariff_keyboard_opens_custom_builder_before_back(monkeypatch):
         {"product_code": "standard"},
         {"product_code": "family"},
     ], key_id=42)
-    custom = markup.inline_keyboard[-3][0]
-    assert custom.text == "Собрать свой тариф"
+    custom, home = markup.inline_keyboard[-1]
+    assert custom.text == "Собрать тариф"
     assert custom.web_app.url == "https://arccnet.space/app?screen=custom-tariff"
     addons = markup.inline_keyboard[-2]
-    assert [button.text for button in addons] == ["Добавить места", "Пополнить LTE"]
+    assert [button.text for button in addons] == ["Купить места", "Купить LTE"]
     assert "addon=devices" in addons[0].web_app.url
     assert "addon=traffic" in addons[1].web_app.url
-    assert markup.inline_keyboard[-1][0].callback_data == "start"
+    assert home.callback_data == "start"
 
 
 def test_subscription_screen_renders_after_renewal_back(monkeypatch):

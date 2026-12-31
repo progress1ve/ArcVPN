@@ -23,14 +23,12 @@ def buttons(markup):
 
 def test_catalog_uses_the_same_variant_for_limits_and_monthly_price():
     plans = [PLAN, dict(PLAN, id=14, period_months=12, price_rub=2280, device_limit=11, lte_quota_gb=60)]
-    text = ui.build_tariff_catalog_text(plans)
-    assert "190 ₽/мес" in text
-    assert "11 устройств · 60 ГБ LTE" in text
-    assert "27 ГБ" not in text
-    assert "Эконом" not in text and "Семейный" not in text
+    assert buttons(ui.tariff_product_keyboard(plans))[0].text == "Стандарт · от 190 ₽/мес"
+    assert ui.tariff_comparison(plans) == [("Тариф", "Устройств", "LTE"), ("Стандарт", "11", "60 ГБ")]
+    assert ui.plan_limits(plans[1]) == "11 устройств · 60 ГБ LTE"
     assert ui.plan_limits({"device_limit": 21, "lte_quota_gb": 0}) == "21 устройство · без LTE"
     assert ui.plan_limits({}) == ""
-    assert "/мес" not in ui.build_tariff_catalog_text([{"duration_days": 7, "price_rub": 59}])
+    assert buttons(ui.tariff_product_keyboard([{"duration_days": 7, "price_rub": 59}]))[0].text == "Стандарт · от 59 ₽"
 
 
 def test_period_keyboard_keeps_full_totals_and_exact_routes():
@@ -85,11 +83,12 @@ def test_sbp_consent_labels_and_both_choices(monkeypatch):
     from bot.handlers.user.payments import yookassa
 
     edit = AsyncMock()
-    monkeypatch.setattr(yookassa, "safe_edit_or_send", edit)
+    monkeypatch.setattr(yookassa, "show_menu", edit)
     cb = SimpleNamespace(data="sc:8:13:TEST", message=object(), answer=AsyncMock())
     asyncio.run(yookassa.sbp_recurring_confirmation(cb))
     text = edit.await_args.args[1]
-    actions = buttons(edit.await_args.kwargs["reply_markup"])
+    assert edit.await_args.kwargs["inline_from"] == -1
+    actions = buttons(edit.await_args.kwargs["markup"])
     assert "регулярные списания" in text and "Пользовательским соглашением" in text
     assert "«" + actions[0].text + "»" in text
     assert [b.callback_data for b in actions] == [
@@ -168,20 +167,25 @@ def test_sbp_handoff_keeps_total_return_path_and_consent(monkeypatch, renew):
     payment = AsyncMock(return_value={"yookassa_payment_id": "mock", "qr_url": link})
     monkeypatch.setattr(billing, "create_yookassa_qr_payment", payment)
     edit = AsyncMock()
-    monkeypatch.setattr(yookassa, "safe_edit_or_send", edit)
+    msg = SimpleNamespace(
+        chat=SimpleNamespace(type="private"), edit_text=edit,
+        photo=None, video=None, document=None, animation=None,
+    )
 
     cb = SimpleNamespace(
         data="renew_pay_qr:8:13:TEST" if renew else "pay_qr_tariff:13:TEST",
-        message=object(), from_user=SimpleNamespace(id=1), answer=AsyncMock(),
+        message=msg, from_user=SimpleNamespace(id=1), answer=AsyncMock(),
         bot=SimpleNamespace(get_me=AsyncMock(return_value=SimpleNamespace(username="test"))),
     )
     asyncio.run(yookassa.renew_qr_create(cb) if renew else yookassa.pay_qr_handler(cb))
     assert payment.await_args.kwargs["amount_rub"] == 591
     assert payment.await_args.kwargs["save_payment_method"] is renew
-    assert "591 ₽" in edit.await_args.args[1]
-    assert ("С автопродлением" if renew else "Разовая оплата") in edit.await_args.args[1]
-    pay, ret = buttons(edit.await_args.kwargs["reply_markup"])
-    assert pay.url == link
+    blocks = edit.await_args.kwargs["rich_message"].blocks
+    assert "591 ₽" in str(blocks[1].text)
+    assert ("С автопродлением" if renew else "Разовая оплата") in str(blocks[1].text)
+    pay, = blocks[-1].buttons
+    ret, = buttons(edit.await_args.kwargs["reply_markup"])
+    assert pay.url == link and "591 ₽" in pay.text
     assert ret.callback_data == ("payment_return:8:13:TEST" if renew else "payment_return:0:13:TEST")
 
 

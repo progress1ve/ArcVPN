@@ -6,6 +6,7 @@ from aiogram.filters import Command, CommandObject
 from aiogram.fsm.context import FSMContext
 from bot.utils.text import escape_html, safe_edit_or_send
 from bot.utils.payment_flow_ui import rubles, sbp_payment_text
+from bot.utils.user_ui import show_menu
 from config import ADMIN_IDS
 from bot.handlers.user.payments.base import finalize_payment_ui
 
@@ -48,14 +49,14 @@ async def sbp_recurring_confirmation(callback: CallbackQuery):
         text='Назад',
         callback_data=f'payment_return:{key_id}:{tariff_id}:{order_id}',
     ))
-    await safe_edit_or_send(
+    await show_menu(
         callback.message,
         '<b>Как оплатить через СБП?</b>\n\n'
         'При автопродлении следующий платёж спишется перед окончанием подписки. '
         'Отключить автопродление и удалить способ оплаты можно в настройках ArcVPN.\n\n'
         '<blockquote>Нажимая «С автопродлением», вы поручаете ArcVPN выполнять регулярные списания '
         'по выбранному тарифу и соглашаетесь с Пользовательским соглашением.</blockquote>',
-        reply_markup=builder.as_markup(),
+        markup=builder.as_markup(), inline_from=-1,
     )
     await callback.answer()
 
@@ -393,10 +394,10 @@ async def pay_qr_handler(callback: CallbackQuery):
             text = sbp_payment_text(
                 tariff, price_rub, discount_rub, _can_save_payment_method(prepared_order), renewal=False,
             )
-            await safe_edit_or_send(
+            await show_menu(
                 callback.message,
                 text,
-                reply_markup=yookassa_qr_kb(
+                inline_from=-1, markup=yookassa_qr_kb(
                     order_id,
                     back_callback=f'payment_return:0:{tariff_id}:{order_id}',
                     qr_url=qr_url,
@@ -471,10 +472,10 @@ async def qr_pay_create(callback: CallbackQuery):
         text = sbp_payment_text(
             tariff, price_rub, discount_rub, _can_save_payment_method(prepared_order), renewal=False,
         )
-        await safe_edit_or_send(
+        await show_menu(
             callback.message,
             text,
-            reply_markup=yookassa_qr_kb(
+            inline_from=-1, markup=yookassa_qr_kb(
                 order_id,
                 back_callback=f'payment_return:0:{tariff_id}:{order_id}',
                 qr_url=qr_url,
@@ -692,10 +693,10 @@ async def renew_qr_create(callback: CallbackQuery):
         text = sbp_payment_text(
             tariff, price_rub, discount_rub, _can_save_payment_method(prepared_order), renewal=True,
         )
-        await safe_edit_or_send(
+        await show_menu(
             callback.message,
             text,
-            reply_markup=yookassa_qr_kb(
+            inline_from=-1, markup=yookassa_qr_kb(
                 order_id,
                 back_callback=f'payment_return:{key_id}:{tariff_id}:{order_id}',
                 qr_url=qr_url,

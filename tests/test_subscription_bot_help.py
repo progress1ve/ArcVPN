@@ -18,7 +18,8 @@ def test_help_callback_and_deeplink_share_same_menu(monkeypatch):
     asyncio.run(start.show_fallback_help(object()))
     assert 'Помощь ArcVPN' in editor.call_args.args[1]
     markup = editor.call_args.args[2]
-    app, support, news = [b for row in markup.inline_keyboard for b in row]
+    assert editor.call_args.kwargs["inline_from"] == 1
+    (support,), (app, news) = markup.inline_keyboard
     assert app.web_app.url.endswith("/app/")
     assert support.url == links["support_channel_link"] and news.url == links["news_channel_link"]
     for name in ("help", "bot_help", "bot_faq:connect"):

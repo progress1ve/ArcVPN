@@ -42,16 +42,22 @@ def click(chat, data):
     callback.answer.assert_awaited_once()
     if not callback.message.edit_text.await_count:
         return None
-    return callback.message.edit_text.await_args.kwargs["rich_message"]
+    sent = callback.message.edit_text.await_args.kwargs
+    return SimpleNamespace(blocks=sent["rich_message"].blocks, inline=sent["reply_markup"].inline_keyboard)
+
+
+def embedded(screen):
+    return [b for block in screen.blocks if block.type == "buttons" for b in block.buttons]
 
 
 def buttons(screen):
-    return [b for block in screen.blocks if block.type == "buttons" for b in block.buttons]
+    return embedded(screen) + [b for row in screen.inline for b in row]
 
 
 def confirm(chat, route):
     screen = click(chat, route)
-    confirm_button, cancel = buttons(screen)
+    confirm_button, = embedded(screen)
+    (cancel,), = screen.inline
     assert cancel.text == "Отмена"
     assert confirm_button.callback_data.startswith("dev:ok:")
     assert confirm_button.style == ("danger" if "release" in route else "primary")
@@ -69,12 +75,13 @@ def test_device_list_rich_buttons_and_name_safety(chat):
     assert panel.blocks[0].photo.media.path.name == "arc-subscription-v4.png"
     assert "1 из 2" in str(panel)
     controls = buttons(panel)
+    assert [b.callback_data for b in embedded(panel)] == ["dev:view:1"]
     assert "A & <B>" in controls[0].text
     assert {b.callback_data for b in controls} == {"dev:view:1", "bot_connect", "my_keys", "start"}
     assert all(not b.web_app and not b.url for b in controls)
     selected = click(chat, controls[0].callback_data)
     assert selected.blocks[1].text == "A & <B>"
-    assert {"dev:rename:1", "dev:release:1"} <= {b.callback_data for b in buttons(selected)}
+    assert {"dev:rename:1", "dev:release:1"} == {b.callback_data for b in embedded(selected)}
 
 
 def test_rename_length_normalization_and_cancel(chat):
@@ -90,6 +97,7 @@ def test_rename_length_normalization_and_cancel(chat):
     assert store.get_user_devices(21)[0]["display_name"] == "Планшет 2"
     assert "Название изменено" in str(callback.message.answer_rich.await_args.kwargs["rich_message"])
     rename_panel = click(chat, "dev:rename:1")
+    assert not embedded(rename_panel) and rename_panel.inline[0][0].text == "Отмена"
     click(chat, buttons(rename_panel)[0].callback_data)
     assert send_name(chat, "отменено") is UNHANDLED
     assert store.get_user_devices(21)[0]["display_name"] == "Планшет 2"
@@ -112,6 +120,7 @@ def test_release_restore_and_replay(chat):
     assert store.get_device_usage(21) == (1, 2)
     result = click(chat, release)
     assert "Место освобождено" in str(result)
+    assert [b.callback_data for b in embedded(result)] == ["bot_connect"]
     assert store.get_device_usage(21) == (0, 2)
     assert "устарела" in str(click(chat, release))
     removed = click(chat, "dev:off:0")
@@ -186,7 +195,9 @@ def test_pagination_malformed_callbacks_and_db_error(chat, monkeypatch):
         db.execute("UPDATE users SET device_limit=7 WHERE telegram_id=21")
     for n in range(6):
         store.register_import_device("fixture", str(n), "linux", "", f"Desktop {n}")
-    first = buttons(click(chat, "bot_devices"))
+    page = click(chat, "bot_devices")
+    assert len(embedded(page)) == 5 and all(b.callback_data.startswith("dev:view:") for b in embedded(page))
+    first = buttons(page)
     assert all(len(b.callback_data.encode()) <= 64 for b in first)
     assert "dev:list:1" in {b.callback_data for b in first}
     second = buttons(click(chat, "dev:list:1"))

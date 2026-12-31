@@ -87,7 +87,7 @@ async def show_my_keys(
         builder.row(button("Продлить подписку", f"key_renew:{primary['id']}", primary=True))
         if active:
             builder.row(button("Подключить VPN", "bot_connect"), button("📱 Устройства", "bot_devices"))
-            builder.row(app_button("Пополнить LTE", "addons&addon=traffic"), app_button("Купить места", "addons&addon=devices"))
+            builder.row(app_button("Купить места", "addons&addon=devices"), app_button("Купить LTE", "addons&addon=traffic"))
         else:
             builder.row(app_button("Личный кабинет"))
 
@@ -102,7 +102,7 @@ async def show_my_keys(
         )
     await show_menu(
         message, text, markup=markup, force_new=not is_callback,
-        photo=banner("subscription", text), divider_before=len(markup.inline_keyboard) - 1,
+        photo=banner("subscription", text), inline_from=-2,
     )
 
 
@@ -196,7 +196,7 @@ async def device_instructions_handler(callback: CallbackQuery):
     await show_menu(
         callback.message,
         "<b>Настройка VPN</b>\n\nНа каком устройстве вы хотите подключить VPN?",
-        markup=device_instructions_kb(), photo=banner("subscription"), divider_before=3,
+        markup=device_instructions_kb(), photo=banner("subscription"), inline_from=-1,
     )
     await callback.answer()
 
@@ -276,7 +276,7 @@ async def instruction_device_handler(callback: CallbackQuery):
     builder.row(button("Назад", "device_instructions"), button("На главную", "start"))
     await show_menu(
         callback.message, text, markup=builder.as_markup(), photo=banner("subscription", text),
-        divider_before=3,
+        inline_from=2,
     )
     await callback.answer()
 
@@ -311,7 +311,7 @@ async def show_subscription_handler(callback: CallbackQuery):
     )
     await show_menu(
         callback.message, text, markup=builder.as_markup(), photo=banner("subscription", text),
-        divider_before=3,
+        inline_from=2,
     )
     await callback.answer()
 

@@ -19,6 +19,7 @@ from bot.services.crypto_payments import (
 )
 from bot.utils.text import safe_edit_or_send
 from bot.utils.payment_flow_ui import order_summary, rubles
+from bot.utils.user_ui import show_menu
 
 logger = logging.getLogger(__name__)
 
@@ -186,10 +187,10 @@ async def _create_bot_crypto_payment(
             f"{instructions} После перевода нажмите «Проверить оплату»."
         )
 
-        await safe_edit_or_send(
+        await show_menu(
             callback.message,
             text,
-            reply_markup=crypto_payment_kb(
+            inline_from=-1, markup=crypto_payment_kb(
                 order_id=order_id,
                 payment_url=payment_url,
                 gateway=gateway,

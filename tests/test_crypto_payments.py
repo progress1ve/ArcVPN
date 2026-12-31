@@ -522,7 +522,10 @@ def test_bot_crypto_create_and_check_handlers(monkeypatch):
     callback = SimpleNamespace(
         data="pay_cbot:6:00OLD",
         from_user=SimpleNamespace(id=999001),
-        message=SimpleNamespace(),
+        message=SimpleNamespace(
+            chat=SimpleNamespace(type="private"), edit_text=AsyncMock(),
+            photo=None, video=None, document=None, animation=None,
+        ),
         bot=SimpleNamespace(get_me=AsyncMock(return_value=SimpleNamespace(username="ArcVPNbot"))),
         answer=AsyncMock(),
     )
@@ -539,8 +542,14 @@ def test_bot_crypto_create_and_check_handlers(monkeypatch):
         "pid": "cb-777",
         "url": "https://t.me/CryptoBot?start=IV777",
     }
-    assert edit_mock.await_count == 2
-    assert "349 ₽" in edit_mock.await_args_list[-1].args[1]
+    edit_mock.assert_awaited_once()
+    card = callback.message.edit_text.await_args.kwargs
+    blocks = card["rich_message"].blocks
+    assert "349 ₽" in str(blocks[1].text)
+    assert blocks[-2].buttons[0].url == saved_provider["url"]
+    assert blocks[-1].buttons[0].callback_data == "check_crypto:00NEWCB"
+    (back,), = card["reply_markup"].inline_keyboard
+    assert back.callback_data == "payment_return:0:6:00NEWCB"
 
     # Check handler: underpayment must be rejected; exact paid amount triggers fulfillment.
     order_row = {

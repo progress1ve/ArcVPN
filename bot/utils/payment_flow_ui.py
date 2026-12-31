@@ -73,7 +73,18 @@ def _plans(tariffs):
         by_code.setdefault(code, []).append(plan)
     for code, name in PRODUCT_NAMES.items():
         if code in by_code:
-            yield code, name, by_code[code]
+            plans = by_code[code]
+            prices = [
+                (float(plan["price_rub"]) / max(1, _months(plan)), plan)
+                for plan in plans if float(plan.get("price_rub") or 0) > 0
+            ]
+            # The monthly price and both limits must refer to the same period.
+            if prices:
+                monthly, plan = min(prices, key=lambda pair: pair[0])
+                price = f"{rubles(round(monthly))}/мес" if _months(plan) else rubles(monthly)
+                yield code, name, plan, f"{name} · от {price}"
+            else:
+                yield code, name, plans[0], name
 
 
 def tariff_product_keyboard(tariffs, *, key_id: Optional[int] = None):
@@ -82,55 +93,53 @@ def tariff_product_keyboard(tariffs, *, key_id: Optional[int] = None):
 
     builder = InlineKeyboardBuilder()
     suffix = str(key_id) if key_id is not None else "new"
-    for code, name, _ in _plans(tariffs):
-        builder.row(InlineKeyboardButton(text=name, callback_data=f"select_product:{code}:{suffix}"))
+    for code, _, _, label in _plans(tariffs):
+        builder.row(InlineKeyboardButton(text=label, callback_data=f"select_product:{code}:{suffix}"))
     webapp_url = os.getenv("WEBAPP_URL", config.SUBSCRIPTION_URL).rstrip("/")
-    builder.row(InlineKeyboardButton(
-        text="Собрать свой тариф",
-        web_app=WebAppInfo(url=f"{webapp_url}/app?screen=custom-tariff"),
-    ))
     if key_id is not None:
         builder.row(
             InlineKeyboardButton(
-                text="Добавить места",
+                text="Купить места",
                 web_app=WebAppInfo(url=f"{webapp_url}/app/?screen=addons&addon=devices"),
             ),
             InlineKeyboardButton(
-                text="Пополнить LTE",
+                text="Купить LTE",
                 web_app=WebAppInfo(url=f"{webapp_url}/app/?screen=addons&addon=traffic"),
             ),
         )
-    builder.row(InlineKeyboardButton(text="На главную", callback_data="start"))
+    builder.row(
+        InlineKeyboardButton(
+            text="Собрать тариф", web_app=WebAppInfo(url=f"{webapp_url}/app?screen=custom-tariff"),
+        ),
+        InlineKeyboardButton(text="На главную", callback_data="start"),
+    )
     return builder.as_markup()
 
 
-def build_tariff_catalog_text(tariffs, *, heading: str = "Выберите тариф") -> str:
-    """Show price and limits from the same currently available variant."""
-    rows = [f"<b>{heading}</b>"]
-    for _, name, plans in _plans(tariffs):
-        prices = [
-            (float(plan["price_rub"]) / max(1, _months(plan)), plan)
-            for plan in plans if float(plan.get("price_rub") or 0) > 0
-        ]
-        price = ""
-        plan = plans[0]
-        if prices:
-            monthly, plan = min(prices, key=lambda pair: pair[0])
-            price = f" · от {rubles(round(monthly))}/мес" if _months(plan) else f" · от {rubles(monthly)}"
-        limits = plan_limits(plan)
-        rows.append(f"<b>{name}</b>{price}" + (f"\n{limits}" if limits else ""))
+def tariff_comparison(tariffs):
+    rows = []
+    for _, name, plan, _ in _plans(tariffs):
+        devices = plan.get("device_limit")
+        quota = plan.get("lte_quota_gb")
+        lte = "—" if quota is None else (f"{int(quota)} ГБ" if int(quota) else "нет")
+        rows.append((name, str(int(devices)) if devices is not None else "—", lte))
+    return [("Тариф", "Устройств", "LTE"), *rows] if rows else []
+
+
+async def show_catalog(message, tariffs, *, key_id=None, heading="Выберите тариф", active=False):
+    text = f"<b>{heading}</b>"
+    notes = []
+    if active:
+        notes.append("Оставшиеся дни сохранятся.")
     if tariffs and all(item.get("traffic_limit_gb") == 0 for item in tariffs):
-        rows.append("Обычный трафик без ограничений.")
-    return "\n\n".join(rows)
-
-
-async def show_catalog(message, tariffs, text, *, key_id=None):
-    """Match the first N button rows to the same N families shown in the copy."""
+        notes.append("Обычный трафик без ограничений.")
+    if notes:
+        text += "\n\n" + "\n".join(notes)
     markup = tariff_product_keyboard(tariffs, key_id=key_id)
-    count = sum(1 for _ in _plans(tariffs))
+    table = tariff_comparison(tariffs)
     await show_menu(
         message, text, markup, photo=banner("tariffs", text),
-        actions_after=tuple(range(1, count + 1)), divider_before=count,
+        table=table, inline_from=max(0, len(table) - 1),
     )
 
 
@@ -206,8 +215,8 @@ async def show_trial_discount_catalog(message, telegram_id: int, key_id: int) ->
         f"Выберите любой тариф и срок до <b>{offer['expires_at_msk']}</b>. "
         "Оставшиеся дни пробной подписки сохранятся."
     )
-    await safe_edit_or_send(
-        message, text, photo=payment_cover(text), reply_markup=keyboard.as_markup(),
+    await show_menu(
+        message, text, keyboard.as_markup(), photo=payment_cover(text), inline_from=1,
     )
     return True
 
@@ -228,9 +237,7 @@ async def show_tariff_selection_screen(message, telegram_id: int, key_id: Option
             )
             return False
 
-        text = build_tariff_catalog_text(tariffs)
-
-        await show_catalog(message, tariffs, text)
+        await show_catalog(message, tariffs)
         return True
 
     key = get_key_details_for_user(key_id, telegram_id)
@@ -258,10 +265,7 @@ async def show_tariff_selection_screen(message, telegram_id: int, key_id: Option
             heading = f"Подписка до {expires:%d.%m.%Y}"
         else:
             heading = f"Подписка закончилась {expires:%d.%m.%Y}"
-    text = build_tariff_catalog_text(tariffs, heading=heading)
-    if active:
-        text += "\nОставшиеся дни сохранятся."
-    await show_catalog(message, tariffs, text, key_id=key_id)
+    await show_catalog(message, tariffs, key_id=key_id, heading=heading, active=active)
     return True
 
 
@@ -413,5 +417,12 @@ async def show_payment_method_selection_screen(
             cryptobot_enabled=cryptobot_enabled,
         )
 
-    await safe_edit_or_send(message, payment_text, photo=payment_cover(payment_text), reply_markup=kb)
+    # Custom introductions may contain arbitrary owner-authored HTML.
+    if intro_text and not has_promocode:
+        await safe_edit_or_send(message, payment_text, photo=payment_cover(payment_text), reply_markup=kb)
+    else:
+        await show_menu(
+            message, payment_text, kb, photo=payment_cover(payment_text),
+            inline_from=-1 if has_promocode or discount_rub > 0 else -2,
+        )
     return prepared_order

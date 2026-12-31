@@ -309,7 +309,7 @@ async def cmd_start(message: Message, state: FSMContext, command: CommandObject)
         if trial_result or (is_new and not primary_key and is_trial_enabled()):
             await show_menu(message, trial_welcome_text(user, trial_result),
                             create_onboarding_kb(trial_ready=bool(trial_result)),
-                            force_new=True, photo=_cabinet_banner())
+                            force_new=True, photo=_cabinet_banner(), inline_from=1)
         else:
             await _show_home(message, user, primary_key, force_new=True)
     except TelegramForbiddenError:
@@ -349,9 +349,9 @@ def create_main_menu_kb(primary: Optional[dict], *, recurring=False, show_referr
         elif not inactive:
             rows.append([app_button("Открыть ArcVPN")])
 
-    links = [button("⚙️ Настройки", "bot_settings"), button("Помощь", "bot_help")]
+    links = [button("Настройки", "bot_settings"), button("Помощь", "bot_help")]
     if show_referral:
-        links.insert(0, button("🎁 Друзья", "referral_system"))
+        links.insert(0, button("Друзья", "referral_system"))
     rows.append(links)
     if is_admin:
         rows.append([InlineKeyboardButton(
@@ -374,7 +374,7 @@ async def _show_home(message, user, primary, *, force_new=False):
     await show_menu(
         message, build_fallback_home_text(user, primary, recurring=recurring), markup,
         photo=_cabinet_banner(), force_new=force_new,
-        divider_before=len(markup.inline_keyboard) - (2 if admin else 1),
+        inline_from=-2 if admin else -1,
     )
 
 
@@ -437,7 +437,7 @@ async def bot_settings_menu_handler(callback: CallbackQuery):
             [button("Устройства", "bot_devices"), app_button("Почта", "email")],
             [button("На главную", "start")],
         ),
-        photo=banner("settings"), divider_before=2,
+        photo=banner("settings"), inline_from=1,
     )
 
 
@@ -464,6 +464,7 @@ async def bot_settings_handler(callback: CallbackQuery, answer: bool = True):
             user_internal_id or 0,
             is_admin=callback.from_user.id in ADMIN_IDS,
         ),
+        inline_from=-1,
     )
     if answer:
         await callback.answer()
@@ -484,6 +485,7 @@ async def bot_recurring_preview_handler(callback: CallbackQuery):
             [button("Отключить и отвязать", "bot_recurring_preview_delete")],
             [button("Назад", "bot_recurring_settings")],
         ),
+        inline_from=1,
     )
     await callback.answer()
 
@@ -510,6 +512,7 @@ async def confirm_disable(callback: CallbackQuery):
             [InlineKeyboardButton(text="Отключить и отвязать", callback_data="bot_recurring_disable", style="danger")],
             [button("Отмена", "bot_recurring_settings")],
         ),
+        inline_from=1,
     )
 
 
@@ -588,7 +591,7 @@ async def fallback_connect_handler(callback: CallbackQuery):
     rows.append([button("На главную", "start")])
     await show_menu(
         callback.message, text, keyboard(*rows), photo=banner("subscription", text),
-        divider_before=len(rows) - 1,
+        inline_from=-2,
         actions_after=(1,) if rows[0][0].copy_text else (),
     )
 
@@ -615,12 +618,10 @@ async def show_fallback_help(message: Message):
     await show_menu(
         message, "<b>Помощь ArcVPN</b>",
         keyboard(
-            [app_button("Открыть ArcVPN")],
             [InlineKeyboardButton(text="💬 Написать в поддержку", url=support, style="primary")],
-            [InlineKeyboardButton(text="📢 Новости ArcVPN", url=news)],
+            [app_button("Открыть ArcVPN"), InlineKeyboardButton(text="Новости", url=news)],
         ),
-        photo=banner("help"),
-        force_new=getattr(getattr(message, "from_user", None), "is_bot", True) is False,
+        photo=banner("help"), inline_from=1,
     )
 
 
@@ -726,6 +727,7 @@ async def check_subscribe_handler(callback: CallbackQuery, state: FSMContext):
             await show_menu(
                 callback.message, trial_welcome_text(user, trial_result),
                 create_onboarding_kb(trial_ready=bool(trial_result)), photo=_cabinet_banner(),
+                inline_from=1,
             )
 
     except Exception as exc:

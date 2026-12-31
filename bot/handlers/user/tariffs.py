@@ -54,7 +54,7 @@ async def select_product_handler(callback: CallbackQuery):
     await callback.answer()
     await show_menu(
         callback.message, text, markup, photo=banner("tariffs", text),
-        divider_before=len(markup.inline_keyboard) - 1,
+        inline_from=-1,
     )
 
 
