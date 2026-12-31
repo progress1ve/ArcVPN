@@ -1688,7 +1688,7 @@ async def _process_first_device_connection(bot: Bot, key: dict, devices: int, de
             "<b>Первое подключение к ArcVPN</b>"
             + (f"\nПодписка · <b>{escape_html(str(keyname))}</b>" if keyname else "")
             + (f"\nУстройств онлайн · <b>{devices}</b>" if devices else "")
-            + "\n\nЕсли это были не вы, нажмите «Освободить» рядом с незнакомым устройством в списке."
+            + "\n\nЕсли это были не вы, выберите устройство и нажмите «Освободить место»."
         )
         await send_to_user(bot, telegram_id, text, reply_markup=devices_keyboard())
     mark_key_connect_notified(key['id'])

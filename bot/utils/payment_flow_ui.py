@@ -6,7 +6,7 @@ from aiogram.types import InlineKeyboardButton, WebAppInfo
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from bot.utils.text import escape_html, safe_edit_or_send
-from bot.utils.user_ui import banner
+from bot.utils.user_ui import banner, show_menu
 
 
 def payment_cover(text: str) -> Optional[FSInputFile]:
@@ -124,6 +124,16 @@ def build_tariff_catalog_text(tariffs, *, heading: str = "Выберите та�
     return "\n\n".join(rows)
 
 
+async def show_catalog(message, tariffs, text, *, key_id=None):
+    """Match the first N button rows to the same N families shown in the copy."""
+    markup = tariff_product_keyboard(tariffs, key_id=key_id)
+    count = sum(1 for _ in _plans(tariffs))
+    await show_menu(
+        message, text, markup, photo=banner("tariffs", text),
+        actions_after=tuple(range(1, count + 1)), divider_before=count,
+    )
+
+
 def order_summary(tariff: Dict[str, Any], amount: str, discount_rub=0) -> str:
     name = PRODUCT_NAMES.get(tariff.get("product_code"))
     if not name:
@@ -220,12 +230,7 @@ async def show_tariff_selection_screen(message, telegram_id: int, key_id: Option
 
         text = build_tariff_catalog_text(tariffs)
 
-        await safe_edit_or_send(
-            message,
-            text,
-            photo=banner("tariffs", text),
-            reply_markup=tariff_product_keyboard(tariffs)
-        )
+        await show_catalog(message, tariffs, text)
         return True
 
     key = get_key_details_for_user(key_id, telegram_id)
@@ -256,12 +261,7 @@ async def show_tariff_selection_screen(message, telegram_id: int, key_id: Option
     text = build_tariff_catalog_text(tariffs, heading=heading)
     if active:
         text += "\nОставшиеся дни сохранятся."
-    await safe_edit_or_send(
-        message,
-        text,
-        photo=banner("tariffs", text),
-        reply_markup=tariff_product_keyboard(tariffs, key_id=key_id)
-    )
+    await show_catalog(message, tariffs, text, key_id=key_id)
     return True
 
 

@@ -10,7 +10,7 @@ from config import DEFAULT_LIMIT_IP
 from database.requests import is_user_banned
 from bot.states.user_states import RenameKey, ReplaceKey
 from bot.utils.text import escape_html, safe_edit_or_send
-from bot.utils.user_ui import app_button, banner, button, lte_line, with_lte_balance
+from bot.utils.user_ui import app_button, banner, button, lte_line, show_menu, with_lte_balance
 from subscription_urls import shared_subscription_url
 
 logger = logging.getLogger(__name__)
@@ -86,21 +86,23 @@ async def show_my_keys(
 
         builder.row(button("Продлить подписку", f"key_renew:{primary['id']}", primary=True))
         if active:
-            builder.row(button("Подключить VPN", "bot_connect"), app_button("Устройства", "devices"))
-            builder.row(app_button("Добавить LTE или устройства", "addons"))
+            builder.row(button("Подключить VPN", "bot_connect"), button("📱 Устройства", "bot_devices"))
+            builder.row(app_button("Пополнить LTE", "addons&addon=traffic"), app_button("Купить места", "addons&addon=devices"))
         else:
             builder.row(app_button("Личный кабинет"))
 
-    builder.row(button("Настройки", "bot_settings"), button("На главную", "start"))
+    builder.row(button("На главную", "start"))
+    markup = builder.as_markup()
     if prepend_text:
+        # Payment receipts can contain custom HTML outside the card template.
         text = f"{prepend_text}\n\n{text}"
-
-    await safe_edit_or_send(
-        message,
-        text,
-        reply_markup=builder.as_markup(),
-        force_new=not is_callback,
-        photo=banner("subscription", text),
+        return await safe_edit_or_send(
+            message, text, reply_markup=markup, force_new=not is_callback,
+            photo=banner("subscription", text),
+        )
+    await show_menu(
+        message, text, markup=markup, force_new=not is_callback,
+        photo=banner("subscription", text), divider_before=len(markup.inline_keyboard) - 1,
     )
 
 
@@ -191,10 +193,10 @@ async def device_instructions_handler(callback: CallbackQuery):
     """Выбор платформы без перехода в личный кабинет."""
     from bot.keyboards.user import device_instructions_kb
 
-    await safe_edit_or_send(
+    await show_menu(
         callback.message,
         "<b>Настройка VPN</b>\n\nНа каком устройстве вы хотите подключить VPN?",
-        reply_markup=device_instructions_kb(),
+        markup=device_instructions_kb(), photo=banner("subscription"), divider_before=3,
     )
     await callback.answer()
 
@@ -272,7 +274,10 @@ async def instruction_device_handler(callback: CallbackQuery):
     _import_buttons(builder, links[1])
     builder.row(button("Добавить вручную", "show_subscription"))
     builder.row(button("Назад", "device_instructions"), button("На главную", "start"))
-    await safe_edit_or_send(callback.message, text, reply_markup=builder.as_markup())
+    await show_menu(
+        callback.message, text, markup=builder.as_markup(), photo=banner("subscription", text),
+        divider_before=3,
+    )
     await callback.answer()
 
 
@@ -304,7 +309,10 @@ async def show_subscription_handler(callback: CallbackQuery):
         "Скопируйте ссылку. В Happ или INCY добавьте подписку из буфера обмена и включите VPN.\n\n"
         "Ссылка даёт доступ к вашей подписке. Не пересылайте её."
     )
-    await safe_edit_or_send(callback.message, text, reply_markup=builder.as_markup())
+    await show_menu(
+        callback.message, text, markup=builder.as_markup(), photo=banner("subscription", text),
+        divider_before=3,
+    )
     await callback.answer()
 
 
@@ -317,11 +325,11 @@ async def reveal_subscription_handler(callback: CallbackQuery):
 
     builder = InlineKeyboardBuilder()
     builder.row(button("Скрыть ссылку", "show_subscription"))
-    await safe_edit_or_send(
+    await show_menu(
         callback.message,
         "<b>Личная ссылка</b>\n\nНажмите на ссылку, чтобы скопировать. Не пересылайте её.\n\n"
         f"<code>{escape_html(links[0])}</code>",
-        reply_markup=builder.as_markup(),
+        markup=builder.as_markup(),
     )
     await callback.answer()
 

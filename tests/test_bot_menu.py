@@ -31,7 +31,7 @@ def buttons(markup):
 
 def message():
     return SimpleNamespace(
-        chat=SimpleNamespace(type="private"), from_user=SimpleNamespace(id=21, is_bot=True),
+        chat=SimpleNamespace(type="private", id=21), from_user=SimpleNamespace(id=21, is_bot=True),
         photo=None, video=None, document=None, animation=None,
         answer_rich=AsyncMock(), edit_text=AsyncMock(), answer=AsyncMock(), delete=AsyncMock(),
         edit_media=AsyncMock(), answer_photo=AsyncMock(),
@@ -46,22 +46,27 @@ def message():
     (active(traffic_limit=100, traffic_used=100), False, "key_renew:31"),
     (active(lte_used_bytes=None), False, "app"),
     (active(lte_quota_gb=0), False, "app"),
-    (active(lte_used_bytes=6 * 1024**3), False, "addons"),
+    (active(lte_used_bytes=6 * 1024**3), False, "app"),
     (None, False, "buy_key"),
 ])
 def test_home_priorities(key, recurring, action):
     markup = start.create_main_menu_kb(key, recurring=recurring)
-    assert [len(row) for row in markup.inline_keyboard] == [1, 2, 2]
-    first, connect, other, invite, help_button = buttons(markup)
-    assert [b.style for b in buttons(markup)] == ["primary", None, None, None, None]
-    if action == "addons":
-        assert first.web_app.url.endswith("/app/?screen=addons")
-    elif action == "app":
-        assert first.web_app.url.endswith("/app/") and connect.callback_data == "bot_connect"
+    all_actions = buttons(markup)
+    assert len(markup.inline_keyboard) <= 4
+    first = all_actions[0]
+    assert first.style == "primary"
+    if action == "app":
+        assert first.web_app.url.endswith("/app/")
     else:
         assert first.callback_data == action
-    assert other.callback_data == ("my_keys" if key else "bot_settings")
-    assert (invite.callback_data, help_button.callback_data) == ("referral_system", "bot_help")
+    callbacks = {b.callback_data for b in all_actions}
+    assert {"referral_system", "bot_help", "bot_settings"} <= callbacks
+    if key:
+        assert "my_keys" in callbacks
+        renew, = [b for b in all_actions if b.callback_data == "key_renew:31"]
+        assert "Продлить подписку" in renew.text and renew.style in ("primary", "success")
+    else:
+        assert not any(c and c.startswith("key_renew") for c in callbacks)
 
 
 @pytest.mark.parametrize("is_trial", [True, False])
@@ -89,31 +94,32 @@ def test_actual_aiogram_multipart_and_incoming_callback(monkeypatch, is_trial):
         fields = {attrs["name"]: data for attrs, _, data in form._fields}
         rich = json.loads(fields["rich_message"])
         blocks = rich["blocks"]
-        assert [b["type"] for b in blocks] == ["photo", "heading", "paragraph", "blockquote", "buttons"]
+        assert [b["type"] for b in blocks[:4]] == ["photo", "heading", "paragraph", "table"]
+        assert blocks[3]["is_compact"] and len(blocks[3]["cells"]) == 2
+        assert all(len(row) == 2 for row in blocks[3]["cells"])
         attachment = blocks[0]["photo"]["media"]
         assert start._cabinet_banner().path.name == "arc-cabinet-v10.png"
         assert attachment.startswith("attach://") and attachment[9:] in fields
         assert "<b>" not in str(blocks)
-        secondary = json.loads(fields["reply_markup"])["inline_keyboard"]
-        assert len(secondary) == (1 if is_trial else 2) and len(secondary[0]) == 2
-        assert blocks[-1]["buttons"][0]["style"] == "primary"
-        assert len(blocks[-1]["buttons"]) == 1
-        if is_trial:
-            assert blocks[-1]["buttons"][0]["web_app"]["url"].endswith("/app/?screen=connect")
-        else:
-            assert blocks[-1]["buttons"][0]["web_app"]["url"].endswith("/app/")
+        assert "reply_markup" not in fields
+        controls = [block["buttons"] for block in blocks if block["type"] == "buttons"]
+        assert [len(row) for row in controls] == [len(row) for row in markup.inline_keyboard]
+        assert controls[0][0]["style"] == "primary"
+        assert controls[0][0]["web_app"]["url"].endswith("/app/?screen=connect" if is_trial else "/app/")
+        assert all(len(b["callback_data"].encode()) <= 64 for row in controls for b in row if "callback_data" in b)
         blocks[0]["photo"] = [{"file_id": "test", "file_unique_id": "test", "width": 1920, "height": 1080}]
         incoming = Update.model_validate({
             "update_id": 1,
             "callback_query": {
-                "id": "test", "chat_instance": "test", "data": secondary[0][0]["callback_data"],
+                "id": "test", "chat_instance": "test", "data": controls[1][0]["callback_data"],
                 "from": {"id": 21, "is_bot": False, "first_name": "Test"},
-                "message": {"message_id": 42, "date": 1700000000, "rich_message": rich, "reply_markup": {"inline_keyboard": secondary},
+                "message": {"message_id": 42, "date": 1700000000, "rich_message": rich,
                             "chat": {"id": 21, "type": "private"}},
             },
         })
-        assert incoming.callback_query.message.rich_message.blocks[-1].buttons[0].style == "primary"
-        assert incoming.callback_query.message.reply_markup.inline_keyboard[0][0].callback_data == incoming.callback_query.data
+        received = incoming.callback_query.message.rich_message.blocks
+        assert received[4].buttons[0].style == "primary"
+        assert received[5].buttons[0].callback_data == incoming.callback_query.data
 
 
 def test_rejected_rich_falls_back_to_same_actions_only_on_rejection():
@@ -152,12 +158,16 @@ def test_paid_extra_lte_is_included_in_both_screens(monkeypatch):
     })
     asyncio.run(start.callback_start(callback, state))
     rich = msg.edit_text.await_args.kwargs["rich_message"]
-    assert rich.blocks[-1].buttons[0].text == "Открыть ArcVPN"
+    assert any(block.type == "buttons" and block.buttons[0].text == "Открыть ArcVPN" for block in rich.blocks)
     assert "42 из 50 ГБ" in str(rich.blocks)
     callback.answer.assert_awaited_once()
     asyncio.run(keys.show_my_keys(21, msg))
-    assert "42 из 50 ГБ" in msg.edit_media.await_args.kwargs["media"].caption
-    assert msg.edit_media.await_args.kwargs["media"].media.path.name == "arc-subscription-v4.png"
+    card = msg.edit_text.await_args.kwargs["rich_message"]
+    assert "42 из 50 ГБ" in str(card.blocks)
+    assert card.blocks[0].photo.media.path.name == "arc-subscription-v4.png"
+    actions = [b for block in card.blocks if block.type == "buttons" for b in block.buttons]
+    assert any(b.callback_data == "bot_devices" and not b.web_app for b in actions)
+    assert not any(b.callback_data == "bot_settings" for b in actions)
 
 
 def test_only_public_command_is_start():
@@ -176,12 +186,13 @@ def test_only_public_command_is_start():
 def test_home_has_direct_access_and_full_width_admin_rows(admin):
     markup = start.create_main_menu_kb(active(), is_admin=admin)
     actions = [b.callback_data for b in buttons(markup)]
-    assert ("admin_panel" in actions) == admin
-    assert "bot_sections" not in actions
-    assert {"referral_system", "my_keys", "bot_help", "bot_connect"} <= set(actions)
+    assert "admin_panel" not in actions and "bot_sections" not in actions
+    assert {"referral_system", "my_keys", "bot_help", "bot_connect", "bot_settings"} <= set(actions)
+    assert all(b.text not in ("Business Console", "Состояние сервисов") for b in buttons(markup))
+    assert any(b.text == "Админ-панель" for b in buttons(markup)) == admin
     if admin:
-        assert [len(row) for row in markup.inline_keyboard[-2:]] == [1, 1]
-        assert [row[0].text for row in markup.inline_keyboard[-2:]] == ["Business Console", "Состояние сервисов"]
+        admin_button, = markup.inline_keyboard[-1]
+        assert admin_button.web_app.url == "https://panel.arccnet.space/"
     assert "referral_system" not in [b.callback_data for b in buttons(start.create_main_menu_kb(active(), show_referral=False))]
 
 
@@ -195,14 +206,47 @@ def test_rejected_rich_keeps_the_original_cabinet_cover_and_navigation():
     assert args["reply_markup"] == markup
 
 
-def test_settings_and_help_have_their_original_banners(monkeypatch):
+def test_settings_help_and_unbind_confirmation(monkeypatch):
+    from database import db_recurring
     msg = message()
-    callback = SimpleNamespace(message=msg, answer=AsyncMock())
+    callback = SimpleNamespace(message=msg, from_user=msg.from_user, answer=AsyncMock())
+    monkeypatch.setattr(start, "is_user_banned", lambda uid: False)
+    monkeypatch.setattr(requests, "get_user_internal_id", lambda uid: 11)
+    monkeypatch.setattr(db_recurring, "get_active_recurring_method", lambda uid: {"id": 3})
+    monkeypatch.setattr(db_recurring, "disable_recurring_methods", lambda uid: pytest.fail("unconfirmed action"))
     asyncio.run(start.bot_settings_menu_handler(callback))
-    assert msg.edit_media.await_args.kwargs["media"].media.path.name == "arc-settings-v4.png"
+    blocks = msg.edit_text.await_args.kwargs["rich_message"].blocks
+    assert blocks[0].photo.media.path.name == "arc-settings-v4.png"
+    assert blocks[2].buttons[0].callback_data == "bot_recurring_confirm"
+    asyncio.run(start.confirm_disable(callback))
+    choices = [b for block in msg.edit_text.await_args.kwargs["rich_message"].blocks if block.type == "buttons" for b in block.buttons]
+    assert choices[0].callback_data == "bot_recurring_disable" and choices[0].style == "danger"
+    assert choices[1].text == "Отмена"
     monkeypatch.setattr(requests, "get_setting", lambda key, default: default)
     asyncio.run(start.show_fallback_help(msg))
-    assert msg.edit_media.await_args.kwargs["media"].media.path.name == "arc-help-v3.png"
+    blocks = msg.edit_text.await_args.kwargs["rich_message"].blocks
+    assert blocks[0].photo.media.path.name == "arc-help-v3.png"
+    assert len([b for block in blocks if block.type == "buttons" for b in block.buttons]) == 3
+
+
+@pytest.mark.parametrize("length", [23, 270])
+def test_connect_always_shows_private_link_and_copies_when_supported(monkeypatch, length):
+    from bot.handlers.user import keys
+    msg = message()
+    callback = SimpleNamespace(message=msg, from_user=msg.from_user, answer=AsyncMock())
+    sample_url = "https://example.test/" + "a" * length + "?x=42&y=123"
+    monkeypatch.setattr(keys, "_subscription_urls", lambda _: (sample_url, "https://example.test/import"))
+    monkeypatch.setattr(start, "is_user_banned", lambda uid: False)
+    monkeypatch.setattr(requests, "get_user_primary_key", lambda uid: active(sub_id="fixture"))
+    asyncio.run(start.fallback_connect_handler(callback))
+    blocks = msg.edit_text.await_args.kwargs["rich_message"].blocks
+    assert blocks[2].text[0].type == "code" and blocks[2].text[0].text == sample_url
+    controls = [b for block in blocks if block.type == "buttons" for b in block.buttons]
+    copies = [b.copy_text.text for b in controls if b.copy_text]
+    assert copies == ([sample_url] if len(sample_url) <= 256 else [])
+    if copies:
+        assert blocks[3].buttons[0].copy_text.text == sample_url
+    assert [b.url for b in controls if b.url] == ["https://example.test/import", "https://example.test/import?client=incy"]
 
 
 def test_photo_edit_does_not_remove_working_screen_on_failure():
@@ -262,3 +306,29 @@ def test_bonus_notice_matches_event_without_extra_deliveries(monkeypatch, event,
     assert all("+2 дня" in call.kwargs["text"] for call in calls)
     assert "@A&amp;B" in calls[0].kwargs["text"]
     assert ("подключил" if event == "trial" else "оплатил") in calls[0].kwargs["text"]
+
+@pytest.mark.parametrize("target", [None, 31])
+def test_tariff_actions_follow_the_matching_product(target):
+    from bot.utils.payment_flow_ui import show_catalog, build_tariff_catalog_text
+    plans = [{"product_code": code, "price_rub": 150, "period_months": 1, "device_limit": 3}
+             for code in ("standard", "family")]
+    msg = message()
+    asyncio.run(show_catalog(msg, plans, build_tariff_catalog_text(plans), key_id=target))
+    blocks = msg.edit_text.await_args.kwargs["rich_message"].blocks
+    assert [b.type for b in blocks[:7]] == [
+        "photo", "heading", "paragraph", "buttons", "paragraph", "buttons", "divider",
+    ]
+    for pos, code in [(3, "standard"), (5, "family")]:
+        action = blocks[pos].buttons[0]
+        assert action.text == blocks[pos - 1].text[0].text
+        assert action.callback_data == f"select_product:{code}:{target or 'new'}"
+
+
+def test_another_private_chat_cannot_receive_a_personal_link(monkeypatch):
+    msg = message()
+    msg.chat.id = 22
+    callback = SimpleNamespace(message=msg, from_user=msg.from_user, answer=AsyncMock())
+    monkeypatch.setattr(requests, "get_user_primary_key", lambda uid: pytest.fail("unexpected account lookup"))
+    asyncio.run(start.fallback_connect_handler(callback))
+    callback.answer.assert_awaited_once()
+    msg.edit_text.assert_not_awaited()

@@ -56,6 +56,11 @@ def import_screen(monkeypatch):
     monkeypatch.setattr("database.requests.get_user_primary_key", lambda user_id: primary)
     monkeypatch.setattr(keys, "is_user_banned", lambda _: False)
     monkeypatch.setattr(keys, "safe_edit_or_send", render)
+
+    async def card(message, text, markup, **kwargs):
+        await render(message, text, reply_markup=markup, **kwargs)
+
+    monkeypatch.setattr(keys, "show_menu", card)
     return keys, callback, render, primary
 
 

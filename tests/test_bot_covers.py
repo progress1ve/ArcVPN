@@ -5,8 +5,6 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-import database.requests
-from bot.handlers.user import start
 from bot.utils import message_editor as editor
 
 
@@ -18,30 +16,16 @@ def _message(photo=None):
     )
 
 
-def test_help_callback_uses_latest_cover_and_keeps_buttons(monkeypatch):
+def test_help_template_preview_keeps_latest_cover_and_custom_text(monkeypatch):
     caption = "<b>Справка по сервису</b>"
     legacy = json.dumps({"text": caption, "photo_file_id": "old"})
     monkeypatch.setattr(editor, "get_setting", lambda key: legacy)
-    monkeypatch.setattr(database.requests, "get_setting", lambda key, default: default)
-    monkeypatch.setattr(start, "is_user_banned", lambda user_id: False)
-
     msg = _message()
-    asyncio.run(start.show_help(msg))
+    asyncio.run(editor.send_editor_message(msg, key="help_page_text"))
     sent = msg.edit_media.await_args.kwargs
     assert sent["media"].media.path.name == "arc-help-v3.png"
     assert sent["media"].media.path.is_file()
     assert sent["media"].caption == caption
-    buttons = sent["reply_markup"].inline_keyboard
-    assert [b.text for b in buttons[0]] == ["Новости", "Поддержка"]
-    assert buttons[-1][0].callback_data == "start"
-
-    callback = SimpleNamespace(message=_message(photo=["old"]), answer=AsyncMock())
-    asyncio.run(start.help_handler(callback))
-    edited = callback.message.edit_media.await_args.kwargs
-    assert edited["media"].media.path == sent["media"].media.path
-    assert edited["media"].caption == caption
-    assert edited["reply_markup"] == sent["reply_markup"]
-    callback.answer.assert_awaited_once()
 
 
 @pytest.mark.parametrize("key, filename", [

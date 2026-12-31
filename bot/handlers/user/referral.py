@@ -13,9 +13,9 @@ from database.requests import (
     ensure_user_referral_code,
     get_referral_bonus_days,
 )
-from bot.utils.text import safe_edit_or_send, escape_html
+from bot.utils.text import escape_html
 from bot.utils.referral_text import referral_days as _plural_days
-from bot.utils.user_ui import banner, button
+from bot.utils.user_ui import banner, button, show_menu
 
 router = Router()
 
@@ -109,5 +109,8 @@ async def show_referral_system(callback: CallbackQuery):
         earned_days=earned_days,
     )
     
-    await safe_edit_or_send(callback.message, text, photo=banner("referral", text), reply_markup=markup)
     await callback.answer()
+    await show_menu(
+        callback.message, text, markup, photo=banner("referral", text),
+        divider_before=len(markup.inline_keyboard) - 1,
+    )

@@ -3,11 +3,11 @@ from database.connection import get_db
 from database.db_webapp import notification_allowed
 from bot.services.notifications import send_to_user
 from bot.utils.text import escape_html
-from bot.utils.user_ui import app_button, keyboard
+from bot.utils.user_ui import button, keyboard
 
 
 def devices_keyboard():
-    return keyboard([app_button("Проверить устройства", "devices", primary=True)])
+    return keyboard([button("Проверить устройства", "bot_devices", primary=True)])
 
 
 async def deliver_device_notifications(bot) -> dict:
@@ -25,7 +25,7 @@ async def deliver_device_notifications(bot) -> dict:
                 delivered = await send_to_user(bot, row['telegram_id'],
                     "<b>Новое устройство</b>\n\n"
                     f"К вашей подписке добавлено <b>{escape_html(row['display_name'])}</b>.\n"
-                    "Если вы не узнаёте устройство, нажмите «Освободить» рядом с ним в списке.",
+                    "Если не узнаёте устройство, выберите его в списке и нажмите «Освободить место».",
                     reply_markup=devices_keyboard(),
                 )
             except Exception:

@@ -179,11 +179,11 @@ def test_subscription_screen_renders_after_renewal_back(monkeypatch):
     rendered = {}
 
     async def capture(message, text, **kwargs):
-        rendered.update(text=text, markup=kwargs["reply_markup"])
+        rendered.update(text=text, markup=kwargs["markup"])
 
     monkeypatch.setenv("WEBAPP_URL", "https://arccnet.space")
     monkeypatch.setattr(requests, "get_user_primary_key", lambda telegram_id: None)
-    monkeypatch.setattr(keys_handler, "safe_edit_or_send", capture)
+    monkeypatch.setattr(keys_handler, "show_menu", capture)
     asyncio.run(keys_handler.show_my_keys(123, object()))
 
     assert "Подписка ещё не оформлена" in rendered["text"]
@@ -199,7 +199,7 @@ def test_active_subscription_screen_after_renewal_hides_private_link(monkeypatch
     rendered = {}
 
     async def capture(message, text, **kwargs):
-        rendered.update(text=text, markup=kwargs["reply_markup"])
+        rendered.update(text=text, markup=kwargs["markup"])
 
     monkeypatch.setenv("WEBAPP_URL", "https://arccnet.space")
     monkeypatch.setattr(requests, "get_user_primary_key", lambda telegram_id: {
@@ -217,7 +217,7 @@ def test_active_subscription_screen_after_renewal_hides_private_link(monkeypatch
         "lte_used_bytes": 13 * 1024**3, "lte_quota_gb": 45,
     })
     monkeypatch.setattr(requests, "is_traffic_exhausted", lambda primary: False)
-    monkeypatch.setattr(keys_handler, "safe_edit_or_send", capture)
+    monkeypatch.setattr(keys_handler, "show_menu", capture)
     asyncio.run(keys_handler.show_my_keys(123, object()))
 
     text = rendered["text"]
@@ -226,9 +226,9 @@ def test_active_subscription_screen_after_renewal_hides_private_link(monkeypatch
     assert "32 из 45 ГБ" in text and "без ограничений" in text
     buttons = [button for row in rendered["markup"].inline_keyboard for button in row]
     assert [b.callback_data for b in buttons if b.style == "primary"] == ["key_renew:185"]
-    assert {"bot_connect", "bot_settings", "start"} <= {b.callback_data for b in buttons}
+    assert {"bot_connect", "bot_devices", "start"} <= {b.callback_data for b in buttons}
     assert {b.web_app.url for b in buttons if b.web_app} == {
-        "https://arccnet.space/app/?screen=devices", "https://arccnet.space/app/?screen=addons",
+        "https://arccnet.space/app/?screen=addons&addon=traffic", "https://arccnet.space/app/?screen=addons&addon=devices",
     }
 
 

@@ -8,9 +8,21 @@ def test_support_deeplink_uses_configured_bot(monkeypatch):
     assert api._subscription_support_url() == 'https://t.me/ArcVPN_test_bot?start=help'
 
 def test_help_callback_and_deeplink_share_same_menu(monkeypatch):
+    from types import SimpleNamespace
+    from database import requests
+
     editor = AsyncMock()
-    monkeypatch.setattr(start, 'safe_edit_or_send', editor)
+    monkeypatch.setattr(start, 'show_menu', editor)
+    links = {"support_channel_link": "https://t.me/support_test", "news_channel_link": "https://t.me/news_test"}
+    monkeypatch.setattr(requests, "get_setting", lambda key, default: links.get(key, default))
     asyncio.run(start.show_fallback_help(object()))
     assert 'Помощь ArcVPN' in editor.call_args.args[1]
-    keyboard = editor.call_args.kwargs['reply_markup']
-    assert keyboard.inline_keyboard[0][0].callback_data == 'bot_faq:connect'
+    markup = editor.call_args.args[2]
+    app, support, news = [b for row in markup.inline_keyboard for b in row]
+    assert app.web_app.url.endswith("/app/")
+    assert support.url == links["support_channel_link"] and news.url == links["news_channel_link"]
+    for name in ("help", "bot_help", "bot_faq:connect"):
+        callback = SimpleNamespace(message=object(), data=name, answer=AsyncMock())
+        asyncio.run(start.help_handler(callback))
+        callback.answer.assert_awaited_once()
+        assert editor.call_args.args[2] == markup
