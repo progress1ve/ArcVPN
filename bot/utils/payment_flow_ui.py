@@ -5,6 +5,7 @@ from aiogram.types import FSInputFile
 from aiogram.types import InlineKeyboardButton, WebAppInfo
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
+from bot.keyboards.admin_misc import home_button
 from bot.utils.text import escape_html, safe_edit_or_send
 from bot.utils.user_ui import banner, show_menu
 
@@ -23,6 +24,7 @@ def _pluralize_days(n: int) -> str:
 
 
 PRODUCT_NAMES = {"economy": "Эконом", "standard": "Стандарт", "family": "Семейный"}
+PRODUCT_ICONS = {"economy": "🌱", "standard": "⭐", "family": "👪"}
 
 
 def rubles(value) -> str:
@@ -94,25 +96,25 @@ def tariff_product_keyboard(tariffs, *, key_id: Optional[int] = None):
     builder = InlineKeyboardBuilder()
     suffix = str(key_id) if key_id is not None else "new"
     for code, _, _, label in _plans(tariffs):
-        builder.row(InlineKeyboardButton(text=label, callback_data=f"select_product:{code}:{suffix}"))
+        builder.row(InlineKeyboardButton(text=f"{PRODUCT_ICONS[code]} {label}", callback_data=f"select_product:{code}:{suffix}"))
     webapp_url = os.getenv("WEBAPP_URL", config.SUBSCRIPTION_URL).rstrip("/")
     if key_id is not None:
         builder.row(
             InlineKeyboardButton(
-                text="Купить места",
+                text="📱 Купить места",
                 web_app=WebAppInfo(url=f"{webapp_url}/app/?screen=addons&addon=devices"),
             ),
             InlineKeyboardButton(
-                text="Купить LTE",
+                text="📶 Купить LTE",
                 web_app=WebAppInfo(url=f"{webapp_url}/app/?screen=addons&addon=traffic"),
             ),
         )
     builder.row(
         InlineKeyboardButton(
-            text="Собрать тариф", web_app=WebAppInfo(url=f"{webapp_url}/app?screen=custom-tariff"),
+            text="🛠 Собрать тариф", web_app=WebAppInfo(url=f"{webapp_url}/app?screen=custom-tariff"),
         ),
-        InlineKeyboardButton(text="На главную", callback_data="start"),
     )
+    builder.row(home_button())
     return builder.as_markup()
 
 
@@ -205,11 +207,11 @@ async def show_trial_discount_catalog(message, telegram_id: int, key_id: int) ->
     base_url = getenv("WEBAPP_URL", SUBSCRIPTION_URL).rstrip("/")
     keyboard = InlineKeyboardBuilder()
     keyboard.row(InlineKeyboardButton(
-        text="Выбрать тариф со скидкой",
+        text="🎁 Выбрать тариф со скидкой",
         web_app=WebAppInfo(url=f"{base_url}/app/?screen=tariffs&offer_entry=trial_first_purchase"),
         style="primary",
     ))
-    keyboard.row(InlineKeyboardButton(text="На главную", callback_data="start"))
+    keyboard.row(home_button())
     text = (
         f"<b>Скидка {offer['discount_percent']}% на первую подписку</b>\n\n"
         f"Выберите любой тариф и срок до <b>{offer['expires_at_msk']}</b>. "
@@ -423,6 +425,6 @@ async def show_payment_method_selection_screen(
     else:
         await show_menu(
             message, payment_text, kb, photo=payment_cover(payment_text),
-            inline_from=-1 if has_promocode or discount_rub > 0 else -2,
+            inline_from=-2 if has_promocode or discount_rub > 0 else -3,
         )
     return prepared_order

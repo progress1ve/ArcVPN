@@ -464,7 +464,7 @@ async def check_topup_qr_payment(callback: CallbackQuery, state: FSMContext):
                 InlineKeyboardButton(text="Мой баланс", callback_data="referral_system")
             )
             builder.row(
-                InlineKeyboardButton(text="На главную", callback_data="start")
+                InlineKeyboardButton(text="🏠 На главную", callback_data="start")
             )
             
             await callback.message.answer(

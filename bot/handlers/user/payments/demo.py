@@ -130,7 +130,7 @@ async def demo_pay_handler(callback: CallbackQuery):
     
     builder = InlineKeyboardBuilder()
     builder.row(InlineKeyboardButton(text='К тарифам', callback_data='demo_tariffs'))
-    builder.row(InlineKeyboardButton(text='На главную', callback_data='start'))
+    builder.row(InlineKeyboardButton(text='🏠 На главную', callback_data='start'))
     
     await safe_edit_or_send(callback.message, text, reply_markup=builder.as_markup())
     await callback.answer()

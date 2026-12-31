@@ -130,12 +130,12 @@ def test_onboarding_opens_device_selection_after_trial_is_ready(monkeypatch):
     monkeypatch.setenv("WEBAPP_URL", "https://example.test/")
     markup = create_onboarding_kb(trial_ready=True)
     buttons = [button for row in markup.inline_keyboard for button in row]
-    assert [button.text for button in buttons] == ["Настроить устройство", "Главное меню", "Помощь"]
+    assert [button.text for button in buttons] == ["📱 Настроить устройство", "❓ Помощь", "🏠 На главную"]
     assert buttons[0].web_app.url == "https://example.test/app/?screen=connect"
-    assert buttons[2].callback_data == "bot_help"
+    assert buttons[1].callback_data == "bot_help"
 
     fallback = create_onboarding_kb(trial_ready=False).inline_keyboard[0][0]
-    assert fallback.text == "Открыть кабинет"
+    assert fallback.text == "🚀 Открыть кабинет"
     assert fallback.web_app.url == "https://example.test/app/"
 
     text = trial_welcome_text({"first_name": "Alex"}, {"trial_days": 25, "trial_traffic_gb": 5})
@@ -185,7 +185,7 @@ def test_tariff_catalog_always_contains_structured_products():
         ("Эконом", "2", "нет"), ("Стандарт", "3", "45 ГБ"), ("Семейный", "8", "115 ГБ"),
     ]
     assert [row[0].text for row in tariff_product_keyboard(tariffs).inline_keyboard[:3]] == [
-        "Эконом · от 78 ₽/мес", "Стандарт · от 122 ₽/мес", "Семейный · от 282 ₽/мес",
+        "🌱 Эконом · от 78 ₽/мес", "⭐ Стандарт · от 122 ₽/мес", "👪 Семейный · от 282 ₽/мес",
     ]
 
 def test_start_devices_match_active_slots(monkeypatch):

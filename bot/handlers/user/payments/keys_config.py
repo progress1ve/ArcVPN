@@ -2,6 +2,7 @@ import logging
 from aiogram import Router, F
 from aiogram.types import Message, CallbackQuery, PreCheckoutQuery, LabeledPrice, InlineKeyboardButton
 from aiogram.utils.keyboard import InlineKeyboardBuilder
+from bot.keyboards.admin_misc import home_button
 from aiogram.filters import Command, CommandObject
 from aiogram.fsm.context import FSMContext
 from bot.utils.text import escape_html, safe_edit_or_send
@@ -41,10 +42,8 @@ async def start_new_key_config(message: Message, state: FSMContext, order_id: st
     builder = InlineKeyboardBuilder()
     builder.row(InlineKeyboardButton(text="Подключить VPN", callback_data="bot_connect", style="primary"))
     builder.row(InlineKeyboardButton(text="Инструкция", callback_data="device_instructions"))
-    builder.row(
-        InlineKeyboardButton(text="Моя подписка", callback_data="my_keys"),
-        InlineKeyboardButton(text="На главную", callback_data="start")
-    )
+    builder.row(InlineKeyboardButton(text="🗓 Моя подписка", callback_data="my_keys"))
+    builder.row(home_button())
     
     await safe_edit_or_send(
         message, 

@@ -131,7 +131,7 @@ async def successful_payment_handler(message: Message, state: FSMContext):
         
         builder = InlineKeyboardBuilder()
         builder.row(InlineKeyboardButton(text="Мой баланс", callback_data="referral_system"))
-        builder.row(InlineKeyboardButton(text="На главную", callback_data="start"))
+        builder.row(InlineKeyboardButton(text="🏠 На главную", callback_data="start"))
         
         await message.answer(
             f"<b>Баланс пополнен</b>\n\n"
@@ -169,7 +169,7 @@ async def finalize_payment_ui(message: Message, state: FSMContext, text: str, or
         await safe_edit_or_send(
             message,
             f"<b>Оплату получили</b>\n\n{detail} Повторно платить не нужно.",
-            reply_markup=keyboard([button("Помощь", "bot_help"), button("На главную", "start")]),
+            reply_markup=keyboard([button("❓ Помощь", "bot_help")], [button("🏠 На главную", "start")]),
             force_new=True,
         )
         return

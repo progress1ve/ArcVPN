@@ -107,7 +107,7 @@ def test_bot_manual_import_keeps_address_out_of_chat(import_screen):
     assert primary["sub_id"] not in text and "буфера обмена" in text
     assert rows[0][0].copy_text.text == shared and rows[0][0].style == "primary"
     assert [button.url for button in rows[1]] == [bridge, bridge + "?client=incy"]
-    assert [button.callback_data for button in rows[-1]] == ["bot_connect", "start"]
+    assert [[button.callback_data for button in row] for row in rows[-2:]] == [["bot_connect"], ["start"]]
     callback.answer.assert_awaited_once()
 
 
@@ -138,7 +138,7 @@ def test_device_instructions_keep_both_clients(import_screen, platform):
     assert all(button.url.startswith("https://") for button in rows[0])
     assert [button.url for button in rows[1]] == [bridge, bridge + "?client=incy"]
     assert rows[2][0].callback_data == "show_subscription"
-    assert rows[-1][0].callback_data == "device_instructions"
+    assert [[button.callback_data for button in row] for row in rows[-2:]] == [["device_instructions"], ["start"]]
 
 
 def test_stale_button_on_expired_subscription_offers_renewal(import_screen):
@@ -159,7 +159,7 @@ def test_exhausted_lte_does_not_disable_main_subscription(import_screen, monkeyp
     asyncio.run(keys.show_my_keys(42, callback.message, prepend_text="Оплата прошла."))
     text = render.await_args.args[1]
     assert text.startswith("Оплата прошла.") and "Трафик LTE закончился" in text
-    assert "5 ГБ из 8 ГБ" in text
+    assert "5 ГБ из 8 ГБ" not in text and "Остаток трафика" not in text
     assert "Устройства · <b>—</b>" in text
     rows = render.await_args.kwargs["reply_markup"].inline_keyboard
     assert any(b.callback_data == "bot_connect" for row in rows for b in row)

@@ -23,12 +23,12 @@ def buttons(markup):
 
 def test_catalog_uses_the_same_variant_for_limits_and_monthly_price():
     plans = [PLAN, dict(PLAN, id=14, period_months=12, price_rub=2280, device_limit=11, lte_quota_gb=60)]
-    assert buttons(ui.tariff_product_keyboard(plans))[0].text == "Стандарт · от 190 ₽/мес"
+    assert buttons(ui.tariff_product_keyboard(plans))[0].text == "⭐ Стандарт · от 190 ₽/мес"
     assert ui.tariff_comparison(plans) == [("Тариф", "Устройств", "LTE"), ("Стандарт", "11", "60 ГБ")]
     assert ui.plan_limits(plans[1]) == "11 устройств · 60 ГБ LTE"
     assert ui.plan_limits({"device_limit": 21, "lte_quota_gb": 0}) == "21 устройство · без LTE"
     assert ui.plan_limits({}) == ""
-    assert buttons(ui.tariff_product_keyboard([{"duration_days": 7, "price_rub": 59}]))[0].text == "Стандарт · от 59 ₽"
+    assert buttons(ui.tariff_product_keyboard([{"duration_days": 7, "price_rub": 59}]))[0].text == "⭐ Стандарт · от 59 ₽"
 
 
 def test_period_keyboard_keeps_full_totals_and_exact_routes():
@@ -70,7 +70,7 @@ def test_payment_methods_follow_configuration_and_keep_order(renew):
         return buttons(keyboards.payment_method_kb(**options, **extra))
 
     rows = render()
-    assert [b.text for b in rows[:3]] == ["СБП", "Банковская карта", "Ввести промокод"]
+    assert [b.text for b in rows[:3]] == ["🏦 СБП", "💳 Банковская карта", "🎟 Ввести промокод"]
     assert [b.callback_data for b in rows[:3]] == (
         ["sc:8:13:TEST", "renew_pay_cards:8:13:TEST", "use_promocode_renew:8:13:TEST"]
         if renew else ["sc:0:13:TEST", "pay_cards_tariff:13:TEST", "use_promocode:13:TEST"]

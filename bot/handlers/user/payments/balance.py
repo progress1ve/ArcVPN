@@ -307,7 +307,7 @@ async def pay_with_balance_handler(callback: CallbackQuery, state: FSMContext):
 
     if key_id:
         # Продление — ключ уже на сервере, просто сообщаем
-        await safe_edit_or_send(callback.message, f'<b>Оплата подтверждена</b>\n\nС вашего баланса списано {price_str}\nПодписка продлена на {days} дн.', reply_markup=InlineKeyboardBuilder().row(InlineKeyboardButton(text='На главную', callback_data='start')).as_markup())
+        await safe_edit_or_send(callback.message, f'<b>Оплата подтверждена</b>\n\nС вашего баланса списано {price_str}\nПодписка продлена на {days} дн.', reply_markup=InlineKeyboardBuilder().row(InlineKeyboardButton(text='🏠 На главную', callback_data='start')).as_markup())
     else:
         # Новый ключ — нужно настроить (выбор сервера/inbound)
         from bot.handlers.user.payments.base import finalize_payment_ui

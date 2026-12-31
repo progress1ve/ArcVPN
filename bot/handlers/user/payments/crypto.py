@@ -45,7 +45,7 @@ def _back_or_home_kb(key_id: Optional[int], tariff_id: Optional[int], order_id: 
             text="К способам оплаты",
             callback_data=f"payment_return:{key_id or 0}:{tariff_id}:{order_id or ''}",
         ))
-        builder.row(InlineKeyboardButton(text="На главную", callback_data="start"))
+        builder.row(InlineKeyboardButton(text="🏠 На главную", callback_data="start"))
         return builder.as_markup()
     return home_only_kb()
 

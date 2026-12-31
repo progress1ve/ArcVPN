@@ -4,6 +4,7 @@
 import logging
 from aiogram.types import BufferedInputFile, InlineKeyboardMarkup
 from aiogram.utils.keyboard import InlineKeyboardBuilder
+from bot.keyboards.admin_misc import home_button
 
 from bot.services.vpn_api import get_client
 from bot.utils.key_generator import generate_link, generate_json, generate_qr_code
@@ -198,10 +199,8 @@ async def send_subscription_link(
         if not key_manage_markup:
             builder = InlineKeyboardBuilder()
             builder.row(InlineKeyboardButton(text="Инструкция", callback_data="device_instructions"))
-            builder.row(
-                InlineKeyboardButton(text="Моя подписка", callback_data="my_keys"),
-                InlineKeyboardButton(text="На главную", callback_data="start"),
-            )
+            builder.row(InlineKeyboardButton(text="🗓 Моя подписка", callback_data="my_keys"))
+            builder.row(home_button())
             key_manage_markup = builder.as_markup()
         await safe_edit_or_send(
             getattr(messageable, "message", messageable), message_text, photo=qr_file,

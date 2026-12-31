@@ -162,11 +162,11 @@ def test_tariff_keyboard_opens_custom_builder_before_back(monkeypatch):
         {"product_code": "standard"},
         {"product_code": "family"},
     ], key_id=42)
-    custom, home = markup.inline_keyboard[-1]
-    assert custom.text == "Собрать тариф"
+    (custom,), (home,) = markup.inline_keyboard[-2:]
+    assert custom.text == "🛠 Собрать тариф"
     assert custom.web_app.url == "https://arccnet.space/app?screen=custom-tariff"
-    addons = markup.inline_keyboard[-2]
-    assert [button.text for button in addons] == ["Купить места", "Купить LTE"]
+    addons = markup.inline_keyboard[-3]
+    assert [button.text for button in addons] == ["📱 Купить места", "📶 Купить LTE"]
     assert "addon=devices" in addons[0].web_app.url
     assert "addon=traffic" in addons[1].web_app.url
     assert home.callback_data == "start"
@@ -223,7 +223,7 @@ def test_active_subscription_screen_after_renewal_hides_private_link(monkeypatch
     text = rendered["text"]
     assert "stable-test-id" not in text
     assert "8 июля" in text and "1 из 3" in text
-    assert "32 из 45 ГБ" in text and "без ограничений" in text
+    assert "32 из 45 ГБ" in text and "без ограничений" not in text
     buttons = [button for row in rendered["markup"].inline_keyboard for button in row]
     assert [b.callback_data for b in buttons if b.style == "primary"] == ["key_renew:185"]
     assert {"bot_connect", "bot_devices", "start"} <= {b.callback_data for b in buttons}

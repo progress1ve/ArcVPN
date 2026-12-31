@@ -5,6 +5,7 @@ Inline-клавиатуры для обычных пользователей.
 """
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.utils.keyboard import InlineKeyboardBuilder
+from bot.keyboards.admin_misc import home_button
 
 
 def main_menu_kb(is_admin: bool = False, show_trial: bool = False, show_referral: bool = False) -> InlineKeyboardMarkup:
@@ -46,9 +47,7 @@ def help_kb(
         builder.row(*visible_buttons)
     
     # На главную
-    builder.row(
-        InlineKeyboardButton(text="На главную", callback_data="start")
-    )
+    builder.row(home_button())
     
     return builder.as_markup()
 
@@ -66,9 +65,7 @@ def support_kb(support_link: str) -> InlineKeyboardMarkup:
         InlineKeyboardButton(text="Написать в поддержку", url=support_link)
     )
     
-    builder.row(
-        InlineKeyboardButton(text="На главную", callback_data="start")
-    )
+    builder.row(home_button())
     
     return builder.as_markup()
 
@@ -127,7 +124,7 @@ def buy_key_kb(
     # QR ЮКасса — переход к выбору тарифа
     if yookassa_qr_enabled:
         builder.row(
-            InlineKeyboardButton(text="СБП", callback_data="pay_qr")
+            InlineKeyboardButton(text="🏦 СБП", callback_data="pay_qr")
         )
 
     # Демо оплата (РФ) — переход к выбору тарифа
@@ -146,9 +143,7 @@ def buy_key_kb(
         )
 
     # Кнопка «На главную» — последний ряд
-    builder.row(
-        InlineKeyboardButton(text="На главную", callback_data="start")
-    )
+    builder.row(home_button())
 
     return builder.as_markup()
 
@@ -191,14 +186,14 @@ def payment_method_kb(
     # Единый порядок с WebApp: СБП → карта → криптовалюта.
     if yookassa_qr_enabled:
         builder.row(InlineKeyboardButton(
-            text="СБП",
+            text="🏦 СБП",
             callback_data=f"sc:0:{tariff_id}:{order_id}",
             style="primary",
         ))
 
     if cards_enabled:
         builder.row(InlineKeyboardButton(
-            text="Банковская карта",
+            text="💳 Банковская карта",
             callback_data=f"pay_cards_tariff:{tariff_id}:{order_id}",
         ))
 
@@ -263,15 +258,13 @@ def payment_method_kb(
     if not has_promocode:
         builder.row(
             InlineKeyboardButton(
-                text="Ввести промокод",
+                text="🎟 Ввести промокод",
                 callback_data=f"use_promocode:{tariff_id}:{order_id}"
             )
         )
 
-    builder.row(
-        InlineKeyboardButton(text="К тарифам", callback_data="buy_key"),
-        InlineKeyboardButton(text="На главную", callback_data="start")
-    )
+    builder.row(InlineKeyboardButton(text="‹ К тарифам", callback_data="buy_key"))
+    builder.row(home_button())
 
     return builder.as_markup()
 
@@ -469,10 +462,8 @@ def tariff_select_kb(tariffs: list, back_callback: str = "buy_key", order_id: st
         # Обычный режим без группировки
         _add_tariff_buttons(tariffs)
     
-    builder.row(
-        InlineKeyboardButton(text="Назад", callback_data=back_callback),
-        InlineKeyboardButton(text="На главную", callback_data="start")
-    )
+    builder.row(InlineKeyboardButton(text="‹ Назад", callback_data=back_callback))
+    builder.row(home_button())
     
     return builder.as_markup()
 
@@ -481,7 +472,7 @@ def back_button_kb(back_callback: str = "start") -> InlineKeyboardMarkup:
     """Клавиатура с кнопкой 'На главную'."""
     builder = InlineKeyboardBuilder()
     builder.row(
-        InlineKeyboardButton(text="На главную", callback_data=back_callback)
+        InlineKeyboardButton(text="🏠 На главную" if back_callback == "start" else "‹ Назад", callback_data=back_callback)
     )
     return builder.as_markup()
 
@@ -494,10 +485,8 @@ def back_and_home_kb(back_callback: str) -> InlineKeyboardMarkup:
         back_callback: Callback для кнопки 'Назад'
     """
     builder = InlineKeyboardBuilder()
-    builder.row(
-        InlineKeyboardButton(text="Назад", callback_data=back_callback),
-        InlineKeyboardButton(text="На главную", callback_data="start")
-    )
+    builder.row(InlineKeyboardButton(text="‹ Назад", callback_data=back_callback))
+    builder.row(home_button())
     return builder.as_markup()
 
 
@@ -533,9 +522,7 @@ def my_keys_list_kb(keys: list) -> InlineKeyboardMarkup:
         )
     
     # Кнопка «На главную» — последний ряд
-    builder.row(
-        InlineKeyboardButton(text="На главную", callback_data="start")
-    )
+    builder.row(home_button())
     
     return builder.as_markup()
 
@@ -570,11 +557,9 @@ def key_manage_kb(key_id: int, is_unconfigured: bool = False, is_active: bool = 
             InlineKeyboardButton(text="Настроить", callback_data=f"key_replace:{key_id}")
         )
     
-    # Последний ряд: Мои подписки и На главную
-    builder.row(
-        InlineKeyboardButton(text="Моя подписка", callback_data="my_keys"),
-        InlineKeyboardButton(text="На главную", callback_data="start")
-    )
+    # Навигация
+    builder.row(InlineKeyboardButton(text="🗓 Моя подписка", callback_data="my_keys"))
+    builder.row(home_button())
     
     return builder.as_markup()
 
@@ -614,10 +599,8 @@ def key_renew_tariff_list_kb(tariffs: list, key_id: int) -> InlineKeyboardMarkup
             )
         )
     
-    builder.row(
-        InlineKeyboardButton(text="Назад", callback_data=f"key:{key_id}"),
-        InlineKeyboardButton(text="На главную", callback_data="start")
-    )
+    builder.row(InlineKeyboardButton(text="‹ Назад", callback_data=f"key:{key_id}"))
+    builder.row(home_button())
     
     return builder.as_markup()
 
@@ -686,10 +669,8 @@ def renew_tariff_select_kb(tariffs: list, key_id: int, order_id: str = None, is_
             )
         )
     
-    builder.row(
-        InlineKeyboardButton(text="К тарифам", callback_data=f"key_renew:{key_id}"),
-        InlineKeyboardButton(text="На главную", callback_data="start")
-    )
+    builder.row(InlineKeyboardButton(text="‹ К тарифам", callback_data=f"key_renew:{key_id}"))
+    builder.row(home_button())
     
     return builder.as_markup()
 
@@ -734,11 +715,11 @@ def renew_payment_method_kb(
     # Единый порядок с WebApp: СБП → карта → криптовалюта.
     if yookassa_qr_enabled:
         callback_data = (f"sc:{key_id}:{tariff_id}:{order_id}" if order_id else f"renew_pay_qr:{key_id}:{tariff_id}") if tariff_id else f"renew_qr_tariff:{key_id}"
-        builder.row(InlineKeyboardButton(text="СБП", callback_data=callback_data, style="primary"))
+        builder.row(InlineKeyboardButton(text="🏦 СБП", callback_data=callback_data, style="primary"))
 
     if cards_enabled:
         callback_data = (f"renew_pay_cards:{key_id}:{tariff_id}:{order_id}" if order_id else f"renew_pay_cards:{key_id}:{tariff_id}") if tariff_id else f"renew_cards_tariff:{key_id}"
-        builder.row(InlineKeyboardButton(text="Банковская карта", callback_data=callback_data))
+        builder.row(InlineKeyboardButton(text="💳 Банковская карта", callback_data=callback_data))
 
     if heleket_enabled:
         if tariff_id:
@@ -821,24 +802,18 @@ def renew_payment_method_kb(
     if tariff_id and not has_promocode:
         builder.row(
             InlineKeyboardButton(
-                text="Ввести промокод",
+                text="🎟 Ввести промокод",
                 callback_data=f"use_promocode_renew:{key_id}:{tariff_id}:{order_id}" if order_id else f"use_promocode_renew:{key_id}:{tariff_id}"
             )
         )
 
-    # Последний ряд: назад и на главную
     if tariff_id:
         # Если тариф выбран - возвращаемся к выбору тарифа
-        builder.row(
-            InlineKeyboardButton(text="К тарифам", callback_data=f"key_renew:{key_id}"),
-            InlineKeyboardButton(text="На главную", callback_data="start")
-        )
+        builder.row(InlineKeyboardButton(text="‹ К тарифам", callback_data=f"key_renew:{key_id}"))
     else:
         # Если тариф не выбран - возвращаемся к ключу
-        builder.row(
-            InlineKeyboardButton(text="Назад", callback_data=f"key:{key_id}"),
-            InlineKeyboardButton(text="На главную", callback_data="start")
-        )
+        builder.row(InlineKeyboardButton(text="‹ Назад", callback_data=f"key:{key_id}"))
+    builder.row(home_button())
 
     return builder.as_markup()
 
@@ -954,9 +929,7 @@ def new_key_server_list_kb(servers: list) -> InlineKeyboardMarkup:
     # Кнопка «На главную» — на случай если передумал (ключ можно создать потом через поддержку, 
     # но логика бота пока этого не предусматривает -> pending order останется paid но без vpn_key_id.
     # TODO: Реализовать "досоздание" ключа позже.
-    builder.row(
-        InlineKeyboardButton(text="На главную", callback_data="start")
-    )
+    builder.row(home_button())
     
     return builder.as_markup()
 
@@ -1006,9 +979,7 @@ def key_issued_kb() -> InlineKeyboardMarkup:
     )
     
     # Второй ряд
-    builder.row(
-        InlineKeyboardButton(text="На главную", callback_data="start")
-    )
+    builder.row(home_button())
     
     return builder.as_markup()
 
@@ -1027,10 +998,8 @@ def device_instructions_kb() -> InlineKeyboardMarkup:
     builder.row(
         InlineKeyboardButton(text="Linux", callback_data="instruction_linux")
     )
-    builder.row(
-        InlineKeyboardButton(text="Назад", callback_data="bot_connect"),
-        InlineKeyboardButton(text="На главную", callback_data="start")
-    )
+    builder.row(InlineKeyboardButton(text="‹ Назад", callback_data="bot_connect"))
+    builder.row(home_button())
     
     return builder.as_markup()
 
@@ -1102,9 +1071,7 @@ def trial_sub_kb() -> InlineKeyboardMarkup:
     builder.row(
         InlineKeyboardButton(text="Активировать", style="primary", callback_data="trial_activate")
     )
-    builder.row(
-        InlineKeyboardButton(text="На главную", callback_data="start")
-    )
+    builder.row(home_button())
     return builder.as_markup()
 
 
@@ -1172,8 +1139,6 @@ def referral_menu_kb() -> InlineKeyboardMarkup:
     """Клавиатура для раздела реферальной системы."""
     builder = InlineKeyboardBuilder()
     
-    builder.row(
-        InlineKeyboardButton(text="На главную", callback_data="start")
-    )
+    builder.row(home_button())
     return builder.as_markup()
 

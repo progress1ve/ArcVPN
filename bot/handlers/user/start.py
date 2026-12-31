@@ -9,6 +9,7 @@ from aiogram.exceptions import TelegramForbiddenError
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 from config import ADMIN_IDS
 from database.requests import get_or_create_user, is_user_banned, get_setting, is_referral_enabled, get_user_by_referral_code, set_user_referrer
+from bot.keyboards.admin_misc import home_button
 from bot.utils.user_ui import app_button, banner, button, keyboard, lte_line, show_menu, with_lte_balance
 from bot.utils.text import escape_html, safe_edit_or_send
 
@@ -45,18 +46,6 @@ async def _restore_pending_start_attribution(
             result["referral"] = set_user_referrer(user["id"], referrer["id"])
     await state.update_data(pending_start_args=None)
     return result
-
-
-def _format_bytes(value: int) -> str:
-    value = max(0, int(value or 0))
-    gb = value / (1024 ** 3)
-    if gb >= 100:
-        return f"{gb:.0f} ГБ"
-    if gb >= 10:
-        return f"{gb:.1f} ГБ".replace(".0 ", " ").replace(".", ",")
-    if gb >= 1:
-        return f"{gb:.1f} ГБ".replace(".0 ", " ").replace(".", ",")
-    return f"{value / (1024 ** 2):.0f} МБ"
 
 
 def _plural_days(value: int) -> str:
@@ -140,22 +129,21 @@ def build_fallback_home_text(user: dict, primary_key: Optional[Dict[str, Any]], 
     if is_traffic_exhausted(primary_key):
         return "<b>Обычный трафик закончился</b>\n\nЧтобы восстановить доступ, продлите подписку."
     days = _days_left(expiry)
-    term = f"До {date}" if date else ""
+    term = f"До <b>{date}</b>" if date else ""
     if days > 1:
         term = f"Ещё <b>{_plural_days(days)}</b> · до {date}"
     if recurring:
         term += "\nАвтопродление включено"
-    text = "<b>🟢 Подписка активна</b>"
-    if term:
-        text += "\n\n" + term.strip()
-    return text + f"\n\n<blockquote>{_device_line(user)}\n{lte_line(primary_key)}</blockquote>"
+    summary = f"<blockquote>{_device_line(user)}\n{lte_line(primary_key)}</blockquote>"
+    return "\n\n".join(filter(None, (term.strip(), summary)))
 
 
 def create_onboarding_kb(*, trial_ready: bool) -> InlineKeyboardMarkup:
     return keyboard(
-        [app_button("Настроить устройство", "connect", primary=True) if trial_ready
-         else app_button("Открыть кабинет", primary=True)],
-        [button("Главное меню", "start"), button("Помощь", "bot_help")],
+        [app_button("📱 Настроить устройство", "connect", primary=True) if trial_ready
+         else app_button("🚀 Открыть кабинет", primary=True)],
+        [button("❓ Помощь", "bot_help")],
+        [home_button()],
     )
 
 
@@ -322,10 +310,10 @@ def create_main_menu_kb(primary: Optional[dict], *, recurring=False, show_referr
     from aiogram.types import WebAppInfo
     from database.requests import is_traffic_exhausted
 
-    open_app = app_button("Открыть ArcVPN", primary=True)
+    open_app = app_button("🚀 Открыть ArcVPN", primary=True)
     rows = []
     if not primary:
-        rows.extend([[button("Выбрать тариф", "buy_key", primary=True)], [app_button("Открыть ArcVPN")]])
+        rows.extend([[button("🎟 Выбрать тариф", "buy_key", primary=True)], [app_button("🚀 Открыть ArcVPN")]])
     else:
         days = _days_left(primary.get("expires_at"))
         inactive = not primary.get("is_active") or is_traffic_exhausted(primary)
@@ -338,24 +326,24 @@ def create_main_menu_kb(primary: Optional[dict], *, recurring=False, show_referr
             rows.append([renew])
         else:
             rows.append([open_app])
-        pair = [button("Моя подписка", "my_keys")]
+        pair = [button("🗓 Моя подписка", "my_keys")]
         if not inactive:
-            pair.insert(0, button("Подключить VPN", "bot_connect"))
+            pair.insert(0, button("🔌 Подключить VPN", "bot_connect"))
         else:
-            pair.insert(0, app_button("Открыть ArcVPN"))
+            pair.insert(0, app_button("🚀 Открыть ArcVPN"))
         rows.append(pair)
         if not urgent:
             rows.append([renew])
         elif not inactive:
-            rows.append([app_button("Открыть ArcVPN")])
+            rows.append([app_button("🚀 Открыть ArcVPN")])
 
-    links = [button("Настройки", "bot_settings"), button("Помощь", "bot_help")]
+    links = [button("⚙️ Настройки", "bot_settings"), button("❓ Помощь", "bot_help")]
     if show_referral:
-        links.insert(0, button("Друзья", "referral_system"))
+        links.insert(0, button("👥 Рефералы", "referral_system"))
     rows.append(links)
     if is_admin:
         rows.append([InlineKeyboardButton(
-            text="Админ-панель", web_app=WebAppInfo(url="https://panel.arccnet.space/"),
+            text="🛠 Админ-панель", web_app=WebAppInfo(url="https://panel.arccnet.space/"),
         )])
     return keyboard(*rows)
 
@@ -409,10 +397,11 @@ def _bot_settings_keyboard(user_internal_id: int, *, is_admin: bool = False) -> 
     if method:
         builder.row(button("Отключить и отвязать", "bot_recurring_confirm"))
     elif recurring_available:
-        builder.row(button("Выбрать тариф", "bot_recurring_setup", primary=True))
+        builder.row(button("🎟 Выбрать тариф", "bot_recurring_setup", primary=True))
     elif is_admin:
         builder.row(button("Предпросмотр отвязки", "bot_recurring_preview"))
-    builder.row(button("Назад", "bot_settings"), button("На главную", "start"))
+    builder.row(button("‹ Назад", "bot_settings"))
+    builder.row(home_button())
     return builder.as_markup()
 
 
@@ -427,15 +416,15 @@ async def bot_settings_menu_handler(callback: CallbackQuery):
     uid = get_user_internal_id(callback.from_user.id)
     method = get_active_recurring_method(uid) if uid else None
     status = "Автопродление включено" if method else "Автопродление выключено"
-    control = (button("Отключить автопродление", "bot_recurring_confirm") if method else
-               button("Автопродление", "bot_recurring_settings"))
+    control = (button("⏸ Отключить автопродление", "bot_recurring_confirm") if method else
+               button("🔄 Автопродление", "bot_recurring_settings"))
     await callback.answer()
     await show_menu(
         callback.message, f"<b>{status}</b>",
         keyboard(
             [control],
-            [button("Устройства", "bot_devices"), app_button("Почта", "email")],
-            [button("На главную", "start")],
+            [button("📱 Устройства", "bot_devices"), app_button("✉️ Почта", "email")],
+            [home_button()],
         ),
         photo=banner("settings"), inline_from=1,
     )
@@ -464,7 +453,7 @@ async def bot_settings_handler(callback: CallbackQuery, answer: bool = True):
             user_internal_id or 0,
             is_admin=callback.from_user.id in ADMIN_IDS,
         ),
-        inline_from=-1,
+        inline_from=-2,
     )
     if answer:
         await callback.answer()
@@ -578,7 +567,7 @@ async def fallback_connect_handler(callback: CallbackQuery):
         )
         if len(shared) <= 256:
             rows.append([InlineKeyboardButton(
-                text="Скопировать ссылку", copy_text=CopyTextButton(text=shared), style="primary",
+                text="🔗 Скопировать ссылку", copy_text=CopyTextButton(text=shared), style="primary",
             )])
         else:
             text += "\nНажмите на адрес выше, чтобы скопировать его."
@@ -586,9 +575,9 @@ async def fallback_connect_handler(callback: CallbackQuery):
                      InlineKeyboardButton(text="Добавить в INCY", url=bridge + "?client=incy")])
     else:
         text = "<b>Подключить VPN</b>\n\nСсылка пока недоступна. Попробуйте позже или напишите в поддержку."
-        rows.append([button("Помощь", "bot_help", primary=True)])
-    rows.append([button("Инструкции", "device_instructions"), app_button("Настроить", "connect")])
-    rows.append([button("На главную", "start")])
+        rows.append([button("❓ Помощь", "bot_help", primary=True)])
+    rows.append([button("📖 Инструкции", "device_instructions"), app_button("⚙️ Настроить", "connect")])
+    rows.append([home_button()])
     await show_menu(
         callback.message, text, keyboard(*rows), photo=banner("subscription", text),
         inline_from=-2,
@@ -619,7 +608,8 @@ async def show_fallback_help(message: Message):
         message, "<b>Помощь ArcVPN</b>",
         keyboard(
             [InlineKeyboardButton(text="💬 Написать в поддержку", url=support, style="primary")],
-            [app_button("Открыть ArcVPN"), InlineKeyboardButton(text="Новости", url=news)],
+            [app_button("🚀 Открыть ArcVPN"), InlineKeyboardButton(text="📢 Новости", url=news)],
+            [home_button()],
         ),
         photo=banner("help"), inline_from=1,
     )

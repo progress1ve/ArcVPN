@@ -158,7 +158,7 @@ async def process_promocode_input(message: Message, state: FSMContext):
                 )
             )
         
-        builder.row(InlineKeyboardButton(text="На главную", callback_data="start"))
+        builder.row(InlineKeyboardButton(text="🏠 На главную", callback_data="start"))
 
         await message.answer(text, parse_mode='HTML', reply_markup=builder.as_markup())
 

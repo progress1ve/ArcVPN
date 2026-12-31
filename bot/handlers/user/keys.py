@@ -9,6 +9,7 @@ from aiogram.utils.keyboard import InlineKeyboardBuilder
 from config import DEFAULT_LIMIT_IP
 from database.requests import is_user_banned
 from bot.states.user_states import RenameKey, ReplaceKey
+from bot.keyboards.admin_misc import home_button
 from bot.utils.text import escape_html, safe_edit_or_send
 from bot.utils.user_ui import app_button, banner, button, lte_line, show_menu, with_lte_balance
 from subscription_urls import shared_subscription_url
@@ -25,19 +26,6 @@ def _subscription_urls(sub_id: str) -> tuple[str, str]:
     base = config.SUBSCRIPTION_URL.rstrip("/")
     subscription_url = shared_subscription_url(base, sub_id)
     return subscription_url, f"{base}/import/{sub_id}"
-
-
-def _traffic_line(primary: dict) -> str:
-    from bot.handlers.user.start import _format_bytes
-
-    limit = primary.get("traffic_limit")
-    used = primary.get("traffic_used")
-    if limit == 0:
-        return "Обычный трафик · <b>без ограничений</b>"
-    if limit is None or used is None:
-        return "Обычный трафик · <b>—</b>"
-    remaining = max(0, int(limit) - int(used))
-    return f"Остаток трафика · <b>{_format_bytes(remaining)} из {_format_bytes(limit)}</b>"
 
 
 async def show_my_keys(
@@ -58,8 +46,8 @@ async def show_my_keys(
     text = "<b>Моя подписка</b>\n\n"
     if not primary:
         text += "Подписка ещё не оформлена. Выберите тариф, чтобы подключить VPN."
-        builder.row(button("Выбрать тариф", "buy_key", primary=True))
-        builder.row(app_button("Личный кабинет"))
+        builder.row(button("🎟 Выбрать тариф", "buy_key", primary=True))
+        builder.row(app_button("🚀 Личный кабинет"))
     else:
         expiry = primary.get("expires_at")
         date = _expiry_label(expiry)
@@ -75,23 +63,22 @@ async def show_my_keys(
             if days > 1:
                 text += f"Ещё <b>{_plural_days(days)}</b> · до {date}"
             else:
-                text += f"Активна до <b>{date}</b>" if date else "Подписка активна"
+                text += f"До <b>{date}</b>" if date else "Срок подписки уточняется."
 
         if primary.get("is_active"):
             text += (
                 f"\n\n<blockquote>{_device_line({'telegram_id': telegram_id})}\n"
-                f"{_traffic_line(primary)}\n"
                 f"{lte_line(primary)}</blockquote>"
             )
 
-        builder.row(button("Продлить подписку", f"key_renew:{primary['id']}", primary=True))
+        builder.row(button("⚡ Продлить подписку", f"key_renew:{primary['id']}", primary=True))
         if active:
-            builder.row(button("Подключить VPN", "bot_connect"), button("📱 Устройства", "bot_devices"))
-            builder.row(app_button("Купить места", "addons&addon=devices"), app_button("Купить LTE", "addons&addon=traffic"))
+            builder.row(button("🔌 Подключить VPN", "bot_connect"), button("📱 Устройства", "bot_devices"))
+            builder.row(app_button("📱 Купить места", "addons&addon=devices"), app_button("📶 Купить LTE", "addons&addon=traffic"))
         else:
-            builder.row(app_button("Личный кабинет"))
+            builder.row(app_button("🚀 Личный кабинет"))
 
-    builder.row(button("На главную", "start"))
+    builder.row(home_button())
     markup = builder.as_markup()
     if prepend_text:
         # Payment receipts can contain custom HTML outside the card template.
@@ -196,7 +183,7 @@ async def device_instructions_handler(callback: CallbackQuery):
     await show_menu(
         callback.message,
         "<b>Настройка VPN</b>\n\nНа каком устройстве вы хотите подключить VPN?",
-        markup=device_instructions_kb(), photo=banner("subscription"), inline_from=-1,
+        markup=device_instructions_kb(), photo=banner("subscription"), inline_from=-2,
     )
     await callback.answer()
 
@@ -272,8 +259,9 @@ async def instruction_device_handler(callback: CallbackQuery):
         InlineKeyboardButton(text="Скачать INCY", url=cfg["incy_url"]),
     )
     _import_buttons(builder, links[1])
-    builder.row(button("Добавить вручную", "show_subscription"))
-    builder.row(button("Назад", "device_instructions"), button("На главную", "start"))
+    builder.row(button("🔗 Добавить вручную", "show_subscription"))
+    builder.row(button("‹ Назад", "device_instructions"))
+    builder.row(home_button())
     await show_menu(
         callback.message, text, markup=builder.as_markup(), photo=banner("subscription", text),
         inline_from=2,
@@ -291,7 +279,7 @@ async def show_subscription_handler(callback: CallbackQuery):
     builder = InlineKeyboardBuilder()
     if len(subscription_url) <= 256:
         copy_button = InlineKeyboardButton(
-            text="Скопировать ссылку",
+            text="🔗 Скопировать ссылку",
             copy_text=CopyTextButton(text=subscription_url),
             style="primary",
         )
@@ -303,7 +291,8 @@ async def show_subscription_handler(callback: CallbackQuery):
         InlineKeyboardButton(text="Скачать Happ", url="https://happ.info/"),
         InlineKeyboardButton(text="Скачать INCY", url="https://incy.cc/"),
     )
-    builder.row(button("Назад", "bot_connect"), button("На главную", "start"))
+    builder.row(button("‹ Назад", "bot_connect"))
+    builder.row(home_button())
     text = (
         "<b>Добавить подписку вручную</b>\n\n"
         "Скопируйте ссылку. В Happ или INCY добавьте подписку из буфера обмена и включите VPN.\n\n"
@@ -324,12 +313,13 @@ async def reveal_subscription_handler(callback: CallbackQuery):
         return
 
     builder = InlineKeyboardBuilder()
-    builder.row(button("Скрыть ссылку", "show_subscription"))
+    builder.row(button("🙈 Скрыть ссылку", "show_subscription"))
+    builder.row(home_button())
     await show_menu(
         callback.message,
         "<b>Личная ссылка</b>\n\nНажмите на ссылку, чтобы скопировать. Не пересылайте её.\n\n"
         f"<code>{escape_html(links[0])}</code>",
-        markup=builder.as_markup(),
+        markup=builder.as_markup(), inline_from=-1,
     )
     await callback.answer()
 

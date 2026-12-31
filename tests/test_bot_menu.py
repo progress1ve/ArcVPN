@@ -82,7 +82,7 @@ def test_actual_aiogram_multipart_and_incoming_callback(monkeypatch, is_trial):
         markup = start.create_main_menu_kb(active())
         assert "1 из 3" in text and "3 из 5 ГБ" in text
     outgoing = message()
-    asyncio.run(show_menu(outgoing, text, markup, photo=start._cabinet_banner(), force_new=True, inline_from=-1))
+    asyncio.run(show_menu(outgoing, text, markup, photo=start._cabinet_banner(), force_new=True, inline_from=1 if is_trial else -1))
     args = outgoing.answer_rich.await_args.kwargs
     msg = Message.model_validate({
         "message_id": 42, "date": 1700000000, "chat": {"id": 21, "type": "private"},
@@ -94,9 +94,12 @@ def test_actual_aiogram_multipart_and_incoming_callback(monkeypatch, is_trial):
         fields = {attrs["name"]: data for attrs, _, data in form._fields}
         rich = json.loads(fields["rich_message"])
         blocks = rich["blocks"]
-        assert [b["type"] for b in blocks[:4]] == ["photo", "heading", "paragraph", "table"]
-        assert blocks[3]["is_compact"] and len(blocks[3]["cells"]) == 2
-        assert all(len(row) == 2 for row in blocks[3]["cells"])
+        prefix = ["photo", "heading", "paragraph", "table"] if is_trial else ["photo", "paragraph", "table"]
+        assert [b["type"] for b in blocks[:len(prefix)]] == prefix
+        summary = blocks[len(prefix) - 1]
+        assert summary["is_compact"] and len(summary["cells"]) == 2
+        assert all(len(row) == 2 for row in summary["cells"])
+        assert "🟢" not in str(blocks) and "Подписка активна" not in str(blocks)
         attachment = blocks[0]["photo"]["media"]
         assert start._cabinet_banner().path.name == "arc-cabinet-v10.png"
         assert attachment.startswith("attach://") and attachment[9:] in fields
@@ -105,7 +108,7 @@ def test_actual_aiogram_multipart_and_incoming_callback(monkeypatch, is_trial):
         controls = [block["buttons"] for block in blocks if block["type"] == "buttons"]
         assert [len(row) for row in controls] == ([1] if is_trial else [1, 2, 1])
         assert not any(b["type"] == "divider" for b in blocks)
-        assert [len(row) for row in inline] == ([2] if is_trial else [3])
+        assert [len(row) for row in inline] == ([1, 1] if is_trial else [3])
         assert controls + inline == markup.model_dump(exclude_none=True)["inline_keyboard"]
         assert controls[0][0]["style"] == "primary"
         assert controls[0][0]["web_app"]["url"].endswith("/app/?screen=connect" if is_trial else "/app/")
@@ -121,10 +124,10 @@ def test_actual_aiogram_multipart_and_incoming_callback(monkeypatch, is_trial):
             },
         })
         received = incoming.callback_query.message.rich_message.blocks
-        assert received[4].buttons[0].style == "primary"
+        assert received[len(prefix)].buttons[0].style == "primary"
         assert incoming.callback_query.message.reply_markup.inline_keyboard[0][-1].callback_data == "bot_help"
         if not is_trial:
-            assert received[5].buttons[0].callback_data == "bot_connect"
+            assert received[len(prefix) + 1].buttons[0].callback_data == "bot_connect"
 
 
 def test_rejected_rich_falls_back_to_same_actions_only_on_rejection():
@@ -163,7 +166,7 @@ def test_paid_extra_lte_is_included_in_both_screens(monkeypatch):
     })
     asyncio.run(start.callback_start(callback, state))
     rich = msg.edit_text.await_args.kwargs["rich_message"]
-    assert any(block.type == "buttons" and block.buttons[0].text == "Открыть ArcVPN" for block in rich.blocks)
+    assert any(block.type == "buttons" and block.buttons[0].text == "🚀 Открыть ArcVPN" for block in rich.blocks)
     assert "42 из 50 ГБ" in str(rich.blocks)
     callback.answer.assert_awaited_once()
     asyncio.run(keys.show_my_keys(21, msg))
@@ -198,7 +201,8 @@ def test_home_has_direct_access_and_full_width_admin_rows(admin):
     assert "admin_panel" not in actions and "bot_sections" not in actions
     assert {"referral_system", "my_keys", "bot_help", "bot_connect", "bot_settings"} <= set(actions)
     assert all(b.text not in ("Business Console", "Состояние сервисов") for b in buttons(markup))
-    assert any(b.text == "Админ-панель" for b in buttons(markup)) == admin
+    assert any(b.text == "🛠 Админ-панель" for b in buttons(markup)) == admin
+    assert [b.text for b in buttons(markup) if b.callback_data == "referral_system"] == ["👥 Рефералы"]
     if admin:
         admin_button, = markup.inline_keyboard[-1]
         assert admin_button.web_app.url == "https://panel.arccnet.space/"
@@ -239,7 +243,8 @@ def test_settings_help_and_unbind_confirmation(monkeypatch):
     assert blocks[0].photo.media.path.name == "arc-help-v3.png"
     support, = [b for block in blocks if block.type == "buttons" for b in block.buttons]
     assert support.style == "primary" and "поддержку" in support.text
-    (app, news), = msg.edit_text.await_args.kwargs["reply_markup"].inline_keyboard
+    (app, news), (home,) = msg.edit_text.await_args.kwargs["reply_markup"].inline_keyboard
+    assert home.callback_data == "start" and home.text == "🏠 На главную"
     assert app.web_app and news.url
 
 
@@ -344,10 +349,13 @@ def test_tariff_actions_follow_the_matching_product(target):
     assert table.is_compact and len(table.cells) == 3
     for pos, code in [(1, "standard"), (2, "family")]:
         action = blocks[-3 + pos].buttons[0]
-        assert action.text == f"{table.cells[pos][0].text} · от 150 ₽/мес"
+        icon = "⭐" if code == "standard" else "👪"
+        assert action.text == f"{icon} {table.cells[pos][0].text} · от 150 ₽/мес"
         assert action.callback_data == f"select_product:{code}:{target or 'new'}"
     assert args["reply_markup"].inline_keyboard == tariff_product_keyboard(plans, key_id=target).inline_keyboard[2:]
-    assert [len(row) for row in args["reply_markup"].inline_keyboard] == ([2, 2] if target else [2])
+    assert [len(row) for row in args["reply_markup"].inline_keyboard] == ([2, 1, 1] if target else [1, 1])
+    home, = args["reply_markup"].inline_keyboard[-1]
+    assert home.text == "🏠 На главную" and home.callback_data == "start"
     assert all(not b.style for b in buttons(args["reply_markup"]))
 
 
@@ -378,7 +386,7 @@ def test_home_screen_separates_account_actions_from_shortcuts(monkeypatch, key, 
     ]
     assert len(inline) == 1 + int(admin)
     if admin:
-        assert inline[-1][0].text == "Админ-панель"
+        assert inline[-1][0].text == "🛠 Админ-панель"
     assert all(not b.style for row in inline for b in row)
     assert sum(b.callback_data == ("key_renew:31" if key else "buy_key") for b in rich) == 1
     original = start.create_main_menu_kb(key, is_admin=admin, show_referral=referrals)
@@ -396,7 +404,7 @@ def test_renew_catalog_fallback_includes_prices_limits_and_all_routes():
     assert "Семейный · 8 · 115 ГБ" in args["media"].caption
     assert args["media"].caption.index("дни сохранятся") < args["media"].caption.index("Семейный")
     assert args["reply_markup"] == tariff_product_keyboard(plans, key_id=31)
-    assert buttons(args["reply_markup"])[0].text == "Семейный · от 282 ₽/мес"
+    assert buttons(args["reply_markup"])[0].text == "👪 Семейный · от 282 ₽/мес"
     msg.answer_rich.assert_not_awaited()
 
 
@@ -418,11 +426,13 @@ def test_methods_keep_payment_in_message_and_coupon_and_back_below(monkeypatch, 
     asyncio.run(show_payment_method_selection_screen(msg, 21, 13, key_id=31 if renew else None, has_promocode=promo))
     args = (msg.answer_rich if promo else msg.edit_text).await_args.kwargs
     actions = [b for block in args["rich_message"].blocks if block.type == "buttons" for b in block.buttons]
-    assert [b.text for b in actions] == ["СБП", "Банковская карта"]
+    assert [b.text for b in actions] == ["🏦 СБП", "💳 Банковская карта"]
     assert actions[0].callback_data == ("sc:31:13:TEST" if renew else "sc:0:13:TEST")
     rows = args["reply_markup"].inline_keyboard
-    assert [b.callback_data for b in rows[-1]] == ["key_renew:31" if renew else "buy_key", "start"]
-    assert len(rows) == (1 if promo else 2)
+    (back,), (home,) = rows[-2:]
+    assert back.callback_data == ("key_renew:31" if renew else "buy_key")
+    assert home.callback_data == "start" and home.text == "🏠 На главную"
+    assert len(rows) == (2 if promo else 3)
     if not promo:
         assert rows[0][0].callback_data == ("use_promocode_renew:31:13:TEST" if renew else "use_promocode:13:TEST")
 
@@ -430,7 +440,58 @@ def test_methods_keep_payment_in_message_and_coupon_and_back_below(monkeypatch, 
 def test_no_external_rows_does_not_send_an_empty_keyboard():
     msg = message()
     markup = start.create_onboarding_kb(trial_ready=True)
-    asyncio.run(show_menu(msg, "ArcVPN", markup, inline_from=2))
+    asyncio.run(show_menu(msg, "ArcVPN", markup, inline_from=3))
     args = msg.edit_text.await_args.kwargs
     assert args["reply_markup"] is None
-    assert [len(block.buttons) for block in args["rich_message"].blocks if block.type == "buttons"] == [1, 2]
+    assert [len(block.buttons) for block in args["rich_message"].blocks if block.type == "buttons"] == [1, 1, 1]
+
+
+@pytest.mark.parametrize("days,recurring", [(1, False), (35, True), (225, False)])
+def test_home_starts_with_expiry_without_repeating_active_status(monkeypatch, days, recurring):
+    monkeypatch.setattr(db_webapp, "get_device_usage", lambda uid: (2, 8))
+    key = active(days)
+    text = start.build_fallback_home_text({"telegram_id": 21}, key, recurring=recurring)
+    assert start._expiry_label(key["expires_at"]) in text.splitlines()[0]
+    assert ("Автопродление включено" in text) == recurring
+    assert "Подписка активна" not in text and "🟢" not in text
+    assert "2 из 8" in text and "Остаток LTE" in text
+    assert "Подписка закончилась" in start.build_fallback_home_text({}, active(-1))
+    assert "нет подписки" in start.build_fallback_home_text({}, None)
+
+
+@pytest.mark.parametrize("limit,used", [(500, 260), (1024, 33), (0, 9), (500, 500)])
+def test_subscription_retains_lte_and_exhaustion_without_general_counter(monkeypatch, limit, used):
+    from bot.handlers.user import keys
+    msg = message()
+    key = active(traffic_limit=limit * 1024**3, traffic_used=used * 1024**3)
+    monkeypatch.setattr(requests, "get_user_primary_key", lambda _: key)
+    monkeypatch.setattr(db_webapp, "get_device_usage", lambda _: (2, 8))
+    monkeypatch.setattr(keys, "with_lte_balance", lambda data, _: data)
+    asyncio.run(keys.show_my_keys(21, msg))
+    args = msg.edit_text.await_args.kwargs
+    body = args["rich_message"].blocks
+    table, = [b for b in body if b.type == "table"]
+    assert [row[0].text for row in table.cells] == ["Устройства", "Остаток LTE"]
+    assert "Остаток трафика" not in str(body) and "без ограничений" not in str(body)
+    exhausted = limit > 0 and used >= limit
+    assert ("Обычный трафик закончился" in str(body)) == exhausted
+    assert ("bot_connect" in str(body)) == (not exhausted)
+    assert args["reply_markup"].inline_keyboard[-1][0].callback_data == "start"
+
+
+def test_home_always_occupies_its_own_final_row(monkeypatch):
+    from bot.keyboards import user
+    from bot.services.scheduler import _expired_keyboard
+    from bot.utils.payment_flow_ui import tariff_product_keyboard
+    monkeypatch.setattr(start, "get_setting", lambda *_: "0")
+    for markup in (
+        start.create_onboarding_kb(trial_ready=True), start._bot_settings_keyboard(0),
+        user.device_instructions_kb(), user.back_and_home_kb("my_keys"),
+        user.payment_method_kb(tariff_id=21, cards_enabled=True),
+        user.renew_payment_method_kb(key_id=2, tariff_id=21, cards_enabled=True),
+        user.tariff_select_kb([{"id": 8, "duration_days": 30, "price_rub": 90}], is_select_only=True),
+        tariff_product_keyboard([{"product_code": "family"}], key_id=2), _expired_keyboard(2),
+    ):
+        home, = markup.inline_keyboard[-1]
+        assert home.text == "🏠 На главную" and home.callback_data == "start"
+        assert sum(b.callback_data == "start" for b in buttons(markup)) == 1

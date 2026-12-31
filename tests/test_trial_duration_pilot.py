@@ -655,7 +655,7 @@ def test_referral_dynamic_copy_pluralization_and_primary_cta():
     assert "Приглашено · <b>4</b>" in text_def
 
     share_btn = kb_def.inline_keyboard[0][0]
-    assert share_btn.text == "Поделиться в Telegram"
+    assert share_btn.text == "✉️ Поделиться в Telegram"
     assert getattr(share_btn, "style", None) == "primary"
     assert share_btn.url.startswith("https://t.me/share/url?url=https%3A%2F%2Ft.me%2Farcvpnnbot%3Fstart%3Dref_ABC12345&text=")
     assert kb_def.inline_keyboard[1][0].copy_text.text == "https://t.me/arcvpnnbot?start=ref_ABC12345"

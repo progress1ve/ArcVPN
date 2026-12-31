@@ -745,11 +745,9 @@ def _expired_keyboard(
     if offer_button_text and offer_webapp_url:
         builder.row(InlineKeyboardButton(text=offer_button_text, web_app=WebAppInfo(url=offer_webapp_url), style="primary"))
     else:
-        builder.row(InlineKeyboardButton(text="Продлить подписку", callback_data=f"key_renew:{vpn_key_id}", style="primary"))
-    builder.row(
-        InlineKeyboardButton(text="Моя подписка", callback_data="my_keys"),
-        InlineKeyboardButton(text="На главную", callback_data="start"),
-    )
+        builder.row(InlineKeyboardButton(text="⚡ Продлить подписку", callback_data=f"key_renew:{vpn_key_id}", style="primary"))
+    builder.row(InlineKeyboardButton(text="🗓 Моя подписка", callback_data="my_keys"))
+    builder.row(InlineKeyboardButton(text="🏠 На главную", callback_data="start"))
     return builder.as_markup()
 
 

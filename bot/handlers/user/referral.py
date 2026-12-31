@@ -15,7 +15,8 @@ from database.requests import (
 )
 from bot.utils.text import escape_html
 from bot.utils.referral_text import referral_days as _plural_days
-from bot.utils.user_ui import banner, button, show_menu
+from bot.keyboards.admin_misc import home_button
+from bot.utils.user_ui import banner, show_menu
 
 router = Router()
 
@@ -59,19 +60,19 @@ def build_referral_screen(
     builder = InlineKeyboardBuilder()
     builder.row(
         InlineKeyboardButton(
-            text="Поделиться в Telegram",
+            text="✉️ Поделиться в Telegram",
             url=share_url,
             style="primary",
         )
     )
     if 1 <= len(referral_link) <= 256:
         builder.row(InlineKeyboardButton(
-            text="Скопировать ссылку",
+            text="🔗 Скопировать ссылку",
             copy_text=CopyTextButton(text=referral_link),
         ))
     else:
         text += f"\n\n<code>{escape_html(referral_link)}</code>"
-    builder.row(button("На главную", "start"))
+    builder.row(home_button())
     return text, builder.as_markup()
 
 

@@ -9,6 +9,7 @@ from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, InaccessibleMessage, InlineKeyboardButton, Message
 
+from bot.keyboards.admin_misc import home_button
 from bot.utils.datetime_utils import utc_to_msk
 from bot.utils.text import escape_html
 from bot.utils.user_ui import banner, button, keyboard, show_menu
@@ -78,7 +79,7 @@ def _listing(uid: int, *, removed=False, page=0, notice=""):
     inactive = devices.get_restorable_devices(uid)
     usage = devices.get_device_usage(uid)
     if usage is None:
-        return "<b>Устройства</b>\n\nОткройте профиль через /start.", keyboard([button("На главную", "start")]), 0
+        return "<b>Устройства</b>\n\nОткройте профиль через /start.", keyboard([home_button()]), 0
     used, limit = usage
     items = inactive if removed else active
     tab = "off" if removed else "list"
@@ -98,7 +99,7 @@ def _listing(uid: int, *, removed=False, page=0, notice=""):
     for item in items[page * _PAGE_SIZE:(page + 1) * _PAGE_SIZE]:
         rows.append([button(_label(item), f"dev:{action}:{item['id']}")])
     if not removed and used < limit and not active:
-        rows.append([button("Подключить устройство", "bot_connect", primary=True)])
+        rows.append([button("➕ Подключить устройство", "bot_connect", primary=True)])
     inline_from = len(rows)
     if pages > 1:
         parts.append(f"Страница {page + 1} из {pages}")
@@ -109,13 +110,14 @@ def _listing(uid: int, *, removed=False, page=0, notice=""):
             nav.append(button("Далее ›", f"dev:{tab}:{page + 1}"))
         rows.append(nav)
     if removed:
-        rows.append([button("К устройствам", "bot_devices")])
+        rows.append([button("📱 К устройствам", "bot_devices")])
     else:
         if inactive:
             rows.append([button(f"Отключённые · {len(inactive)}", "dev:off:0")])
         if active and used < limit:
-            rows.append([button("Подключить устройство", "bot_connect")])
-    rows.append([button("Моя подписка", "my_keys"), button("На главную", "start")])
+            rows.append([button("➕ Подключить устройство", "bot_connect")])
+    rows.append([button("🗓 Моя подписка", "my_keys")])
+    rows.append([home_button()])
     return "\n\n".join(filter(None, parts)), keyboard(*rows), inline_from
 
 
@@ -134,8 +136,9 @@ def _device_screen(device: dict):
         text += f"\n\nПодключено {connected:%d.%m.%Y в %H:%M} МСК"
     return text, keyboard(
         [button("✏️ Переименовать", f"dev:rename:{device['id']}")],
-        [button("Освободить место", f"dev:release:{device['id']}")],
-        [button("К устройствам", f"dev:list:{device['page']}"), button("На главную", "start")],
+        [button("➖ Освободить место", f"dev:release:{device['id']}")],
+        [button("📱 К устройствам", f"dev:list:{device['page']}")],
+        [home_button()],
     ), 2
 
 
